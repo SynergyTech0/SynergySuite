@@ -76,7 +76,7 @@ export async function startExport(me: Me, searchId: string, c?: Caller): Promise
     m.id, s.id, JSON.stringify(s), me.email,
   ]);
   await record(me.email, "export.create", r.id, { matter: m.id, matterName: m.name, search: s.id, searchName: s.name });
-  const job = runExport(r.id, me, m.name, c ?? caller(30_000));
+  const job = runExport(r.id, me, m.name, c ?? caller());
   // Tests wait for the job; the API doesn't.
   (globalThis as unknown as { __adminLastExport?: Promise<void> }).__adminLastExport = job;
   return toExport(r);
