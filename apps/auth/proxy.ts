@@ -37,7 +37,7 @@ function formAction(req: NextRequest): string {
   return `form-action 'self' https://*.${parent}`;
 }
 
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const res = NextResponse.next();
   res.headers.set('Content-Security-Policy', `${BASE_CSP}; ${formAction(req)}`);
   res.headers.set('X-Frame-Options', 'DENY');
