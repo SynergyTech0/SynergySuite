@@ -1,6 +1,6 @@
 import type { ExportItem, SearchRequest } from "@synergy/compliance";
 import { record } from "./audit";
-import { complianceApps, internalUrl, suiteApps } from "./apps";
+import { COMPLIANCE_TIMEOUT_MS, complianceApps, internalUrl, suiteApps } from "./apps";
 import { exportItems, fanOut, type AppResult, type Caller } from "./fanout";
 import type { Me } from "./types";
 import { UserError, emailList, isoDate, text } from "./util";
@@ -38,7 +38,7 @@ export function toRequest(s: SearchInput, limit?: number): SearchRequest {
   return r;
 }
 
-export function caller(timeoutMs = 15_000): Caller {
+export function caller(timeoutMs = COMPLIANCE_TIMEOUT_MS): Caller {
   return { fetch, urlFor: (app) => internalUrl(app), token: process.env.COMPLIANCE_TOKEN ?? "", timeoutMs };
 }
 

@@ -108,15 +108,24 @@ export function complianceFromStatus(status: number | null, error = ""): { compl
   return { compliance: "error", detail: `Answered ${status}` };
 }
 
+/** How long an eDiscovery search (and the status page's compliance probe) may take per app. */
+export const COMPLIANCE_TIMEOUT_MS = 60_000;
+
 /**
  * Probes one app: any HTTP answer on / means it is up; POST /api/compliance/search with limit 1 says
  * whether it takes part. The two go one after the other, so a busy app gets one request at a time.
  * The time limit is generous: on a loaded server an app that was idle can take seconds to wake.
  */
-export async function probe(app: SuiteApp, opts: { fetch?: Fetch; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}): Promise<AppStatus> {
+export async function probe(
+  app: SuiteApp,
+  opts: { fetch?: Fetch; timeoutMs?: number; complianceTimeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+): Promise<AppStatus> {
   const env = opts.env ?? process.env;
   const f = opts.fetch ?? fetch;
   const ms = opts.timeoutMs ?? 10_000;
+  // The compliance probe runs a real search, and an app with a lot of data (CRM with ~300k
+  // records) needs well over the health check's limit to answer it.
+  const complianceMs = opts.complianceTimeoutMs ?? COMPLIANCE_TIMEOUT_MS;
   const base = internalUrl(app.id, env);
   const contentApp = app.id in CONTENT_KINDS || app.id in overrides(env);
   const skip = app.id === "auth" || app.id === "home";
@@ -127,7 +136,7 @@ export async function probe(app: SuiteApp, opts: { fetch?: Fetch; timeoutMs?: nu
         method: "POST",
         headers: { Authorization: `Bearer ${env.COMPLIANCE_TOKEN ?? ""}`, "Content-Type": "application/json" },
         body: JSON.stringify({ limit: 1 }),
-      }, ms);
+      }, complianceMs);
   const up = health.status !== null || (comp?.status ?? null) !== null;
   let c: { compliance: Compliance; detail: string } = { compliance: "n/a", detail: "Keeps no content of its own" };
   if (comp) c = up ? complianceFromStatus(comp.status, comp.error) : { compliance: "unreachable", detail: "The app isn't answering" };
