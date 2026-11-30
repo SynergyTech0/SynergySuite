@@ -40,7 +40,8 @@ import SheetPivot from "./SheetPivot";
 import { PageSetupDialog, PrintDialog } from "./SheetPrint";
 import { readPageSetup, registerPageSetup, writePageSetup } from "@/lib/sheet-page-setup";
 import { areaText, printRenderers, printSheet, type PageModel, type Range as PrintRange } from "@/lib/sheet-print";
-import { renderToStaticMarkup } from "react-dom/server";
+// The browser build: Turbopack resolves bare "react-dom/server" to the Node one (async_hooks) in client code.
+import { renderToStaticMarkup } from "react-dom/server.browser";
 import { nextPivotName, pivotsOf, registerPivots, savePivots, writePivot, type PivotStore } from "@/lib/sheet-pivots";
 import type { PivotDef } from "@/lib/pivot";
 import SheetOutline, { adoptInsertedIntoGroups, groupSelection, toggleGroupAtSelection } from "./SheetOutline";
