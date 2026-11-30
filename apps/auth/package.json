@@ -15,7 +15,7 @@
     "@simplewebauthn/server": "^13.3.2",
     "bcryptjs": "^2.4.3",
     "jose": "^5.9.6",
-    "next": "15.1.6",
+    "next": "15.5.29",
     "node-forge": "^1.4.0",
     "nodemailer": "^9.0.3",
     "pg": "^8.13.1",
