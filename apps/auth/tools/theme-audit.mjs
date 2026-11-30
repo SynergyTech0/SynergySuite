@@ -1364,7 +1364,7 @@ for (const [label, src, token] of [
   const hub = read('app/hub/HubClient.tsx');
   const host = read('public/waffle.js');
   const wpage = read('app/waffle/page.tsx');
-  const mw = read('middleware.ts');
+  const mw = read('proxy.ts');
   const bare = (x) => x.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const has = (label, ok, detail) => check(label, !!ok, detail);
 
@@ -1487,7 +1487,7 @@ if (process.argv.includes('--selftest')) {
   };
   const CSS = 'app/hub.css', HOST = 'public/waffle.js', ICON = 'app/AppIcon.tsx';
   const SUITE = 'public/synergy-theme.css', LAYOUT = 'app/layout.tsx';
-  const HUB = 'app/hub/HubClient.tsx', MW = 'middleware.ts';
+  const HUB = 'app/hub/HubClient.tsx', MW = 'proxy.ts';
   const FRAME = 'app/waffle/WaffleFrame.tsx', WPAGE = 'app/waffle/page.tsx';
   const SABOTAGES = [
     [CSS, 'delete the whole system-dark palette',

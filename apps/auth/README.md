@@ -53,7 +53,7 @@ patterns, running on Next.js with SynergyDB storage.
   one-way hashed.
 - **SAML Single Logout** (SP-initiated, HTTP-Redirect) at `/api/saml/slo`,
   advertised in IdP metadata; degrades to local logout if the SP has no SLO URL.
-- **Security headers** on every response (middleware): strict CSP with
+- **Security headers** on every response (proxy.ts): strict CSP with
   `frame-ancestors 'none'` + `X-Frame-Options: DENY` (blocks consent-screen
   clickjacking), `nosniff`, `no-referrer`, `Permissions-Policy`, and HSTS in prod.
 - **Production guards**: fail-closed at startup if `NODE_ENV=production` and

@@ -16,13 +16,13 @@
     "@simplewebauthn/server": "^13.3.2",
     "bcryptjs": "^2.4.3",
     "jose": "^5.9.6",
-    "next": "15.1.6",
+    "next": "16.4.6",
     "node-forge": "^1.4.0",
     "nodemailer": "^9.0.3",
     "pg": "^8.13.1",
     "qrcode": "^1.5.4",
-    "react": "19.0.0",
-    "react-dom": "19.0.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
     "samlify": "^2.13.1"
   },
   "devDependencies": {
