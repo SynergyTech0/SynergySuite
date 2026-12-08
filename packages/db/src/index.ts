@@ -25,6 +25,13 @@ export function createDb(opts: DbOptions = {}): Db {
     throw new Error("DATABASE_URL must be set in production");
   }
   const pool = new Pool({ ...poolConfig, connectionString });
+  // An idle client whose connection drops (database failover, proxy idle timeout, server restart)
+  // makes the pool emit "error". With no listener Node treats that as an uncaught exception and the
+  // whole app exits. The pool already discards the broken client and opens a new one on the next
+  // query, so logging is all that is needed here.
+  pool.on("error", (err) => {
+    console.error(`[db] idle client error (pool keeps running): ${err.message}`);
+  });
 
   return {
     pool,

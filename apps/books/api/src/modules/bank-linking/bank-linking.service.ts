@@ -2,7 +2,7 @@ import { Injectable, BadRequestException, NotFoundException, Logger } from '@nes
 import { PrismaService } from '../../prisma/prisma.service';
 import { v4 as uuidv4 } from 'uuid';
 
-const PAY_URL = process.env.PAY_SERVICE_URL || 'http://host.docker.internal:9095';
+const PAY_URL = process.env.PAY_SERVICE_URL || 'http://payments:9090';
 const PAY_TOKEN = process.env.PAY_SERVICE_TOKEN || '';
 
 /**

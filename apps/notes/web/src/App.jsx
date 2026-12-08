@@ -26,6 +26,7 @@ const api = {
   search: (s, opts = {}) => req('GET', `/api/search?q=${encodeURIComponent(s)}${opts.space ? `&space=${opts.space}` : ''}`),
   trash: () => req('GET', '/api/trash'),
   restore: id => req('POST', `/api/pages/${id}/restore`),
+  purge: id => req('DELETE', `/api/trash/${id}`),
   versions: id => req('GET', `/api/pages/${id}/versions`),
   version: (id, n) => req('GET', `/api/pages/${id}/versions/${n}`),
   restoreVersion: (id, n) => req('POST', `/api/pages/${id}/versions/${n}/restore`),
@@ -643,6 +644,13 @@ export default function App() {
                       setActiveId(t.id);
                     } catch (e) { flash(e); }
                   }}>restore</button>
+                  <button className="mini danger" onClick={async () => {
+                    if (!confirm(`Delete "${t.title}"${t.subpages > 0 ? ` and its ${t.subpages} subpage${t.subpages > 1 ? 's' : ''}` : ''} forever? This can't be undone.`)) return;
+                    try {
+                      await api.purge(t.id);
+                      setTrash(await api.trash());
+                    } catch (e) { flash(e); }
+                  }}>delete forever</button>
                 </div>
               ))
         ) : results ? (

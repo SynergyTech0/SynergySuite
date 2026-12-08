@@ -19,6 +19,7 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/synergydocs",
   max: 8,
 });
+pool.on("error", (err) => console.error(`[db] idle client error (pool keeps running): ${err.message}`));
 
 const PORT = Number(process.env.COLLAB_PORT || 3071);
 

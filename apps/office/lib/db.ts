@@ -13,6 +13,7 @@ export function pool(): Pool {
       connectionString: process.env.DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/synergydocs",
       max: 8,
     });
+    global.__docsPool.on("error", (err: Error) => console.error(`[db] idle client error (pool keeps running): ${err.message}`));
   }
   return global.__docsPool;
 }

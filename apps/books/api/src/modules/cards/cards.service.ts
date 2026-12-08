@@ -27,7 +27,7 @@ export class CardsService {
     this.baseUrl = (
       this.config.get<string>('PAY_SERVICE_URL') ||
       this.config.get<string>('PAYMENTS_URL') ||
-      'http://host.docker.internal:9095'
+      'http://payments:9090'
     ).replace(/\/$/, '');
     this.token =
       this.config.get<string>('PAY_SERVICE_TOKEN') || this.config.get<string>('PAYMENTS_TOKEN') || '';
