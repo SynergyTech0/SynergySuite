@@ -176,7 +176,7 @@ button { font-family: inherit; }
   display: flex; align-items: center; justify-content: space-between; height: 49px; min-height: 49px;
   padding: 0 16px; border-bottom: 1px solid var(--line); box-shadow: 0 1px 0 rgba(0,0,0,.02);
 }
-.chan-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.chan-heading { display: flex; align-items: center; gap: 10px; min-width: 0; position: relative; }
 .chan-name {
   display: flex; align-items: center; gap: 5px; background: none; border: none; cursor: pointer;
   font-weight: 900; font-size: 18px; color: var(--fg); padding: 3px 6px; border-radius: 6px;
@@ -413,3 +413,8 @@ button { font-family: inherit; }
 .dm-picker-item:hover .dm-picker-tag { opacity: 1; }
 .dm-picker-tag.add { color: #1264a3; border-color: #1264a3; }
 .dm-picker-tag.open { color: #616061; border-color: #ababab; }
+
+/* Channel name menu and the Files tab. */
+.chan-menu { left: 0; right: auto; }
+.invite-row.danger { color: #b42318; }
+.files-list a.invite-row { text-decoration: none; }

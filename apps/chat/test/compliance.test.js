@@ -186,4 +186,24 @@ test('chat compliance', { skip: !url && 'TEST_DATABASE_URL not set' }, async t =
     assert.equal(aliceRow.deleted_at, null);
     assert.equal(aliceRow.body, `old note from ${alice}`);
   });
+
+  await t.test('channel files list, and delete channel for its creator unless someone is on hold', async () => {
+    const wsId = (await api('GET', '/api/me', { as: bob })).body.activeWorkspace;
+    const ch = (await api('POST', '/api/channels', { as: bob, body: { name: 'qa-scratch', kind: 'private', workspaceId: wsId } })).body;
+    await api('POST', `/api/channels/${ch.id}/messages`, { as: bob, body: { body: '📎 [plan.pdf](https://drive.example.com/preview/abc) · 12 KB' } });
+    await api('POST', `/api/channels/${ch.id}/messages`, { as: bob, body: { body: 'no file here' } });
+    const files = (await api('GET', `/api/channels/${ch.id}/files`, { as: bob })).body;
+    assert.deepEqual(files.map(f => [f.name, f.url]), [['plan.pdf', 'https://drive.example.com/preview/abc']]);
+    assert.equal((await api('GET', `/api/channels/${ch.id}/files`, { as: alice })).status, 403);
+    assert.equal((await api('DELETE', `/api/channels/${ch.id}`, { as: alice })).status, 403);
+    assert.equal((await api('DELETE', `/api/channels/${ch.id}`, { as: bob })).status, 200);
+    assert.equal((await db.q('SELECT count(*)::int AS n FROM messages WHERE channel_id = $1', [ch.id])).rows[0].n, 0);
+    assert.ok(!(await api('GET', '/api/me', { as: bob })).body.channels.some(c => Number(c.id) === Number(ch.id)));
+
+    // Alice is on hold: a channel she wrote in stays.
+    const held = (await api('POST', '/api/channels', { as: bob, body: { name: 'qa-held', kind: 'public', workspaceId: wsId } })).body;
+    await api('POST', `/api/channels/${held.id}/join`, { as: alice });
+    await api('POST', `/api/channels/${held.id}/messages`, { as: alice, body: { body: 'keep me' } });
+    assert.equal((await api('DELETE', `/api/channels/${held.id}`, { as: bob })).status, 409);
+  });
 });
