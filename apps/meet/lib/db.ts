@@ -15,6 +15,7 @@ export function pool(): Pool {
       max: 5,
       idleTimeoutMillis: 30_000,
     });
+    _pool.on("error", (err: Error) => console.error(`[db] idle client error (pool keeps running): ${err.message}`));
   }
   return _pool;
 }

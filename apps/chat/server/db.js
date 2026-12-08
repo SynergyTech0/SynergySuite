@@ -89,7 +89,9 @@ async function upsertUser(email, name) {
   if (cached) return cached;
   const { rows } = await q(
     `INSERT INTO users (email, name, color) VALUES ($1, $2, $3)
-     ON CONFLICT (email) DO UPDATE SET last_seen_at = now()
+     ON CONFLICT (email) DO UPDATE SET last_seen_at = now(),
+       -- Repair names stored from a numeric account id ("3") before the gateway sent real names.
+       name = CASE WHEN users.name ~ '^[0-9]+$' THEN EXCLUDED.name ELSE users.name END
      RETURNING *`,
     [email, name, colorFor(email)]
   );

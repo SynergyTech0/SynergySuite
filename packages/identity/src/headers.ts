@@ -80,6 +80,8 @@ export function identify(h: HeaderSource, opts: IdentifyOptions = optionsFromEnv
 
   email = email.toLowerCase().trim();
   if (!email.includes("@")) return null;
-  if (!name || name.includes("@")) name = displayNameFromEmail(email);
+  // An account id is not a name: some sign-ins hand the numeric subject ("3") over as the
+  // username, and apps then show people as "3".
+  if (!name || name.includes("@") || name === subject || /^\d+$/.test(name.trim())) name = displayNameFromEmail(email);
   return { email, name, subject: subject || email };
 }

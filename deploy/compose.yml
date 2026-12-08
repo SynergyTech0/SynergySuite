@@ -662,6 +662,8 @@ services:
       # Lets the Portal add-on list a client's invoices (/api/svc/invoices) and Ops send fixed
       # assets (/api/svc/fixed-assets). Empty turns these off.
       BOOKS_SVC_TOKEN: ${BOOKS_SVC_TOKEN:-}
+      # The shared Stripe service (Synergy-private apps/payments, compose service "payments", port 9090).
+      PAYMENTS_URL: ${PAYMENTS_URL:-http://payments:9090}
 
   # Job queue for Books (background tax and bank classification).
   redis:
