@@ -49,3 +49,10 @@ test('guest tokens round-trip and reject tampering and expiry', () => {
   assert.strictEqual(verifyGuestToken('garbage', 'k'), null);
   assert.ok(body);
 });
+
+test('a numeric username (the account id passed as preferred_username) is not a name', () => {
+  const h = { 'x-auth-request-email': 'shane@example.com', 'x-auth-request-user': '3', 'x-auth-request-preferred-username': '3' };
+  assert.strictEqual(identify(h, {}).name, 'Shane');
+  const h2 = { 'x-auth-request-email': 'a@b.co', 'x-auth-request-user': 'sub-9', 'x-auth-request-preferred-username': 'sub-9' };
+  assert.strictEqual(identify(h2, {}).name, 'A');
+});

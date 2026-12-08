@@ -70,7 +70,7 @@ router.get('/me', wrap(async (req, res) => {
      ORDER BY u.name`, [wsId])).rows;
 
   const channels = (await db.q(
-    `SELECT c.id, c.kind, c.name, c.topic, c.dm_key, cm.last_read_msg,
+    `SELECT c.id, c.kind, c.name, c.topic, c.dm_key, c.created_by, cm.last_read_msg,
        (SELECT count(*) FROM channel_members x WHERE x.channel_id = c.id)::int AS member_count,
        COALESCE((SELECT count(*) FROM messages m
           WHERE m.channel_id = c.id AND m.id > cm.last_read_msg
@@ -160,6 +160,43 @@ router.post('/channels/:id/invite', wrap(async (req, res) => {
 router.post('/channels/:id/leave', wrap(async (req, res) => {
   const chId = Number(req.params.id);
   await db.q('DELETE FROM channel_members WHERE channel_id = $1 AND user_id = $2', [chId, req.user.id]);
+  res.json({ ok: true });
+}));
+
+// Files shared in a channel: the attachment messages ("📎 [name](url)") that are still there.
+const FILE_RE = /^📎 \[([^\]]*)\]\((\S+?)\)/u;
+router.get('/channels/:id/files', wrap(async (req, res) => {
+  const chId = Number(req.params.id);
+  if (!await db.isMember(chId, req.user.id)) return res.status(403).json({ error: 'not a member' });
+  const { rows } = await db.q(
+    `SELECT id, user_id, body, created_at FROM messages
+      WHERE channel_id = $1 AND deleted_at IS NULL AND body LIKE $2
+      ORDER BY id DESC LIMIT 500`, [chId, '📎 [%']);
+  res.json(rows.map(r => {
+    const m = FILE_RE.exec(r.body);
+    return m && { messageId: r.id, userId: r.user_id, name: m[1], url: m[2], createdAt: r.created_at };
+  }).filter(Boolean));
+}));
+
+// Delete a channel for everyone. Only the person who created it may, and not while anyone
+// who wrote in it is on legal hold (their messages have to stay).
+router.delete('/channels/:id', wrap(async (req, res) => {
+  const chId = Number(req.params.id);
+  const ch = (await db.q(`SELECT * FROM channels WHERE id = $1 AND kind <> 'dm'`, [chId])).rows[0];
+  if (!ch) return res.status(404).json({ error: 'not found' });
+  if (Number(ch.created_by) !== Number(req.user.id)) {
+    return res.status(403).json({ error: 'Only the person who created this channel can delete it.' });
+  }
+  const authors = (await db.q(
+    `SELECT DISTINCT u.email FROM messages m JOIN users u ON u.id = m.user_id WHERE m.channel_id = $1`, [chId])).rows;
+  for (const a of authors) {
+    if (await compliance.policy.onHold(a.email)) {
+      return res.status(409).json({ error: 'Someone in this channel is under a legal hold, so it has to stay.' });
+    }
+  }
+  const members = await db.memberIds(chId);
+  await db.q('DELETE FROM channels WHERE id = $1', [chId]);
+  for (const uid of members) hub.sendTo(Number(uid), { type: 'channel.removed', channelId: chId });
   res.json({ ok: true });
 }));
 
