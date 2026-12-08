@@ -207,4 +207,24 @@ test('notes compliance', { skip: !url && 'TEST_DATABASE_URL not set' }, async t 
     assert.equal(Buffer.from(terms.base64, 'base64').toString(), 'secret terms');
     assert.equal(it.attachments.length, 2);
   });
+
+  await t.test('delete forever removes a trash entry, but not one under a legal hold', async () => {
+    const tmp = (await api('POST', '/api/pages', { as: bob, body: { title: 'Throwaway', body: 'scratch' } })).body;
+    const sub = (await api('POST', '/api/pages', { as: bob, body: { title: 'Throwaway child', parentId: tmp.id } })).body;
+    assert.equal((await api('DELETE', `/api/pages/${tmp.id}`, { as: bob })).status, 200);
+    assert.equal((await api('DELETE', `/api/trash/${tmp.id}`, { as: carol })).status, 403);
+    const r = await api('DELETE', `/api/trash/${tmp.id}`, { as: bob });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.ok, true);
+    const trash = (await api('GET', '/api/trash', { as: bob })).body;
+    assert.ok(!trash.some(x => [tmp.id, sub.id].map(String).includes(String(x.id))));
+    assert.equal((await api('POST', `/api/pages/${tmp.id}/restore`, { as: bob })).status, 404);
+    assert.equal((await api('DELETE', `/api/trash/${tmp.id}`, { as: bob })).status, 404);
+
+    // Alice is on hold: her page stays even after it is trashed.
+    const held = (await api('POST', '/api/pages', { as: alice, body: { title: 'Held page' } })).body;
+    assert.equal((await api('DELETE', `/api/pages/${held.id}`, { as: alice })).status, 200);
+    assert.equal((await api('DELETE', `/api/trash/${held.id}`, { as: alice })).status, 409);
+    assert.ok((await api('GET', '/api/trash', { as: alice })).body.some(x => String(x.id) === String(held.id)));
+  });
 });

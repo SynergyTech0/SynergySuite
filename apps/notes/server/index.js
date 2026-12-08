@@ -3,7 +3,7 @@ const path = require('path');
 const { createDb } = require('@synergy/db');
 const { baseApp, requireUser, requireBearer, wrap, errorHandler, serveSpa } = require('@synergy/server');
 const { portFor } = require('@synergy/config');
-const { createCompliance, holdsEveryVersion } = require('./compliance');
+const { createCompliance, holdsEveryVersion, policy } = require('./compliance');
 const { createSearch } = require('./search');
 const { SearchInputError } = require('@synergy/search');
 
@@ -605,6 +605,41 @@ router.post('/pages/:id/restore', wrap(async (req, res) => {
     `UPDATE pages SET deleted_at = NULL, deleted_by = NULL, deleted_batch = NULL
       WHERE deleted_batch = $1`, [target.deleted_batch]);
   res.json({ ok: true, restored: rowCount });
+}));
+
+// Delete forever: removes one trash entry (the page and the subpages trashed with
+// it) for good, with its versions, comments and attachments. Space admins can
+// purge anything in the trash; editors only what they trashed themselves. Content
+// whose owner, editor or deleter is on legal hold stays.
+router.delete('/trash/:id', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const target = (await q(
+    'SELECT id, space_id, deleted_by, deleted_batch FROM pages WHERE id = $1 AND deleted_at IS NOT NULL',
+    [id])).rows[0];
+  if (!target) return res.status(404).json({ error: 'not in trash' });
+  const role = await spaceRole(req.userEmail, target.space_id);
+  const mine = String(target.deleted_by || '').toLowerCase() === String(req.userEmail).toLowerCase();
+  if (!role || ROLE_RANK[role] < 2 || (ROLE_RANK[role] < 3 && !mine)
+      || await pageRestrictionBlocks(req.userEmail, target.id, role))
+    return res.status(403).json({ error: 'forbidden' });
+
+  const rows = (await q(
+    `SELECT id, created_by, updated_by, deleted_by FROM pages
+      WHERE deleted_batch = $1 AND deleted_at IS NOT NULL`, [target.deleted_batch])).rows;
+  const people = new Set();
+  for (const r of rows) for (const e of [r.created_by, r.updated_by, r.deleted_by]) if (e) people.add(e);
+  for (const e of people) {
+    if (await policy.onHold(e)) {
+      return res.status(409).json({ error: 'This page is under a legal hold, so it stays in the trash.' });
+    }
+  }
+  const ids = rows.map(r => r.id);
+  // A subpage trashed separately earlier is its own trash entry: keep it, detached,
+  // instead of letting the cascade take it with this parent.
+  await q(`UPDATE pages SET parent_id = NULL
+            WHERE parent_id = ANY($1::bigint[]) AND NOT (id = ANY($1::bigint[]))`, [ids]);
+  const { rowCount } = await q('DELETE FROM pages WHERE id = ANY($1::bigint[])', [ids]);
+  res.json({ ok: true, deleted: rowCount });
 }));
 
 // Version history. The list flags the entry that matches the live page as
