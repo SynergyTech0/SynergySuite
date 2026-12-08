@@ -30,6 +30,8 @@ export const api = {
   joinChannel: id => req('POST', `/api/channels/${id}/join`),
   invite: (id, userId) => req('POST', `/api/channels/${id}/invite`, { userId }),
   leaveChannel: id => req('POST', `/api/channels/${id}/leave`),
+  deleteChannel: id => req('DELETE', `/api/channels/${id}`),
+  channelFiles: id => req('GET', `/api/channels/${id}/files`),
   openDm: (userId, workspaceId) => req('POST', '/api/dms', { userId, workspaceId }),
   messages: (id, opts = {}) => {
     const p = new URLSearchParams();

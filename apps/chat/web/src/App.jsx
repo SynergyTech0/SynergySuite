@@ -610,6 +610,7 @@ export default function App() {
               onTyping={() => wsRef.current?.typing(Number(active.id))}
               onOpenThread={openThread}
               onInvite={async uid => { try { await api.invite(active.id, uid); } catch (e) { flashError(e); } }}
+              onGone={() => { loadMe().catch(() => {}); }}
               flashError={flashError}
             />
           ) : <div className="empty">Select a channel to get started</div>}
@@ -743,7 +744,7 @@ function DlpDialog({ prompt, onDone }) {
 }
 
 // ---------- channel view ----------
-function ChannelView({ channel, label, online, me, users, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onInvite, flashError }) {
+function ChannelView({ channel, label, online, me, users, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onInvite, onGone, flashError }) {
   const invitable = (directory && directory.length ? directory : users);
   const listRef = useRef(null);
   const fileRef = useRef(null);
@@ -752,8 +753,32 @@ function ChannelView({ channel, label, online, me, users, directory, usersById, 
   const inviteBtnRef = useRef(null);
   const invitePopRef = useRef(null);
   const [uploading, setUploading] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [tab, setTab] = useState('messages');
+  const [files, setFiles] = useState(null);
   const chId = Number(channel.id);
   const isDm = channel.kind === 'dm';
+  const isOwner = !isDm && Number(channel.created_by) === Number(me.id);
+
+  useEffect(() => {
+    if (tab !== 'files') return;
+    let live = true;
+    setFiles(null);
+    api.channelFiles(chId).then(f => { if (live) setFiles(f); }).catch(e => { if (live) { setFiles([]); flashError(e); } });
+    return () => { live = false; };
+  }, [tab, chId, messages.length]);
+
+  async function leave() {
+    setShowMenu(false);
+    if (!confirm(`Leave #${label}?${channel.kind === 'private' ? ' You will need an invite to come back.' : ''}`)) return;
+    try { await api.leaveChannel(chId); onGone(); } catch (e) { flashError(e); }
+  }
+
+  async function remove() {
+    setShowMenu(false);
+    if (!confirm(`Delete #${label} and all of its messages for everyone? This can't be undone.`)) return;
+    try { await api.deleteChannel(chId); onGone(); } catch (e) { flashError(e); }
+  }
   const dmUser = isDm ? users.find(u => (channel.member_ids || []).map(Number).includes(Number(u.id)) && Number(u.id) !== Number(me.id)) : null;
 
   // Start a SynergyMeet video huddle for this channel and drop a join link in.
@@ -817,12 +842,20 @@ function ChannelView({ channel, label, online, me, users, directory, usersById, 
     <>
       <header className="chan-header">
         <div className="chan-heading">
-          <button className="chan-name">
+          <button className="chan-name" aria-haspopup="menu" aria-expanded={showMenu} onClick={() => setShowMenu(s => !s)}>
             {isDm
               ? <><span className={`presence lg ${dmUser && online.has(Number(dmUser.id)) ? 'on' : ''}`} />{label}</>
               : <><span className="chan-ic">{channel.kind === 'private' ? <Icon name="lock" size={15} /> : '#'}</span>{label}</>}
             <Icon name="caret" size={15} className="chan-caret" />
           </button>
+          {showMenu && (
+            <div className="invite-pop chan-menu" role="menu" aria-label={`${label} options`}>
+              <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setTab('files'); }}>
+                <Icon name="files" size={15} /> Files in this {isDm ? 'conversation' : 'channel'}</button>
+              {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={leave}>Leave channel</button>}
+              {isOwner && <button type="button" role="menuitem" className="invite-row danger" onClick={remove}>Delete channel</button>}
+            </div>
+          )}
           {channel.topic && <div className="chan-topic">{channel.topic}</div>}
         </div>
         <div className="chan-tools">
@@ -891,12 +924,26 @@ function ChannelView({ channel, label, online, me, users, directory, usersById, 
       </header>
 
       <div className="tabs">
-        <button className="tab active"><Icon name="dm" size={15} /> Messages</button>
-        <button className="tab"><Icon name="files" size={15} /> Files</button>
-        <button className="tab tab-add"><Icon name="plus" size={15} /></button>
+        <button className={`tab ${tab === 'messages' ? 'active' : ''}`} onClick={() => setTab('messages')}><Icon name="dm" size={15} /> Messages</button>
+        <button className={`tab ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}><Icon name="files" size={15} /> Files</button>
       </div>
 
-      <div className="msg-list" ref={listRef}>
+      {tab === 'files' && (
+        <div className="msg-list files-list">
+          {files === null ? <div className="chan-intro"><p>Loading files…</p></div>
+            : files.length === 0 ? <div className="chan-intro"><p>No files shared here yet. Attach one from the message box.</p></div>
+            : files.map(f => (
+              <a key={f.messageId} className="invite-row" href={f.url} target="_blank" rel="noopener noreferrer">
+                <Icon name="files" size={15} /> {f.name}
+                <span className="muted" style={{ marginLeft: 'auto' }}>
+                  {usersById[f.userId]?.name || ''} · {new Date(f.createdAt).toLocaleDateString()}
+                </span>
+              </a>
+            ))}
+        </div>
+      )}
+
+      <div className="msg-list" ref={listRef} style={tab === 'files' ? { display: 'none' } : undefined}>
         {messages.length >= 50 && <button className="load-older" onClick={loadOlder}>Load older messages</button>}
         {messages.length === 0 && (
           <div className="chan-intro">
