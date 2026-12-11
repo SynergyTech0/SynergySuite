@@ -162,6 +162,8 @@ CREATE TABLE IF NOT EXISTS sa_refresh_tokens (
   expires_ms  BIGINT,
   revoked     BIGINT DEFAULT 0,
   rotated     BIGINT DEFAULT 0,     -- superseded by a newer token in the family
+  rotated_ms  BIGINT,               -- when it was rotated (reuse grace window)
+  successor_enc TEXT,               -- encrypted successor token, handed back on a reuse within the grace window
   created_ms  BIGINT
 );
 CREATE INDEX IF NOT EXISTS sa_refresh_family_idx ON sa_refresh_tokens(family_id);
@@ -327,6 +329,9 @@ const MIGRATIONS = [
   `ALTER TABLE sa_saml_sps ADD COLUMN slo_url TEXT`,
   // sa_apps copied from an older Hub has no suite column.
   `ALTER TABLE sa_apps ADD COLUMN suite BIGINT DEFAULT 0`,
+  // Refresh-token reuse grace window: when a token was rotated and its (encrypted) successor.
+  `ALTER TABLE sa_refresh_tokens ADD COLUMN rotated_ms BIGINT`,
+  `ALTER TABLE sa_refresh_tokens ADD COLUMN successor_enc TEXT`,
 ];
 
 /** Where a suite app lives: its subdomain behind Caddy, or its own port without a domain. */
