@@ -27,6 +27,7 @@ const COVERED = {
   docs: 'office', sheets: 'office', slides: 'office', forms: 'forms', notes: 'notes', meet: 'meet',
   desk: 'desk', time: 'projects', stock: 'commerce', sign: 'sign', people: 'hr', synergytrust: 'trust',
   law: 'law', books: 'books', invoice: 'books', bills: 'books', billing: 'books', budget: 'books', expense: 'books',
+  livechat: 'livechat', learn: 'learn', shifts: 'shifts', hire: 'hire',
 };
 
 async function readStdin() {
