@@ -7,6 +7,7 @@ const express = require('express');
 const db = require('./db');
 const hub = require('./ws');
 const { messageRow } = require('./api');
+const compliance = require('./compliance');
 const { cameThroughGateway, displayNameFromEmail } = require('@synergy/identity');
 const { appUrl } = require('@synergy/config');
 
@@ -239,6 +240,45 @@ router.delete('/teams/:source', wrap(async (req, res) => {
     'DELETE FROM channel_members cm USING channels c WHERE c.id = cm.channel_id AND c.workspace_id = $1', [ws.id]);
   for (const uid of removed) hub.sendTo(uid, { type: 'channel.removed', workspaceId: Number(ws.id) });
   res.json({ ok: true });
+}));
+
+// ---- acting as a person, for other suite services (Synapse posts a session brief back to the
+// channel it was started from). The caller names the person; the channel is still the authority:
+// only channels they are a member of are listed or written to, and DLP applies as if they typed it.
+async function actingUser(req) {
+  const email = normEmail(req.query.email || (req.body || {}).email);
+  if (!email.includes('@')) return null;
+  return (await db.q('SELECT id, email, name FROM users WHERE email = $1', [email])).rows[0] || null;
+}
+
+router.get('/as/channels', wrap(async (req, res) => {
+  const user = await actingUser(req);
+  if (!user) return res.status(404).json({ error: 'no such person' });
+  const { rows } = await db.q(
+    `SELECT c.id, c.name, c.topic FROM channels c
+       JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $1
+      WHERE c.kind <> 'dm' ORDER BY c.name`, [user.id]);
+  res.json({ channels: rows.map(c => ({ id: String(c.id), name: String(c.name || ''), topic: String(c.topic || '') })) });
+}));
+
+router.post('/as/channels/:id/messages', wrap(async (req, res) => {
+  const user = await actingUser(req);
+  if (!user) return res.status(404).json({ error: 'no such person' });
+  const chId = Number(req.params.id);
+  if (!chId || !await db.isMember(chId, user.id)) return res.status(403).json({ error: 'not a member' });
+  const body = String((req.body || {}).body || '').slice(0, 8000).trim();
+  if (!body) return res.status(400).json({ error: 'empty message' });
+  const dlp = await compliance.checkMessageDlp(user, { channelId: chId, text: body });
+  if (dlp.refuse) return res.status(dlp.refuse.status).json(dlp.refuse.body);
+  const { rows } = await db.q(
+    'INSERT INTO messages (channel_id, user_id, body) VALUES ($1,$2,$3) RETURNING id', [chId, user.id, body]);
+  const msg = await messageRow(rows[0].id);
+  dlp.report(msg.id);
+  await db.q(
+    `UPDATE channel_members SET last_read_msg = GREATEST(last_read_msg, $3)
+     WHERE channel_id = $1 AND user_id = $2`, [chId, user.id, msg.id]);
+  hub.broadcastChannel(chId, { type: 'message.new', message: msg });
+  res.json(msg);
 }));
 
 // Anything else under /api/svc is not ours; never fall through to the signed-in API.
