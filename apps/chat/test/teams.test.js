@@ -135,6 +135,25 @@ test('chat team service routes', { skip: !url && 'TEST_DATABASE_URL not set' }, 
     assert.deepEqual((await svc('GET', `/teams/${SOURCE}/activity`)).body.messages.map(x => x.body), ['Second', 'Hello team']);
   });
 
+  await t.test('acts as a person: lists their channels and posts where they are a member', async () => {
+    const l = await svc('GET', `/as/channels?email=${encodeURIComponent('BEN@example.com')}`);
+    assert.equal(l.status, 200);
+    assert.deepEqual(l.body.channels.map(c => c.id).sort(), first.channels.map(c => String(c.id)).sort());
+    assert.equal((await svc('GET', '/as/channels?email=nobody@example.com')).status, 404);
+    assert.equal((await svc('GET', `/as/channels?email=${ann}`, undefined, 'wrong')).status, 404);
+
+    const ch = first.channels[0].id;
+    const p = await svc('POST', `/as/channels/${ch}/messages`, { email: ben, body: ' Brief: done ' });
+    assert.equal(p.status, 200);
+    assert.equal(p.body.body, 'Brief: done');
+    assert.equal(Number(p.body.channel_id), ch);
+    assert.equal((await svc('POST', `/as/channels/${ch}/messages`, { email: cat, body: 'x' })).status, 403);
+    assert.equal((await svc('POST', `/as/channels/${ch}/messages`, { email: ben, body: ' ' })).status, 400);
+    assert.equal((await svc('POST', `/as/channels/${ch}/messages`, { email: ben, body: 'x' }, 'wrong')).status, 404);
+    // Leave the message count where the delete test expects it.
+    await db.q('DELETE FROM messages WHERE id = $1', [p.body.id]);
+  });
+
   await t.test('delete removes everyone and keeps messages; ok when absent', async () => {
     assert.deepEqual((await svc('DELETE', `/teams/${SOURCE}`)).body, { ok: true });
     assert.deepEqual(await wsMembers(first.workspaceId), []);
