@@ -3,10 +3,16 @@ import bcrypt from 'bcryptjs';
 import { q, now } from './db';
 import { signJwt, issuer } from './keys';
 import { findById, b, type User } from './users';
+import { encryptSecret, decryptSecret } from './crypto';
 
 export const ACCESS_TTL_S = 15 * 60;
 export const CODE_TTL_MS = 120 * 1000;
 export const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** A refresh token presented again this soon after it was rotated is a race between
+ *  parallel requests of the same browser session (the gateway refreshes on whichever
+ *  request sees the expired access token first), not theft: hand back the same
+ *  successor instead of revoking the family. */
+export const REFRESH_REUSE_GRACE_MS = 30 * 1000;
 
 export const SUPPORTED_SCOPES = ['openid', 'profile', 'email', 'offline_access'];
 
@@ -129,10 +135,13 @@ export function verifyPkce(row: CodeRow, verifier: string | null): boolean {
 
 /* ---- refresh tokens (rotating, Auth0-style family reuse detection) ---- */
 
+const newRefreshToken = () => 'sart_' + randomBytes(32).toString('base64url');
+
 export async function issueRefreshToken(p: {
   userId: string | number; clientId: string; scope: string; sessionSid: string | null; familyId?: string;
+  token?: string;
 }): Promise<string> {
-  const token = 'sart_' + randomBytes(32).toString('base64url');
+  const token = p.token ?? newRefreshToken();
   await q(
     `INSERT INTO sa_refresh_tokens (token_hash, family_id, user_id, client_id, scope, session_sid, expires_ms, created_ms)
      VALUES ($1::text, $2::text, $3::bigint, $4::text, $5::text, $6::text, $7::bigint, $8::bigint)`,
@@ -144,6 +153,7 @@ export async function issueRefreshToken(p: {
 export type RefreshRow = {
   token_hash: string; family_id: string; user_id: string; client_id: string; scope: string;
   session_sid: string | null; expires_ms: string | number; revoked: string | number; rotated: string | number;
+  rotated_ms?: string | number | null; successor_enc?: string | null;
 };
 
 export async function revokeFamily(familyId: string): Promise<void> {
@@ -153,20 +163,35 @@ export async function revokeFamily(familyId: string): Promise<void> {
 export type RotateResult = { ok: boolean; newToken?: string; row?: RefreshRow; error?: 'invalid' | 'reused' };
 
 export async function rotateRefreshToken(token: string, clientId: string): Promise<RotateResult> {
-  const rows = await q<RefreshRow>(`SELECT * FROM sa_refresh_tokens WHERE token_hash = $1::text`, [sha256hex(token)]);
+  const hash = sha256hex(token);
+  const rows = await q<RefreshRow>(`SELECT * FROM sa_refresh_tokens WHERE token_hash = $1::text`, [hash]);
   const r = rows[0];
   if (!r || r.client_id !== clientId || Number(r.expires_ms) < Date.now()) return { ok: false, error: 'invalid' };
   if (Number(r.revoked) !== 0) return { ok: false, error: 'invalid' };
-  if (Number(r.rotated) !== 0) {
-    // Reuse of a rotated token => the family is compromised. Kill it all.
-    await revokeFamily(r.family_id);
-    return { ok: false, error: 'reused' };
+  if (Number(r.rotated) === 0) {
+    // Claim the rotation atomically: of two parallel refreshes only one sees rotated = 0 here.
+    const newToken = newRefreshToken();
+    const claimed = await q<{ token_hash: string }>(
+      `UPDATE sa_refresh_tokens SET rotated = 1::bigint, rotated_ms = $2::bigint, successor_enc = $3::text
+       WHERE token_hash = $1::text AND rotated = 0::bigint RETURNING token_hash`,
+      [hash, now(), encryptSecret(newToken)],
+    );
+    if (claimed.length === 1) {
+      await issueRefreshToken({
+        userId: r.user_id, clientId: r.client_id, scope: r.scope, sessionSid: r.session_sid, familyId: r.family_id, token: newToken,
+      });
+      return { ok: true, newToken, row: r };
+    }
   }
-  await q(`UPDATE sa_refresh_tokens SET rotated = 1::bigint WHERE token_hash = $1::text`, [r.token_hash]);
-  const newToken = await issueRefreshToken({
-    userId: r.user_id, clientId: r.client_id, scope: r.scope, sessionSid: r.session_sid, familyId: r.family_id,
-  });
-  return { ok: true, newToken, row: r };
+  // Already rotated (before this request, or by a parallel one just now).
+  const cur = (await q<RefreshRow>(`SELECT * FROM sa_refresh_tokens WHERE token_hash = $1::text`, [hash]))[0];
+  if (cur && Number(cur.revoked) === 0 && cur.rotated_ms != null && Date.now() - Number(cur.rotated_ms) <= REFRESH_REUSE_GRACE_MS) {
+    const successor = decryptSecret(cur.successor_enc);
+    if (successor) return { ok: true, newToken: successor, row: cur };
+  }
+  // Reuse of a rotated token outside the grace window => the family is compromised. Kill it all.
+  await revokeFamily(r.family_id);
+  return { ok: false, error: 'reused' };
 }
 
 export async function findRefreshToken(token: string): Promise<RefreshRow | null> {
