@@ -5,6 +5,8 @@ import { createDb, type Db } from "@synergy/db";
  * event is a row in `events`. No address, cookie or personal data is kept: a visitor is a hash
  * of the site, the visitor's address and browser, and a salt that changes every day and is then
  * deleted, so a visitor can be counted once per day but never followed from one day to the next.
+ * The only location kept is a coarse country code, derived from the visitor's address at collect
+ * time; the address itself is never stored.
  * `sites` and `events` keep the columns of the earlier standalone tool, so its data loads in.
  */
 const SCHEMA = `
@@ -28,6 +30,7 @@ CREATE TABLE IF NOT EXISTS events (
   at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE events ADD COLUMN IF NOT EXISTS device TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS events_site_at_idx ON events (site_id, at DESC);
 CREATE INDEX IF NOT EXISTS events_site_visitor_idx ON events (site_id, visitor);
 

@@ -13,6 +13,7 @@ type Stats = {
   topRefs: { source: string; visitors: number }[];
   topEvents: { name: string; count: number }[];
   devices: { device: string; visitors: number }[];
+  countries: { country: string; visitors: number }[];
   live: number;
 };
 
@@ -164,6 +165,7 @@ function Dashboard({ site, onChanged, onError }: { site: Site; onChanged: () => 
               <Top title="Sources" rows={stats.topRefs.map((r) => ({ label: r.source, n: r.visitors }))} />
               <Top title="Events" rows={stats.topEvents.map((e) => ({ label: e.name, n: e.count }))} empty="No custom events in this range." />
               <Top title="Devices" rows={stats.devices.map((d) => ({ label: d.device, n: d.visitors }))} />
+              <Top title="Countries" rows={stats.countries.map((c) => ({ label: c.country, n: c.visitors }))} empty="No location data yet." />
             </div>
           </>
         )}
