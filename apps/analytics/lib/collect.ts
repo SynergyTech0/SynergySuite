@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import geoip from "geoip-lite";
 import { q } from "./db";
 
 /** What the tracking script sends: site key, kind, event name, page address, referrer, screen width. */
@@ -8,6 +9,26 @@ const BOTS = /bot|crawl|spider|slurp|preview|monitor|headless|lighthouse|pingdom
 
 export function isBot(ua: string): boolean {
   return !ua || BOTS.test(ua);
+}
+
+const PRIVATE_IP =
+  /^(?:10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|::1$|fc|fd|fe80:)/i;
+
+/**
+ * A coarse ISO-3166 country code for a visitor's address, looked up offline (no third party ever
+ * sees the address). Blank for a private/loopback address, an unknown one, or when lookup fails —
+ * country is the only location kept, and the address itself is never stored (see db.ts).
+ */
+export function countryFor(ip: unknown): string {
+  const raw = String(ip ?? "").trim();
+  if (!raw || raw === "local") return "";
+  const addr = raw.replace(/^::ffff:/i, ""); // unwrap IPv4-mapped IPv6
+  if (PRIVATE_IP.test(addr)) return "";
+  try {
+    return geoip.lookup(addr)?.country || "";
+  } catch {
+    return "";
+  }
 }
 
 /** The host a visit came from, without "www."; blank for direct visits or bad input. */
@@ -100,8 +121,8 @@ export async function record(
   const name = kind === "event" ? String(b.name ?? "").trim().slice(0, 120) || "event" : "pageview";
   const salt = await dailySalt(ctx.now);
   await q(
-    `INSERT INTO events (site_id, kind, name, path, ref_host, visitor, device, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [site.id, kind, name, cleanPath(b.u), refHost(b.r), visitorHash(salt, site.id, ctx.ip, ctx.ua), deviceFor(b.w), ctx.now ?? new Date()],
+    `INSERT INTO events (site_id, kind, name, path, ref_host, visitor, device, country, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [site.id, kind, name, cleanPath(b.u), refHost(b.r), visitorHash(salt, site.id, ctx.ip, ctx.ua), deviceFor(b.w), countryFor(ctx.ip), ctx.now ?? new Date()],
   );
   return "ok";
 }

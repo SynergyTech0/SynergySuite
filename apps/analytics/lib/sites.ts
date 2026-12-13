@@ -78,6 +78,7 @@ export type Stats = {
   topRefs: { source: string; visitors: number }[];
   topEvents: { name: string; count: number }[];
   devices: { device: string; visitors: number }[];
+  countries: { country: string; visitors: number }[];
   live: number;
 };
 
@@ -119,6 +120,11 @@ export async function stats(id: string, daysIn: unknown, now = new Date()): Prom
      FROM events WHERE ${range} GROUP BY 1 ORDER BY visitors DESC`,
     p,
   );
+  const countries = await q<Stats["countries"][number]>(
+    `SELECT COALESCE(NULLIF(country, ''), 'unknown') AS country, count(DISTINCT visitor)::int AS visitors
+     FROM events WHERE ${range} GROUP BY 1 ORDER BY visitors DESC, country LIMIT 12`,
+    p,
+  );
   const [{ n: live }] = await q<{ n: number }>(
     `SELECT count(DISTINCT visitor)::int AS n FROM events WHERE site_id = $1 AND at > $2::timestamptz - interval '5 minutes' AND at <= $2::timestamptz`,
     [site.id, now],
@@ -133,6 +139,7 @@ export async function stats(id: string, daysIn: unknown, now = new Date()): Prom
     topRefs,
     topEvents,
     devices,
+    countries,
     live,
   };
 }
