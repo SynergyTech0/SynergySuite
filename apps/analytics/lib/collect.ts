@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { q } from "./db";
+import { geoFor } from "./geo";
 
 /** What the tracking script sends: site key, kind, event name, page address, referrer, screen width. */
 export type Beacon = { k?: unknown; kind?: unknown; name?: unknown; u?: unknown; r?: unknown; w?: unknown };
@@ -99,9 +100,12 @@ export async function record(
   const kind = b.kind === "event" ? "event" : "pageview";
   const name = kind === "event" ? String(b.name ?? "").trim().slice(0, 120) || "event" : "pageview";
   const salt = await dailySalt(ctx.now);
+  const geo = await geoFor(ctx.ip);
   await q(
-    `INSERT INTO events (site_id, kind, name, path, ref_host, visitor, device, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [site.id, kind, name, cleanPath(b.u), refHost(b.r), visitorHash(salt, site.id, ctx.ip, ctx.ua), deviceFor(b.w), ctx.now ?? new Date()],
+    `INSERT INTO events (site_id, kind, name, path, ref_host, visitor, device, country, region, city, lat, lon, at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [site.id, kind, name, cleanPath(b.u), refHost(b.r), visitorHash(salt, site.id, ctx.ip, ctx.ua), deviceFor(b.w),
+      geo.country, geo.region, geo.city, geo.lat, geo.lon, ctx.now ?? new Date()],
   );
   return "ok";
 }

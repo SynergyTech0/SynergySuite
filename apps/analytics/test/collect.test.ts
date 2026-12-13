@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanDomain, cleanPath, deviceFor, isBot, originMatches, refHost, visitorHash } from "../lib/collect";
+import { geoFor } from "../lib/geo";
 import { SCRIPT, snippet } from "../lib/script";
 
 describe("cleaning what a beacon sends", () => {
@@ -36,6 +37,15 @@ describe("cleaning what a beacon sends", () => {
     expect(originMatches(null, "example.com")).toBe(false);
     expect(originMatches(null, "")).toBe(true);
   });
+  it("returns no geolocation for a private, local or unset address (and never touches the network)", async () => {
+    // Private/loopback/link-local/unset addresses short-circuit before the geo database is consulted,
+    // so this stays offline. A public address needs the downloaded DB, which isn't present under test.
+    for (const ip of ["127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.1", "::1", "local", ""]) {
+      const geo = await geoFor(ip);
+      expect(geo).toEqual({ country: "", region: "", city: "", lat: null, lon: null });
+    }
+  });
+
   it("hashes visitors differently each day", () => {
     const a = visitorHash("salt-1", "1", "203.0.113.5", "UA");
     expect(a).toHaveLength(24);
