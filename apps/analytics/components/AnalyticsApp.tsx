@@ -14,6 +14,8 @@ type Stats = {
   topEvents: { name: string; count: number }[];
   devices: { device: string; visitors: number }[];
   countries: { country: string; visitors: number }[];
+  cities: { city: string; country: string; visitors: number }[];
+  points: { city: string; country: string; lat: number; lon: number; visitors: number }[];
   live: number;
 };
 
@@ -166,11 +168,40 @@ function Dashboard({ site, onChanged, onError }: { site: Site; onChanged: () => 
               <Top title="Events" rows={stats.topEvents.map((e) => ({ label: e.name, n: e.count }))} empty="No custom events in this range." />
               <Top title="Devices" rows={stats.devices.map((d) => ({ label: d.device, n: d.visitors }))} />
               <Top title="Countries" rows={stats.countries.map((c) => ({ label: c.country, n: c.visitors }))} empty="No location data yet." />
+              <Top title="Cities" rows={stats.cities.map((c) => ({ label: c.city + (c.country ? ", " + c.country : ""), n: c.visitors }))} empty="No city data yet." />
             </div>
+            <WorldMap points={stats.points} />
           </>
         )}
       </div>
     </>
+  );
+}
+
+function WorldMap({ points }: { points: Stats["points"] }) {
+  if (!points?.length) return null;
+  const W = 760, H = 380, max = Math.max(1, ...points.map((p) => p.visitors));
+  const proj = (lat: number, lon: number) => [((lon + 180) / 360) * W, ((90 - lat) / 180) * H];
+  return (
+    <div className="card" style={{ marginTop: "1rem" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
+        <strong style={{ fontSize: 14, fontWeight: 500 }}>Where visitors are</strong>
+        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>IP geolocation by DB-IP</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Map of visitor locations"
+        style={{ display: "block", background: "var(--bg-neutral)", borderRadius: 12 }}>
+        {[...Array(5)].map((_, i) => <line key={"h" + i} x1={0} x2={W} y1={(H / 4) * i} y2={(H / 4) * i} stroke="var(--border)" strokeWidth="0.5" />)}
+        {[...Array(7)].map((_, i) => <line key={"v" + i} y1={0} y2={H} x1={(W / 6) * i} x2={(W / 6) * i} stroke="var(--border)" strokeWidth="0.5" />)}
+        {points.map((p, i) => {
+          const [x, y] = proj(p.lat, p.lon); const r = 3 + 9 * Math.sqrt(p.visitors / max);
+          return <g key={i}>
+            <circle cx={x} cy={y} r={r} fill="var(--fill-accent)" opacity="0.28" />
+            <circle cx={x} cy={y} r={2.5} fill="var(--fill-accent)" />
+            <title>{(p.city || "?") + (p.country ? ", " + p.country : "") + " — " + p.visitors + " visitors"}</title>
+          </g>;
+        })}
+      </svg>
+    </div>
   );
 }
 

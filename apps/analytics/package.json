@@ -13,14 +13,13 @@
     "@synergy/db": "*",
     "@synergy/identity": "*",
     "@synergy/shell": "*",
-    "geoip-lite": "^1.4.10",
     "lucide-react": "^0.475.0",
+    "maxmind": "^4.3.24",
     "next": "16.3.5",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
   "devDependencies": {
-    "@types/geoip-lite": "^1.4.4",
     "@types/node": "^22.13.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

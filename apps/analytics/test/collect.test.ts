@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cleanDomain, cleanPath, countryFor, deviceFor, isBot, originMatches, refHost, visitorHash } from "../lib/collect";
+import { cleanDomain, cleanPath, deviceFor, isBot, originMatches, refHost, visitorHash } from "../lib/collect";
+import { geoFor } from "../lib/geo";
 import { SCRIPT, snippet } from "../lib/script";
 
 describe("cleaning what a beacon sends", () => {
@@ -36,15 +37,12 @@ describe("cleaning what a beacon sends", () => {
     expect(originMatches(null, "example.com")).toBe(false);
     expect(originMatches(null, "")).toBe(true);
   });
-  it("derives a coarse country from an address, and nothing from a private or local one", () => {
-    // Private, loopback, link-local and unset addresses never resolve to a country.
+  it("returns no geolocation for a private, local or unset address (and never touches the network)", async () => {
+    // Private/loopback/link-local/unset addresses short-circuit before the geo database is consulted,
+    // so this stays offline. A public address needs the downloaded DB, which isn't present under test.
     for (const ip of ["127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.1", "::1", "local", ""]) {
-      expect(countryFor(ip)).toBe("");
-    }
-    // A public address resolves to an ISO-3166 alpha-2 code (or "" if the offline DB lacks it);
-    // never anything else. IPv4-mapped IPv6 is unwrapped first.
-    for (const ip of ["8.8.8.8", "1.1.1.1", "::ffff:8.8.8.8"]) {
-      expect(countryFor(ip)).toMatch(/^([A-Z]{2})?$/);
+      const geo = await geoFor(ip);
+      expect(geo).toEqual({ country: "", region: "", city: "", lat: null, lon: null });
     }
   });
 
