@@ -20,7 +20,12 @@ export interface InsightsConfig {
   analysts: string[] | "*";
   /** Suite databases offered as read-only data sources. */
   sources: string[];
-  /** Postgres as a superuser, without a database name: postgres://postgres:pw@postgres:5432 */
+  /**
+   * Postgres without a database name. As a superuser (postgres://postgres:pw@postgres:5432) this
+   * app keeps the reader role's grants itself; as the reader role
+   * (postgres://insights_reader@postgres:5432, password filled in from INSIGHTS_SECRET) the grants
+   * are kept by the database's administrator and this app only checks them.
+   */
   pgUrl: string;
   /** How Metabase reaches that Postgres (host and port as Metabase sees them). */
   pgHost: string;
@@ -69,6 +74,7 @@ export function config(env: Record<string, string | undefined> = process.env): I
   } catch {
     /* reported when the sources are synced */
   }
+  const readerRole = env.INSIGHTS_READER_ROLE || "insights_reader";
   const analystsRaw = (env.INSIGHTS_ANALYST_EMAILS ?? "").trim();
   const sources = (env.INSIGHTS_SOURCES ?? "").split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
   return {
@@ -79,12 +85,24 @@ export function config(env: Record<string, string | undefined> = process.env): I
     admins: emails(env.INSIGHTS_ADMIN_EMAILS || env.ADMIN_EMAILS || env.SEED_ADMIN_EMAIL || env.DEV_USER_EMAIL),
     analysts: analystsRaw === "*" ? "*" : emails(analystsRaw),
     sources: (sources.length ? sources : DEFAULT_SOURCES).filter((s) => /^[a-z][a-z0-9_]*$/.test(s)),
-    pgUrl: pg.replace(/\/[^/@]*$/, "").replace(/\/+$/, ""),
+    pgUrl: withReaderPassword(pg.replace(/\/[^/@]*$/, "").replace(/\/+$/, ""), readerRole, env.INSIGHTS_SECRET || ""),
     pgHost: env.INSIGHTS_PG_HOST || pgHost,
     pgPort: Number(env.INSIGHTS_PG_PORT) || pgPort,
-    readerRole: env.INSIGHTS_READER_ROLE || "insights_reader",
+    readerRole,
     syncMinutes: Number(env.INSIGHTS_SYNC_MINUTES) >= 0 && env.INSIGHTS_SYNC_MINUTES ? Number(env.INSIGHTS_SYNC_MINUTES) : 60,
   };
+}
+
+function withReaderPassword(url: string, role: string, secret: string): string {
+  if (!url || !secret) return url;
+  try {
+    const u = new URL(url);
+    if (decodeURIComponent(u.username) !== role || u.password) return url;
+    u.password = readerPasswordFor(secret);
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return url;
+  }
 }
 
 /** A value only this deployment can work out, from INSIGHTS_SECRET and a purpose. */
@@ -104,7 +122,11 @@ export function personPassword(c: InsightsConfig, email: string): string {
 
 /** The read-only Postgres role's password. Hex, so it never needs quoting. */
 export function readerPassword(c: InsightsConfig): string {
-  return createHmac("sha256", c.secret).update("reader-role").digest("hex");
+  return readerPasswordFor(c.secret);
+}
+
+function readerPasswordFor(secret: string): string {
+  return createHmac("sha256", secret).update("reader-role").digest("hex");
 }
 
 /** Metabase's static embedding key: 64 hex characters, as Metabase expects. */

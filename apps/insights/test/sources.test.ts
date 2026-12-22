@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { Client } from "pg";
 import { config, readerPassword } from "@/lib/config";
 import { grantReader, isSecretColumn } from "@/lib/sources";
@@ -15,6 +17,22 @@ describe("secret columns", () => {
     for (const col of ["id", "name", "total", "amount", "customer", "issuedAt", "stage", "email", "footprint", "shipping_address", "description", "company"]) {
       expect(isSecretColumn(col), col).toBe(false);
     }
+  });
+});
+
+describe("reader login", () => {
+  it("fills in the reader role's password from the secret", () => {
+    const c = config({ INSIGHTS_PG_URL: "postgres://insights_reader@db.internal:5432", INSIGHTS_SECRET: "s" });
+    expect(c.pgUrl).toBe(`postgres://insights_reader:${readerPassword(c)}@db.internal:5432`);
+  });
+
+  it("leaves any other login as it is", () => {
+    expect(config({ INSIGHTS_PG_URL: "postgres://postgres:pw@db.internal:5432", INSIGHTS_SECRET: "s" }).pgUrl).toBe(
+      "postgres://postgres:pw@db.internal:5432",
+    );
+    expect(config({ INSIGHTS_PG_URL: "postgres://insights_reader:given@db.internal:5432", INSIGHTS_SECRET: "s" }).pgUrl).toBe(
+      "postgres://insights_reader:given@db.internal:5432",
+    );
   });
 });
 
@@ -91,5 +109,55 @@ describe.skipIf(!url)("read-only grants", () => {
       await expect(cl.query("SELECT payment_token FROM invoices")).rejects.toThrow(/permission denied/);
       expect((await cl.query("SELECT total FROM invoices")).rows).toHaveLength(1);
     });
+  });
+
+  it("only checks the grants when it signs in as the reader role", async () => {
+    await grantReader(c, db);
+    const u = new URL(root);
+    u.username = role;
+    u.password = "";
+    const asReaderConfig = config({ INSIGHTS_PG_URL: u.toString(), INSIGHTS_SECRET: "test", INSIGHTS_READER_ROLE: role });
+    const r = await grantReader(asReaderConfig, db);
+    expect(r.hiddenColumns.sort()).toEqual(["invoices.payment_token", "secrets.api_key", "users.password_hash", "users.resetToken"]);
+
+    const src = new Client({ connectionString: `${root}/${db}` });
+    await src.connect();
+    await src.query(`GRANT SELECT ON users TO ${role}`);
+    await src.end();
+    await expect(grantReader(asReaderConfig, db)).rejects.toThrow(/can read secret columns: users.password_hash, users.resetToken/);
+    await grantReader(c, db);
+  });
+
+  it("scripts/grant-reader.sh gives a role the same access grantReader does", async () => {
+    const other = `${role}_sh`;
+    await admin.query(`CREATE ROLE ${other} LOGIN PASSWORD '${readerPassword(c)}'`);
+    try {
+      const u = new URL(url!);
+      execFileSync("bash", [path.join(import.meta.dirname, "../scripts/grant-reader.sh")], {
+        env: {
+          ...process.env,
+          PGHOST: u.hostname,
+          PGPORT: u.port || "5432",
+          PGUSER: decodeURIComponent(u.username),
+          PGPASSWORD: decodeURIComponent(u.password),
+          INSIGHTS_READER_ROLE: other,
+          INSIGHTS_SOURCES: db,
+        },
+      });
+      const byApp = await grantReader(c, db);
+      const v = new URL(root);
+      v.username = other;
+      v.password = "";
+      const byScript = await grantReader(config({ INSIGHTS_PG_URL: v.toString(), INSIGHTS_SECRET: "test", INSIGHTS_READER_ROLE: other }), db);
+      expect(byScript.hiddenColumns.sort()).toEqual(byApp.hiddenColumns.sort());
+      expect(byScript.tables).toBe(byApp.tables);
+    } finally {
+      await admin.query(`DROP OWNED BY ${other}`).catch(() => undefined);
+      const src = new Client({ connectionString: `${root}/${db}` });
+      await src.connect();
+      await src.query(`DROP OWNED BY ${other}`);
+      await src.end();
+      await admin.query(`DROP ROLE ${other}`);
+    }
   });
 });
