@@ -43,12 +43,31 @@ export interface SyncReport {
   executive?: ExecutiveResult;
 }
 
-/** Gives the reader role exactly the safe columns of one database. Returns what it can now see. */
+const COLUMNS_SQL = `SELECT c.table_schema AS schema, c.table_name AS table, array_agg(c.column_name::text ORDER BY c.ordinal_position) AS columns
+         FROM information_schema.columns c
+         JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema') AND c.table_schema NOT LIKE 'pg_%'
+          AND t.table_type IN ('BASE TABLE', 'VIEW')
+        GROUP BY c.table_schema, c.table_name
+        ORDER BY 1, 2`;
+
+type TableColumns = { schema: string; table: string; columns: string[] };
+
+const qualified = (r: TableColumns) => `${ident(r.schema)}.${ident(r.table)}`;
+const shown = (r: TableColumns, col: string) => `${r.schema === "public" ? "" : r.schema + "."}${r.table}.${col}`;
+
+/**
+ * Gives the reader role exactly the safe columns of one database. Returns what it can now see.
+ * When INSIGHTS_PG_URL is not a superuser the grants are someone else's job, and this only
+ * checks them.
+ */
 export async function grantReader(c: InsightsConfig, db: string): Promise<{ tables: number; hiddenColumns: string[] }> {
   if (!c.pgUrl) throw new Error("INSIGHTS_PG_URL is not set");
   const client = new Client({ connectionString: `${c.pgUrl}/${db}` });
   await client.connect();
   try {
+    const { rows: me } = await client.query<{ rolsuper: boolean }>("SELECT rolsuper FROM pg_roles WHERE rolname = current_user");
+    if (!me[0]?.rolsuper) return await checkReader(client);
     const role = ident(c.readerRole);
     const password = readerPassword(c);
     await client.query(
@@ -62,20 +81,12 @@ export async function grantReader(c: InsightsConfig, db: string): Promise<{ tabl
     await client.query(`ALTER ROLE ${role} SET default_transaction_read_only = on`);
     await client.query(`GRANT CONNECT ON DATABASE ${ident(db)} TO ${role}`);
 
-    const { rows } = await client.query<{ schema: string; table: string; columns: string[] }>(
-      `SELECT c.table_schema AS schema, c.table_name AS table, array_agg(c.column_name::text ORDER BY c.ordinal_position) AS columns
-         FROM information_schema.columns c
-         JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-        WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema') AND c.table_schema NOT LIKE 'pg_%'
-          AND t.table_type IN ('BASE TABLE', 'VIEW')
-        GROUP BY c.table_schema, c.table_name
-        ORDER BY 1, 2`,
-    );
+    const { rows } = await client.query<TableColumns>(COLUMNS_SQL);
     const hidden: string[] = [];
     const schemas = new Set(rows.map((r) => r.schema));
     for (const s of schemas) await client.query(`GRANT USAGE ON SCHEMA ${ident(s)} TO ${role}`);
     for (const r of rows) {
-      const t = `${ident(r.schema)}.${ident(r.table)}`;
+      const t = qualified(r);
       const secret = r.columns.filter(isSecretColumn);
       // Table-wide SELECT covers every column, so it is taken away before column grants count.
       await client.query(`REVOKE ALL ON ${t} FROM ${role}`);
@@ -83,7 +94,7 @@ export async function grantReader(c: InsightsConfig, db: string): Promise<{ tabl
         await client.query(`GRANT SELECT ON ${t} TO ${role}`);
         continue;
       }
-      hidden.push(...secret.map((col) => `${r.schema === "public" ? "" : r.schema + "."}${r.table}.${col}`));
+      hidden.push(...secret.map((col) => shown(r, col)));
       const safe = r.columns.filter((col) => !isSecretColumn(col));
       if (safe.length) await client.query(`GRANT SELECT (${safe.map(ident).join(", ")}) ON ${t} TO ${role}`);
     }
@@ -91,6 +102,36 @@ export async function grantReader(c: InsightsConfig, db: string): Promise<{ tabl
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+/** Fails if the connected role can read any column that looks like a secret. */
+async function checkReader(client: Client): Promise<{ tables: number; hiddenColumns: string[] }> {
+  // information_schema only lists what the role can read, so the catalog is asked instead.
+  const { rows } = await client.query<TableColumns>(
+    `SELECT n.nspname AS schema, c.relname AS table, array_agg(a.attname::text ORDER BY a.attnum) AS columns
+       FROM pg_attribute a
+       JOIN pg_class c ON c.oid = a.attrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p', 'v') AND a.attnum > 0 AND NOT a.attisdropped
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_%'
+      GROUP BY n.nspname, c.relname
+      ORDER BY 1, 2`,
+  );
+  const hidden: string[] = [];
+  const readable: string[] = [];
+  for (const r of rows) {
+    for (const col of r.columns.filter(isSecretColumn)) {
+      try {
+        await client.query(`SELECT ${ident(col)} FROM ${qualified(r)} LIMIT 0`);
+        readable.push(shown(r, col));
+      } catch (err) {
+        if ((err as { code?: string }).code !== "42501") throw err;
+        hidden.push(shown(r, col));
+      }
+    }
+  }
+  if (readable.length) throw new Error(`The reader role can read secret columns: ${readable.join(", ")}`);
+  return { tables: rows.length, hiddenColumns: hidden };
 }
 
 interface MbDatabase {
@@ -150,11 +191,14 @@ export async function registerSource(mb: Metabase, source: string): Promise<numb
 }
 
 async function databaseExists(c: InsightsConfig, db: string): Promise<boolean> {
-  const client = new Client({ connectionString: `${c.pgUrl}/postgres` });
-  await client.connect();
+  const client = new Client({ connectionString: `${c.pgUrl}/${db}` });
   try {
-    const { rowCount } = await client.query("SELECT 1 FROM pg_database WHERE datname = $1", [db]);
-    return (rowCount ?? 0) > 0;
+    await client.connect();
+    return true;
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    if (e.code === "3D000" || /database ".*" does not exist/.test(e.message ?? "")) return false;
+    throw err;
   } finally {
     await client.end().catch(() => undefined);
   }
