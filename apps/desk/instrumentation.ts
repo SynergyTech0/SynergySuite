@@ -5,6 +5,8 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { startPoller } = await import("./lib/poller");
   startPoller();
+  const { startAssistant } = await import("./lib/assist");
+  startAssistant();
   const { expireTickets } = await import("./lib/tickets");
   const sweep = () => expireTickets().catch((e) => console.error("[desk] retention:", (e as Error).message));
   setTimeout(sweep, 60_000).unref();

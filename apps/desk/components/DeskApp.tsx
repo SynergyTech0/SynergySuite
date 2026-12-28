@@ -1,11 +1,12 @@
 "use client";
 import {
   BookOpen, CheckCircle2, Circle, Clock, ExternalLink, Inbox, Layers, MailCheck, MailX, MessageSquareText, Plus, Search,
-  UserRound, UserX, Archive, ShieldCheck,
+  UserRound, UserX, Archive, ShieldCheck, PenLine,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Article, Canned, Ticket } from "@/lib/types";
 import { AgentsPane } from "./AgentsPane";
+import { AssistPane } from "./AssistPane";
 import { CannedPane, CannedList } from "./CannedPane";
 import { api } from "./client";
 import { KbList, KbPane } from "./KbPane";
@@ -16,8 +17,8 @@ import { TicketPane } from "./TicketPane";
 /** role is null for people who aren't agents: they only see the tickets they asked for. */
 export type Me = { email: string; name: string; role?: "admin" | "agent" | null; scope?: "all" | "assigned" };
 export type MailState = { inbound: boolean; outbound: boolean };
-type View = "open" | "pending" | "solved" | "closed" | "all" | "mine" | "unassigned";
-type Section = { kind: "tickets"; view: View } | { kind: "canned" } | { kind: "kb" } | { kind: "agents" };
+type View = "open" | "pending" | "solved" | "closed" | "all" | "mine" | "unassigned" | "drafts";
+type Section = { kind: "tickets"; view: View } | { kind: "canned" } | { kind: "kb" } | { kind: "agents" } | { kind: "assist" };
 type Counts = Record<View, number>;
 
 const VIEWS: { view: View; label: string; icon: React.ReactNode }[] = [
@@ -30,6 +31,7 @@ const VIEWS: { view: View; label: string; icon: React.ReactNode }[] = [
 const QUEUES: { view: View; label: string; icon: React.ReactNode }[] = [
   { view: "mine", label: "Assigned to me", icon: <UserRound size={18} /> },
   { view: "unassigned", label: "Unassigned", icon: <UserX size={18} /> },
+  { view: "drafts", label: "Drafts to review", icon: <PenLine size={18} /> },
 ];
 
 export function DeskApp({ me: initialMe }: { me: Me }) {
@@ -211,6 +213,9 @@ export function DeskApp({ me: initialMe }: { me: Me }) {
             <button className={`navitem${section.kind === "agents" ? " active" : ""}`} onClick={() => go({ kind: "agents" })}>
               <ShieldCheck size={18} /> <span className="grow">Agents</span>
             </button>
+            <button className={`navitem${section.kind === "assist" ? " active" : ""}`} onClick={() => go({ kind: "assist" })}>
+              <PenLine size={18} /> <span className="grow">Assistant</span>
+            </button>
           </>
         )}
         <div className="grow" />
@@ -305,6 +310,7 @@ export function DeskApp({ me: initialMe }: { me: Me }) {
       )}
 
       {section.kind === "agents" && <AgentsPane me={me} say={say} />}
+      {section.kind === "assist" && <AssistPane outbound={mail.outbound} say={say} />}
 
       {dialog}
       {toast && <div className="toast" role="status">{toast}</div>}

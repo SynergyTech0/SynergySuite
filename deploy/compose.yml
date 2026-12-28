@@ -1364,6 +1364,13 @@ services:
       DESK_SMTP_USER: ${DESK_SMTP_USER:-}
       DESK_SMTP_PASSWORD: ${DESK_SMTP_PASSWORD:-}
       DESK_SMTP_FROM: ${DESK_SMTP_FROM:-}
+      DESK_HANDOFF_URL: ${DESK_HANDOFF_URL:-}
+      DESK_HANDOFF_TOKEN: ${DESK_HANDOFF_TOKEN:-}
+      DESK_HANDOFF_HEADERS: ${DESK_HANDOFF_HEADERS:-}
+      DESK_AI_PROVIDER: ${DESK_AI_PROVIDER:-}
+      DESK_AI_BASE_URL: ${DESK_AI_BASE_URL:-}
+      DESK_AI_API_KEY: ${DESK_AI_API_KEY:-}
+      DESK_AI_MODEL: ${DESK_AI_MODEL:-}
 
   # Dynamics 365 Supply Chain Management equivalent: manufacturing (bills of materials,
   # routings, work orders, MRP) and assets (register, preventive maintenance, repairs).
