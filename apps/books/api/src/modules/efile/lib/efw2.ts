@@ -29,8 +29,7 @@ export interface Efw2Employee {
   w2: W2;
 }
 
-const STATE_CODES: Record<string, string> = { NC: '37' };
-
+const NC_CODE = '37';
 const LENGTH = 512;
 
 function amount(w2: W2, box: keyof W2['boxes']): number {
@@ -103,15 +102,13 @@ function employee(p: Efw2Employee): RecordWriter {
     .exact(489, 1, '0');
 }
 
-function stateRecord(p: Efw2Employee, state: W2['states'][number], e: Efw2Employer): RecordWriter {
-  const code = STATE_CODES[state.state];
-  if (!code) throw new Error(`Books cannot write state records for ${state.state} yet.`);
+function northCarolinaRecord(p: Efw2Employee, state: W2['states'][number], e: Efw2Employer): RecordWriter {
   if (state.wages.cents === null || state.tax.cents === null) throw new Error([...state.wages.missing, ...state.tax.missing].join(' '));
   if (state.tax.cents > 0 && !/^\d{9}$/.test(e.ncWithholdingAccount ?? '')) {
     throw new Error('North Carolina tax was withheld, so the 9-digit NC withholding account number is needed.');
   }
   const r = new RecordWriter(LENGTH, 'RS');
-  r.exact(3, 2, code)
+  r.exact(3, 2, NC_CODE)
     .digits(10, 9, digitsOf(p.ssn), 'Social Security number')
     .text(19, 15, p.firstName)
     .text(34, 15, p.middleName)
@@ -119,7 +116,7 @@ function stateRecord(p: Efw2Employee, state: W2['states'][number], e: Efw2Employ
   place(r, { location: 73, delivery: 95, city: 117, state: 139, zip: 141 }, p.address);
   return r
     .digits(248, 20, e.ncWithholdingAccount ?? '', 'NC withholding account')
-    .exact(274, 2, code)
+    .exact(274, 2, NC_CODE)
     .number(276, 11, state.wages.cents, 'State wages')
     .number(287, 11, state.tax.cents, 'State tax');
 }
@@ -164,7 +161,7 @@ export function writeEfw2(e: Efw2Employer, people: Efw2Employee[], options: { wi
   const lines = [submitter(e), employer(e, year)];
   for (const p of people) {
     lines.push(employee(p));
-    if (options.withStates) lines.push(...p.w2.states.map((s) => stateRecord(p, s, e)));
+    if (options.withStates) lines.push(...p.w2.states.filter((s) => s.state === 'NC').map((s) => northCarolinaRecord(p, s, e)));
   }
   lines.push(totals(people), new RecordWriter(LENGTH, 'RF').number(8, 9, people.length, 'Employees'));
   return `${lines.map(String).join('\r\n')}\r\n`;

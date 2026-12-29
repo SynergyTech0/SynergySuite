@@ -36,6 +36,7 @@ export interface FilerInput {
   closedThisYear?: boolean;
   ein?: string;
   ncWithholdingAccount?: string;
+  stateIds?: Record<string, string>;
 }
 
 export interface PayeeInput {
@@ -71,6 +72,7 @@ export interface W2Copy {
 interface Secrets {
   tin?: string;
   ncWithholdingAccount?: string;
+  stateIds?: Record<string, string>;
 }
 
 interface FilingContent {
@@ -171,17 +173,23 @@ export class Filings {
   }
 
   async saveFiler(org: string, input: FilerInput, by: Person): Promise<void> {
-    const { ein, ncWithholdingAccount, ...data } = input;
+    const { ein, ncWithholdingAccount, stateIds, ...data } = input;
     if (ein) this.refuse(checkEin(ein));
     if (ncWithholdingAccount && !/^\d{9}$/.test(digitsOf(ncWithholdingAccount))) this.refuse('The NC withholding account number has 9 digits.');
-    await this.saveSecretProfile(org, 'filer', 'self', data, { tin: ein && digitsOf(ein), ncWithholdingAccount: ncWithholdingAccount && digitsOf(ncWithholdingAccount) }, by);
+    for (const [state, id] of Object.entries(stateIds ?? {})) {
+      if (!/^[A-Z]{2}$/.test(state) || state === 'NC') this.refuse('Use the two-letter state for each state tax ID.');
+      if (typeof id !== 'string' || !/^[A-Za-z0-9 -]{4,20}$/.test(id)) this.refuse(`Check the ${state} tax ID.`);
+    }
+    const [before] = await this.store.profiles(org, 'filer');
+    const ids = stateIds && { ...this.secrets(before).stateIds, ...stateIds };
+    await this.saveSecretProfile(org, 'filer', 'self', data, { tin: ein && digitsOf(ein), ncWithholdingAccount: ncWithholdingAccount && digitsOf(ncWithholdingAccount), stateIds: ids }, by);
   }
 
-  async filer(org: string): Promise<(Omit<FilerInput, 'ein' | 'ncWithholdingAccount'> & { ein: string | null; ncWithholdingAccount: string | null }) | null> {
+  async filer(org: string): Promise<(Omit<FilerInput, 'ein' | 'ncWithholdingAccount' | 'stateIds'> & { ein: string | null; ncWithholdingAccount: string | null; stateIds: Record<string, string> }) | null> {
     const [profile] = await this.store.profiles(org, 'filer');
     if (!profile) return null;
     const s = this.secrets(profile);
-    return { ...(profile.data as unknown as FilerInput), ein: s.tin ? maskTin(s.tin) : null, ncWithholdingAccount: s.ncWithholdingAccount ? maskTin(s.ncWithholdingAccount) : null };
+    return { ...(profile.data as unknown as FilerInput), ein: s.tin ? maskTin(s.tin) : null, ncWithholdingAccount: s.ncWithholdingAccount ? maskTin(s.ncWithholdingAccount) : null, stateIds: Object.fromEntries(Object.entries(s.stateIds ?? {}).map(([k, v]) => [k, maskTin(v)])) };
   }
 
   async savePayee(org: string, vendorId: string, input: PayeeInput, by: Person): Promise<void> {
@@ -232,12 +240,12 @@ export class Filings {
     const [filer, { details, ssn }] = await Promise.all([this.filer(org), this.worker(org, employeeId)]);
     if (!w2 || !filer || !details) return null;
     const [employer] = await this.store.profiles(org, 'filer');
-    const { tin, ncWithholdingAccount } = this.secrets(employer);
+    const { tin, ncWithholdingAccount, stateIds } = this.secrets(employer);
     const { firstName, middleName, lastName, address, retirementPlan } = details;
     return {
       year,
       w2,
-      employer: { name: filer.name, address: filer.address, ein: tin ? `${tin.slice(0, 2)}-${tin.slice(2)}` : '', stateIds: ncWithholdingAccount ? { NC: ncWithholdingAccount } : {} },
+      employer: { name: filer.name, address: filer.address, ein: tin ? `${tin.slice(0, 2)}-${tin.slice(2)}` : '', stateIds: { ...stateIds, ...(ncWithholdingAccount ? { NC: ncWithholdingAccount } : {}) } },
       employee: { name: [firstName, middleName, lastName].filter(Boolean).join(' '), address, ssn: ssn ?? '', retirementPlan },
     };
   }
@@ -505,7 +513,7 @@ export class Filings {
       for (const w2 of w2s) {
         const profile = profiles.find((p) => p.subjectId === w2.employeeId);
         const ssn = this.secrets(profile).tin;
-        gaps.push(...w2.problems.map((p) => `${w2.employeeId}: ${p}`), ...lineGaps(w2.boxes).map((p) => `${w2.employeeId}: ${p}`));
+        gaps.push(...w2.problems.map((p) => `${w2.employeeId}: ${p}`), ...[...lineGaps(w2.boxes), ...w2.states.flatMap((s) => lineGaps({ wages: s.wages, tax: s.tax }))].map((p) => `${w2.employeeId}: ${p}`));
         if (!profile || !ssn) gaps.push(`${w2.employeeId}: enter their Social Security number and address.`);
         else people.push({ ...(profile.data as unknown as WorkerInput), ssn, w2 });
       }
@@ -521,8 +529,11 @@ export class Filings {
           ncWithholdingAccount: filerSecrets.ncWithholdingAccount,
         };
         gaps.push(...checkEfw2(employer, people));
-        const text = gaps.length ? '' : attempt(() => writeEfw2(employer, people, { withStates: true }), '');
-        if (text) content.files = [{ name: `W2-${year}.txt`, text }];
+        const inNc = people.filter((p) => p.w2.states.some((s) => s.state === 'NC'));
+        const write = (who: Efw2Employee[]): string => (gaps.length ? '' : attempt(() => writeEfw2(employer, who, { withStates: true }), ''));
+        const text = write(people);
+        const ncText = inNc.length && inNc.length < people.length ? write(inNc) : '';
+        if (text) content.files = [{ name: `W2-${year}.txt`, text }, ...(ncText ? [{ name: `W2-${year}-NC.txt`, text: ncText }] : [])];
       }
     } else if (form === '941') {
       if (![1, 2, 3, 4].includes(quarter)) this.refuse('Pick a quarter.');

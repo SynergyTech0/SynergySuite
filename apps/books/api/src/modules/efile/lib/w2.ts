@@ -1,6 +1,12 @@
 import { fromSources, missing, mulRate, sum, type Figure, type Source } from './figure';
 import type { YearRules } from './rules';
 
+export interface StatePay {
+  state: string | null;
+  wages: number | null;
+  tax: number;
+}
+
 export interface PayStatement {
   id: string;
   imported: boolean;
@@ -17,6 +23,7 @@ export interface PayStatement {
   state: string | null;
   stateWages: number | null;
   stateTax: number;
+  otherStates?: (StatePay & { state: string })[];
   retirement401k: number;
   healthCoverageCost: number | null;
   futaExempt?: number;
@@ -38,6 +45,10 @@ export interface W2 {
   states: { state: string; wages: Figure; tax: Figure }[];
   problems: string[];
 }
+
+const NO_WAGE_TAX = ['AK', 'FL', 'NV', 'NH', 'SD', 'TN', 'TX', 'WA', 'WY'];
+
+const statePay = (p: PayStatement): StatePay[] => [{ state: p.state, wages: p.stateWages, tax: p.stateTax }, ...(p.otherStates ?? [])];
 
 const source = (p: PayStatement, cents: number, label: string): Source => ({
   kind: p.imported ? 'imported-pay' : 'paycheck',
@@ -104,15 +115,18 @@ export function buildW2s(statements: PayStatement[], rules: YearRules): W2[] {
       }
     }
 
-    const states = [...new Set(mine.map((p) => p.state))].map((state) => {
-      const here = mine.filter((p) => p.state === state);
-      if (state === null) problems.push('A paycheck has no work state.');
-      return {
-        state: state ?? '',
-        wages: add(here, (p) => p.stateWages, 'State wages'),
-        tax: add(here, (p) => p.stateTax, 'State income tax'),
-      };
+    if (mine.some((p) => !p.state)) problems.push('A paycheck has no work state.');
+    const named = [...new Set(mine.flatMap((p) => statePay(p).map((s) => s.state)))].filter((s): s is string => !!s);
+    const states = named.flatMap((state) => {
+      const here = mine.filter((p) => statePay(p).some((s) => s.state === state));
+      const part = (p: PayStatement): StatePay => statePay(p).find((s) => s.state === state) as StatePay;
+      const tax = add(here, (p) => part(p).tax, `${state} income tax`);
+      if (NO_WAGE_TAX.includes(state)) {
+        if (tax.cents) problems.push(`${state} has no income tax on wages, but tax was withheld for it.`);
+        return [];
+      }
+      return [{ state, wages: add(here, (p) => part(p).wages, `${state} wages`), tax }];
     });
-    return { employeeId, year: rules.year, boxes, states: states.filter((s) => s.state), problems };
+    return { employeeId, year: rules.year, boxes, states, problems };
   });
 }

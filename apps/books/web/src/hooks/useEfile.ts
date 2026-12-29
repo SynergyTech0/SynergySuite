@@ -18,6 +18,7 @@ export type Filer = {
   closedThisYear?: boolean;
   ein: string | null;
   ncWithholdingAccount: string | null;
+  stateIds?: Record<string, string>;
 };
 
 export type PayeeDetails = {
