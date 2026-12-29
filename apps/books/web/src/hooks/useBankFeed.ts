@@ -10,6 +10,9 @@ export type BankTxn = {
   transactionType: string; // DEBIT | CREDIT
   status: string;
   categoryAccountId?: string | null;
+  categoryAccount?: { accountNumber: string; name: string } | null;
+  matchedJournalId?: string | null;
+  matchMethod?: string | null;
   metadata?: { suggestion?: BankSuggestion; payout?: { gross: number; fees: number } } | null;
 };
 
@@ -27,6 +30,38 @@ export type MatchSuggestion = {
   reference?: string | null;
   description?: string | null;
 };
+
+export type BankGroupLine = { id: string; date: string; description: string; amount: number };
+type GroupAccount = { id: string; number: string; name: string };
+export type BankGroup = {
+  key: string;
+  name: string;
+  direction: 'CREDIT' | 'DEBIT';
+  account: GroupAccount;
+  picks: number;
+  count: number;
+  total: number;
+  lines: BankGroupLine[];
+  aside: (BankGroupLine & { why: string })[];
+};
+export type BankGroups = {
+  after: number;
+  groups: BankGroup[];
+  mixed: { key: string; name: string; count: number; total: number; choices: { account: GroupAccount | null; count: number }[] }[];
+};
+
+type Skipped = { id: string; reason: string }[];
+const CHUNK = 200;
+const chunks = <T,>(items: T[]) => Array.from({ length: Math.ceil(items.length / CHUNK) }, (_, i) => items.slice(i * CHUNK, (i + 1) * CHUNK));
+
+export function useBankGroups() {
+  const orgId = useAuth((s) => s.user?.organizationId);
+  return useQuery({
+    queryKey: ['bank-transactions', orgId, 'groups'],
+    queryFn: () => apiFetch<BankGroups>(`/organizations/${orgId}/bank-transactions/groups`),
+    enabled: !!orgId,
+  });
+}
 
 export function useMatchSuggestions() {
   const orgId = useAuth((s) => s.user?.organizationId);
@@ -53,11 +88,40 @@ export function useBankTxnActions() {
   });
 
   const confirm = useMutation({
-    mutationFn: (lines: { id: string; accountId: string }[]) =>
-      apiFetch<{ added: number; skipped: { id: string; reason: string }[] }>(`/organizations/${orgId}/bank-transactions/confirm`, {
-        method: 'POST',
-        body: JSON.stringify({ lines }),
-      }),
+    mutationFn: async (lines: { id: string; accountId: string }[]) => {
+      const total = { added: 0, skipped: [] as Skipped };
+      for (const part of chunks(lines)) {
+        const done = await apiFetch<{ added: number; skipped: Skipped }>(`/organizations/${orgId}/bank-transactions/confirm`, {
+          method: 'POST',
+          body: JSON.stringify({ lines: part }),
+        });
+        total.added += done.added;
+        total.skipped.push(...done.skipped);
+      }
+      return total;
+    },
+    onSettled: invalidate,
+  });
+
+  const undo = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const total = { undone: 0, skipped: [] as Skipped };
+      for (const part of chunks(ids)) {
+        const done = await apiFetch<{ undone: number; skipped: Skipped }>(`/organizations/${orgId}/bank-transactions/undo`, {
+          method: 'POST',
+          body: JSON.stringify({ ids: part }),
+        });
+        total.undone += done.undone;
+        total.skipped.push(...done.skipped);
+      }
+      return total;
+    },
+    onSettled: invalidate,
+  });
+
+  const groupAfter = useMutation({
+    mutationFn: (after: number) =>
+      apiFetch(`/organizations/${orgId}/bank-transactions/groups/after`, { method: 'PUT', body: JSON.stringify({ after }) }),
     onSuccess: invalidate,
   });
 
@@ -76,5 +140,5 @@ export function useBankTxnActions() {
     onSuccess: invalidate,
   });
 
-  return { categorize, confirm, exclude, match };
+  return { categorize, confirm, exclude, match, undo, groupAfter };
 }

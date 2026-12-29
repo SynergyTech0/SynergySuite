@@ -5,7 +5,7 @@ import { cleanText, type Direction } from './bank-text';
 export type AiSource = 'off' | 'key' | 'worker';
 export type AiAccount = { number: string; name: string; type: string };
 export type AiQuestion = { ref: string; text: string; money: 'in' | 'out' };
-export type AiAnswer = { ref: string; account: string; sure: 'high' | 'medium' | 'low'; kind: 'business' | 'personal' | 'transfer' | 'unclear' };
+export type AiAnswer = { ref: string; account: string; sure: 'high' | 'medium' | 'low'; kind: 'business' | 'personal' | 'transfer' | 'unclear'; vendor?: string };
 
 export const AI_BATCH = 40;
 
@@ -46,6 +46,7 @@ For each line give:
 - ref: copied from the line.
 - kind: "business" for ordinary company spending or income, "personal" for what looks like someone's own spending, "transfer" for money moved between accounts, card or loan payments and owner money, "unclear" when the text does not say who or what it is.
 - account: one number from the account list, or "none" unless kind is "business".
+- vendor: the plain name of the company paid, spelled as in the line but without store numbers, places, products or payment words, so two lines from one company get the same name. "" when the line names no company.
 - sure: "high" only when you recognize the vendor and its product fits one account clearly. "medium" when the account is likely but another could fit. "low" for a guess.
 
 A refund from a vendor (money in) goes to the account its purchases go to. Restaurants, coffee, fuel and stores that sell everything are at most "medium". Computers, servers and furniture are assets that are not on the list: use "unclear". Do not guess at an unknown company name: use "unclear". Answer every line once.`;
@@ -67,9 +68,10 @@ export function aiSchema(accounts: AiAccount[]): Record<string, unknown> {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['ref', 'kind', 'account', 'sure'],
+          required: ['ref', 'vendor', 'kind', 'account', 'sure'],
           properties: {
             ref: { type: 'string' },
+            vendor: { type: 'string' },
             kind: { type: 'string', enum: ['business', 'personal', 'transfer', 'unclear'] },
             account: { type: 'string', enum: [...accounts.map((a) => a.number), 'none'] },
             sure: { type: 'string', enum: ['high', 'medium', 'low'] },
@@ -78,6 +80,13 @@ export function aiSchema(accounts: AiAccount[]): Record<string, unknown> {
       },
     },
   };
+}
+
+export function cleanVendor(value: unknown, text: string): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const name = value.toUpperCase().replace(/['.]/g, '').replace(/[^A-Z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const inLine = text.toUpperCase().replace(/[^A-Z]/g, '');
+  return name.split(' ').some((w) => w.length > 2 && inLine.includes(w)) ? name : undefined;
 }
 
 export function readAnswers(value: unknown, accounts: AiAccount[], questions: AiQuestion[]): AiAnswer[] {
@@ -91,12 +100,14 @@ export function readAnswers(value: unknown, accounts: AiAccount[], questions: Ai
     if (!question || !['business', 'personal', 'transfer', 'unclear'].includes(raw.kind as string)) continue;
     open.delete(question.ref);
     const account = raw.kind === 'business' ? byNumber.get(String(raw.account)) : undefined;
+    const vendor = cleanVendor(raw.vendor, question.text);
     const fits = account && (question.money === 'in' || account.type !== 'REVENUE');
     out.push({
       ref: question.ref,
       kind: raw.kind === 'business' && !fits ? 'unclear' : (raw.kind as AiAnswer['kind']),
       account: fits ? account.number : 'none',
       sure: raw.sure === 'high' || raw.sure === 'medium' ? raw.sure : 'low',
+      ...(vendor && { vendor }),
     });
   }
   return out;

@@ -111,6 +111,12 @@ payouts and stores that look personal stay in review and are not sent to the AI.
 The AI gets the vendor text with card digits, references, dates and addresses removed, whether money
 went in or out, and the account list. It never gets amounts, balances or account numbers.
 
+Once a person has given one vendor the same account three times, Similar charges shows the rest of that
+vendor's lines as one group with its count, total and lines, to add together. The number is a setting on
+the panel. `vendor-name.ts` matches one vendor written in different ways. Where the choices differ there
+is no group, and lines that look personal, mention health care, were returned or may already be in the
+ledger are listed unticked. Undo voids the entries and puts the lines back in review.
+
 - `key` calls a model with `BOOKS_AI_API_KEY`. Use this for any company other than the plan's owner.
 - `worker` lets the `books-bank-ai` container (`COMPOSE_PROFILES=bank-ai`) fetch the questions and run
   the command line program with no tools, servers or files, signed in with the owner's own plan. The
