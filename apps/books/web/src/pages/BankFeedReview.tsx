@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { RefreshCw, Sparkles, Check, Ban, Link2, Loader2 } from 'lucide-react';
+import { RefreshCw, Sparkles, Check, Ban, Link2, Loader2, Undo2 } from 'lucide-react';
 import { PageHeader, Card, TabBar } from '../components/ui';
 import type { Tab } from '../components/ui';
 import { formatMoney, formatDate } from '../lib/format';
 import { useOrgList, num } from '../hooks/useOrgList';
 import { AccountSelect } from '../components/forms/AccountSelect';
-import { useBankTxnActions, useMatchSuggestions } from '../hooks/useBankFeed';
-import type { BankSuggestion, BankTxn } from '../hooks/useBankFeed';
+import { SimilarCharges } from '../components/banking/SimilarCharges';
+import { useBankGroups, useBankTxnActions, useMatchSuggestions } from '../hooks/useBankFeed';
+import type { BankGroup, BankSuggestion, BankTxn } from '../hooks/useBankFeed';
 import { useBankAccounts, useUpdateBankFeed } from '../hooks/useBankAccounts';
 
 type TabKey = 'review' | 'categorized' | 'excluded';
@@ -52,11 +53,12 @@ export function BankFeedReview() {
   const [tab, setTab] = useState<TabKey>('review');
   const review = useOrgList<BankTxn>('bank-transactions', { status: 'UNMATCHED', take: 200 });
   const excluded = useOrgList<BankTxn>('bank-transactions', { status: 'EXCLUDED' });
-  const all = useOrgList<BankTxn>('bank-transactions'); // categorized = everything actioned into the books
+  const all = useOrgList<BankTxn>('bank-transactions', { take: 500 }); // categorized = everything actioned into the books
   const matches = useMatchSuggestions();
   const bankAccountsQ = useBankAccounts();
   const updateFeed = useUpdateBankFeed();
-  const { categorize, confirm, exclude, match } = useBankTxnActions();
+  const groups = useBankGroups();
+  const { categorize, confirm, exclude, match, undo, groupAfter } = useBankTxnActions();
 
   // "Categorized" = anything that's left the review queue and isn't excluded
   // (categorize sets CLEARED, matching sets MATCHED/RECONCILED, etc.).
@@ -73,11 +75,33 @@ export function BankFeedReview() {
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const sureRows = reviewRows.filter(isSure);
   const chosen = reviewRows.filter((t) => ticked[t.id] && canSelect(t));
+  const [adding, setAdding] = useState<string | null>(null);
+  const addTogether = (lines: { id: string; accountId: string }[], key: string, done?: () => void) => {
+    undo.reset();
+    setAdding(key);
+    confirm.mutate(lines, { onSuccess: done, onSettled: () => setAdding(null) });
+  };
   const confirmChosen = () =>
-    confirm.mutate(
+    addTogether(
       chosen.map((t) => ({ id: t.id, accountId: pickFor(t) })),
-      { onSuccess: () => setTicked({}) },
+      'selected',
+      () => setTicked({}),
     );
+  const addGroup = (group: BankGroup, ids: string[]) =>
+    addTogether(
+      ids.map((id) => ({ id, accountId: group.account.id })),
+      group.key,
+    );
+  const skippedIds = new Set(confirm.data?.skipped.map((s) => s.id));
+  const justAdded = (confirm.variables ?? []).map((l) => l.id).filter((id) => !skippedIds.has(id));
+  const takeBack = (ids: string[]) =>
+    undo.mutate(ids, {
+      onSuccess: () => {
+        confirm.reset();
+        setAdded((a) => Object.fromEntries(Object.entries(a).filter(([id]) => !ids.includes(id))));
+      },
+    });
+  const canUndo = (t: BankTxn) => t.status === 'CLEARED' && !!t.matchedJournalId && !t.matchMethod;
   const pendingId = categorize.isPending ? (categorize.variables as { id: string } | undefined)?.id : undefined;
 
   const addRow = (t: BankTxn) => {
@@ -121,11 +145,22 @@ export function BankFeedReview() {
         <div className="mb-4 text-sm text-gray-700 bg-primary-50 border border-primary-100 rounded-lg px-4 py-2">
           Added {confirm.data.added} to the ledger.
           {confirm.data.skipped.length > 0 && ` ${confirm.data.skipped.length} left in review: ${confirm.data.skipped[0].reason}.`}
+          {justAdded.length > 0 && (
+            <button className="ml-3 font-medium text-primary-700 hover:underline" disabled={undo.isPending} onClick={() => takeBack(justAdded)}>
+              {undo.isPending ? 'Undoing…' : 'Undo'}
+            </button>
+          )}
         </div>
       )}
-      {(categorize.isError || confirm.isError || match.isError || exclude.isError) && (
+      {undo.data && (
+        <div className="mb-4 text-sm text-gray-700 bg-primary-50 border border-primary-100 rounded-lg px-4 py-2">
+          Put {undo.data.undone} back in review and voided {undo.data.undone === 1 ? 'its entry' : 'their entries'}.
+          {undo.data.skipped.length > 0 && ` ${undo.data.skipped.length} stayed in the ledger: ${undo.data.skipped[0].reason}.`}
+        </div>
+      )}
+      {(categorize.isError || confirm.isError || match.isError || exclude.isError || undo.isError || groupAfter.isError) && (
         <div className="mb-4 text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-4 py-2">
-          {((categorize.error || confirm.error || match.error || exclude.error) as Error).message}
+          {((categorize.error || confirm.error || match.error || exclude.error || undo.error || groupAfter.error) as Error).message}
         </div>
       )}
       {updateFeed.isError && (
@@ -164,6 +199,10 @@ export function BankFeedReview() {
           </div>
         </div>
       </div>
+
+      {tab === 'review' && groups.data?.groups && reviewRows.length > 0 && (
+        <SimilarCharges data={groups.data} adding={adding} onAdd={addGroup} onAfter={(n) => groupAfter.mutate(n)} />
+      )}
 
       <Card>
         <div className="px-4 pt-2">
@@ -205,7 +244,8 @@ export function BankFeedReview() {
                   {tab === 'review' && <th className="px-4 py-2.5 text-left min-w-[14rem]">Category</th>}
                   <th className="px-4 py-2.5 text-right w-32">Spent</th>
                   <th className="px-4 py-2.5 text-right w-32">Received</th>
-                  {tab === 'review' && <th className="px-4 py-2.5 text-right w-44">Action</th>}
+                  {tab === 'categorized' && <th className="px-4 py-2.5 text-left">Category</th>}
+                  {tab !== 'excluded' && <th className="px-4 py-2.5 text-right w-44">Action</th>}
                 </tr>
               </thead>
               <tbody>
@@ -251,6 +291,24 @@ export function BankFeedReview() {
                         )}
                         <td className="px-4 py-2.5 text-sm text-right tabular-nums text-gray-900">{spent ? formatMoney(num(t.amount)) : ''}</td>
                         <td className="px-4 py-2.5 text-sm text-right tabular-nums text-green-700">{!spent ? formatMoney(num(t.amount)) : ''}</td>
+                        {tab === 'categorized' && (
+                          <>
+                            <td className="px-4 py-2.5 text-sm text-gray-700">{t.categoryAccount ? `${t.categoryAccount.accountNumber} ${t.categoryAccount.name}` : ''}</td>
+                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                              {canUndo(t) && (
+                                <button
+                                  className="btn-secondary text-xs py-1.5 px-3"
+                                  aria-label={`Undo ${t.description || 'this line'}`}
+                                  disabled={undo.isPending}
+                                  onClick={() => takeBack([t.id])}
+                                >
+                                  <Undo2 className="w-3.5 h-3.5 mr-1" />
+                                  Undo
+                                </button>
+                              )}
+                            </td>
+                          </>
+                        )}
                         {tab === 'review' && (
                           <td className="px-4 py-2.5 text-right whitespace-nowrap">
                             <div className="inline-flex gap-1">

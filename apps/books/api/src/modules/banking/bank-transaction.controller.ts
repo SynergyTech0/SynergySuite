@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Body,
   Param,
   Query,
@@ -17,6 +18,8 @@ import {
   ImportStatementDto,
   AutoCategorizeDto,
   ConfirmLinesDto,
+  UndoLinesDto,
+  GroupSettingDto,
 } from './dto/banking.dto';
 
 @ApiTags('bank-transactions')
@@ -66,6 +69,26 @@ export class BankTransactionController {
 
   private async learn(organizationId: string, ids: string[]) {
     await this.autoCategorizer.relearn(organizationId, await this.bankTransactionService.vendorKeys(organizationId, ids));
+  }
+
+  @Post('undo')
+  @ApiOperation({ summary: 'Take added lines back to review and void the entries they made' })
+  async undo(@Param('organizationId') organizationId: string, @Body() dto: UndoLinesDto) {
+    const result = await this.bankTransactionService.undo(organizationId, dto.ids);
+    if (result.undone) await this.autoCategorizer.run(organizationId);
+    return result;
+  }
+
+  @Get('groups')
+  @ApiOperation({ summary: 'Lines in review that look like the ones a person has already given one account' })
+  async groups(@Param('organizationId') organizationId: string) {
+    return this.autoCategorizer.groups(organizationId, await this.bankTransactionService.inLedger(organizationId));
+  }
+
+  @Put('groups/after')
+  @ApiOperation({ summary: 'Set how many matching choices it takes before similar lines are grouped' })
+  async setGroupAfter(@Param('organizationId') organizationId: string, @Body() dto: GroupSettingDto) {
+    return this.autoCategorizer.setGroupAfter(organizationId, dto.after);
   }
 
   @Get('match-suggestions')
