@@ -1,0 +1,1 @@
+-keep class * implements com.google.firebase.components.ComponentRegistrar { void <init>(); }
