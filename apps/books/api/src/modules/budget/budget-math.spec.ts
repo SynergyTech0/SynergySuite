@@ -2,6 +2,7 @@ import {
   actualsByPeriod,
   budgetPeriods,
   closedPeriods,
+  decimalArray,
   fiscalYearEndDate,
   fiscalYearStart,
   forecastLine,
@@ -111,5 +112,16 @@ describe('forecastLine', () => {
     const periods = budgetPeriods(d('2026-01-01'), d('2026-12-31'), 'MONTHLY');
     expect(closedPeriods(periods, d('2026-03-31'))).toBe(3);
     expect(closedPeriods(periods, d('2026-03-30'))).toBe(2);
+  });
+});
+
+describe('decimalArray', () => {
+  it('writes amounts as one literal', () => {
+    expect(decimalArray([100, -50.5, 0])).toBe("'{100.0000,-50.5000,0.0000}'");
+    expect(decimalArray([])).toBe("'{}'");
+  });
+
+  it('refuses anything that is not a number', () => {
+    expect(() => decimalArray([Number.NaN])).toThrow('must be numbers');
   });
 });

@@ -8,6 +8,7 @@ import {
   actualsByPeriod,
   budgetPeriods,
   closedPeriods,
+  decimalArray,
   fiscalYearEndDate,
   fiscalYearStart,
   forecastLine,
@@ -22,6 +23,7 @@ import { BudgetFromActualsDto, BudgetLineItemDto, CreateBudgetDto, UpdateBudgetD
 export { CreateBudgetDto } from './budget.dto';
 
 const lineInclude = { lineItems: { include: { account: true }, orderBy: { account: { accountNumber: 'asc' } } } } as const;
+const WRITE_LIMIT = { timeout: 30_000 };
 type BudgetWithLines = Prisma.BudgetGetPayload<{ include: typeof lineInclude }>;
 
 const num = (d: Prisma.Decimal | number | null | undefined) => (d == null ? 0 : Number(d));
@@ -41,25 +43,28 @@ export class BudgetService {
     const lines = await this.planLines(organizationId, periods.length, dto.lineItems ?? []);
     await this.ensureUniqueName(organizationId, dto.budgetName, dto.fiscalYear);
 
-    const budget = await this.prisma.budget.create({
-      data: {
-        organizationId,
-        budgetName: dto.budgetName,
-        fiscalYear: dto.fiscalYear,
-        period: dto.period,
-        startDate: start,
-        endDate: end,
-        status: 'DRAFT',
-        classId: dto.classId || null,
-        locationId: dto.locationId || null,
-        notes: dto.notes,
-        lineItems: { createMany: { data: lines } },
-      },
-      include: lineInclude,
-    });
+    const id = await this.prisma.$transaction(async (tx) => {
+      const { id } = await tx.budget.create({
+        data: {
+          organizationId,
+          budgetName: dto.budgetName,
+          fiscalYear: dto.fiscalYear,
+          period: dto.period,
+          startDate: start,
+          endDate: end,
+          status: 'DRAFT',
+          classId: dto.classId || null,
+          locationId: dto.locationId || null,
+          notes: dto.notes,
+        },
+        select: { id: true },
+      });
+      await this.addLines(tx, id, lines);
+      return id;
+    }, WRITE_LIMIT);
 
     this.logger.log(`Budget ${dto.budgetName} created for fiscal year ${dto.fiscalYear}`);
-    return this.present(budget);
+    return this.getBudget(organizationId, id);
   }
 
   /**
@@ -135,9 +140,9 @@ export class BudgetService {
       });
       if (lines) {
         await tx.budgetLineItem.deleteMany({ where: { budgetId } });
-        await tx.budgetLineItem.createMany({ data: lines.map((l) => ({ ...l, budgetId })) });
+        await this.addLines(tx, budgetId, lines);
       }
-    });
+    }, WRITE_LIMIT);
     return this.getBudget(organizationId, budgetId);
   }
 
@@ -150,14 +155,16 @@ export class BudgetService {
     const budget = await this.load(organizationId, budgetId);
     this.mustBeDraft(budget);
     const [line] = await this.planLines(organizationId, this.periodsOf(budget).length, [item]);
-    await this.prisma.budgetLineItem.upsert({
-      where: { budgetId_accountId: { budgetId, accountId: item.accountId } },
-      create: { ...line, budgetId },
-      update: {
-        budgetAmount: line.budgetAmount,
-        periodAmounts: line.periodAmounts,
-        ...(item.forecastAmount !== undefined && { forecastAmount: item.forecastAmount }),
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.budgetLineItem.upsert({
+        where: { budgetId_accountId: { budgetId, accountId: item.accountId } },
+        create: { budgetId, accountId: line.accountId, budgetAmount: line.budgetAmount },
+        update: {
+          budgetAmount: line.budgetAmount,
+          ...(item.forecastAmount !== undefined && { forecastAmount: item.forecastAmount }),
+        },
+      });
+      await this.setPeriods(tx, budgetId, line.accountId, 'periodAmounts', line.periodAmounts);
     });
     return this.getBudget(organizationId, budgetId);
   }
@@ -341,22 +348,45 @@ export class BudgetService {
   /** Runs a forecast and stores it on the budget's lines, so the variance view shows it. */
   async saveForecast(organizationId: string, budgetId: string, method: ForecastMethod, asOfInput?: string) {
     const f = await this.getForecast(organizationId, budgetId, method, asOfInput);
-    await this.prisma.$transaction([
-      ...f.lineItems.map((l) =>
-        this.prisma.budgetLineItem.update({
+    await this.prisma.$transaction(async (tx) => {
+      for (const l of f.lineItems) {
+        await tx.budgetLineItem.update({
           where: { budgetId_accountId: { budgetId, accountId: l.accountId } },
-          data: { forecastPeriods: l.forecast, forecastAmount: l.forecastTotal },
-        }),
-      ),
-      this.prisma.budget.update({
+          data: { forecastAmount: l.forecastTotal },
+        });
+        await this.setPeriods(tx, budgetId, l.accountId, 'forecastPeriods', l.forecast);
+      }
+      await tx.budget.update({
         where: { id: budgetId },
         data: { forecastMethod: method, forecastAsOf: new Date(`${f.asOf}T00:00:00Z`) },
-      }),
-    ]);
+      });
+    }, WRITE_LIMIT);
     return f;
   }
 
   // ---- Internals -----------------------------------------------------------
+
+  private async addLines(
+    tx: Prisma.TransactionClient,
+    budgetId: string,
+    lines: { accountId: string; budgetAmount: number; periodAmounts: number[] }[],
+  ) {
+    await tx.budgetLineItem.createMany({
+      data: lines.map(({ accountId, budgetAmount }) => ({ budgetId, accountId, budgetAmount })),
+    });
+    for (const l of lines) await this.setPeriods(tx, budgetId, l.accountId, 'periodAmounts', l.periodAmounts);
+  }
+
+  private setPeriods(
+    tx: Prisma.TransactionClient,
+    budgetId: string,
+    accountId: string,
+    column: 'periodAmounts' | 'forecastPeriods',
+    amounts: number[],
+  ) {
+    return tx.$executeRaw`UPDATE "BudgetLineItem" SET ${Prisma.raw(`"${column}" = ${decimalArray(amounts)}`)}
+      WHERE "budgetId" = ${budgetId} AND "accountId" = ${accountId}`;
+  }
 
   /** Posted ledger activity per account and period, on each account's natural side. */
   private async actuals(
