@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Delete,
   Post,
   Put,
   Body,
@@ -20,6 +21,8 @@ import {
   ConfirmLinesDto,
   UndoLinesDto,
   GroupSettingDto,
+  HomeOfficeDto,
+  AddHomeBillDto,
 } from './dto/banking.dto';
 
 @ApiTags('bank-transactions')
@@ -89,6 +92,30 @@ export class BankTransactionController {
   @ApiOperation({ summary: 'Set how many matching choices it takes before similar lines are grouped' })
   async setGroupAfter(@Param('organizationId') organizationId: string, @Body() dto: GroupSettingDto) {
     return this.autoCategorizer.setGroupAfter(organizationId, dto.after);
+  }
+
+  @Get('home-office')
+  @ApiOperation({ summary: 'The home office share and the home bills it is suggested for' })
+  async homeOffice(@Param('organizationId') organizationId: string) {
+    return this.autoCategorizer.homeOffice(organizationId);
+  }
+
+  @Put('home-office')
+  @ApiOperation({ summary: 'Set the home office share; lines already in the ledger do not change' })
+  async setHomeOffice(@Param('organizationId') organizationId: string, @Body() dto: HomeOfficeDto) {
+    return this.autoCategorizer.setHomeOffice(organizationId, dto);
+  }
+
+  @Delete('home-office')
+  @ApiOperation({ summary: 'Stop suggesting the home office share' })
+  async clearHomeOffice(@Param('organizationId') organizationId: string) {
+    return this.autoCategorizer.setHomeOffice(organizationId, null);
+  }
+
+  @Post('home-office/bills')
+  @ApiOperation({ summary: 'Suggest the home office share for every bill from the vendor on this line' })
+  async addHomeBill(@Param('organizationId') organizationId: string, @Body() dto: AddHomeBillDto) {
+    return this.autoCategorizer.addHomeBill(organizationId, dto.lineId, dto.accountId);
   }
 
   @Get('match-suggestions')

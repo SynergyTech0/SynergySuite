@@ -1,13 +1,17 @@
 import { useState } from 'react';
-import { RefreshCw, Sparkles, Check, Ban, Link2, Loader2, Undo2 } from 'lucide-react';
+import { RefreshCw, Sparkles, Check, Ban, Link2, Loader2, Split, Undo2 } from 'lucide-react';
 import { PageHeader, Card, TabBar } from '../components/ui';
 import type { Tab } from '../components/ui';
 import { formatMoney, formatDate } from '../lib/format';
 import { useOrgList, num } from '../hooks/useOrgList';
 import { AccountSelect } from '../components/forms/AccountSelect';
 import { SimilarCharges } from '../components/banking/SimilarCharges';
-import { useBankGroups, useBankTxnActions, useMatchSuggestions } from '../hooks/useBankFeed';
-import type { BankGroup, BankSuggestion, BankTxn } from '../hooks/useBankFeed';
+import { HomeOfficeCard } from '../components/banking/HomeOfficeCard';
+import { SplitLine, SplitSummary } from '../components/banking/SplitLine';
+import { shareText } from '../lib/homeOffice';
+import type { SplitPart } from '../lib/homeOffice';
+import { useBankGroups, useBankTxnActions, useHomeOffice, useHomeOfficeActions, useMatchSuggestions } from '../hooks/useBankFeed';
+import type { BankGroup, BankSuggestion, BankTxn, LineChoice } from '../hooks/useBankFeed';
 import { useBankAccounts, useUpdateBankFeed } from '../hooks/useBankAccounts';
 
 type TabKey = 'review' | 'categorized' | 'excluded';
@@ -22,12 +26,15 @@ const WAITING: Record<string, string> = {
   health: 'May mention health care, so it was not sent to AI',
   unclear: 'Not clear what this is',
   'left-out': 'You left this out last time',
+  'home-setup': 'Home bill, but one of its accounts is closed. Check the home office share',
 };
 const FROM: Record<string, string> = { you: 'your last choice', vendor: 'known vendor', ai: 'AI suggestion' };
 
 function SuggestionNote({ line, suggestion, changed }: { line: BankTxn; suggestion?: BankSuggestion; changed: boolean }) {
   if (changed) return <p className="text-xs text-gray-500 mt-1">Your pick</p>;
   if (!suggestion) return null;
+  const home = line.metadata?.split?.homeOffice;
+  if (home) return <p className="text-xs text-green-700 mt-1">Home bill, split by your office share: {shareText(home)}</p>;
   const payout = line.metadata?.payout;
   if (suggestion.why === 'payout' && line.categoryAccountId) {
     return (
@@ -66,24 +73,42 @@ export function BankFeedReview() {
   const categorizedCount = (all.data?.total ?? 0) - (review.data?.total ?? 0) - (excluded.data?.total ?? 0);
 
   const [picks, setPicks] = useState<Record<string, string>>({});
+  const [splits, setSplits] = useState<Record<string, SplitPart[] | null>>({});
+  const [splitting, setSplitting] = useState<BankTxn | null>(null);
+  const office = useHomeOffice().data?.office ?? null;
+  const { addBill } = useHomeOfficeActions();
+  const partsFor = (t: BankTxn) => (t.id in splits ? splits[t.id] : t.metadata?.split?.parts ?? null);
+  const choiceFor = (t: BankTxn): LineChoice => {
+    const parts = partsFor(t);
+    if (parts) return { id: t.id, accountId: parts[0].accountId, parts };
+    return { id: t.id, accountId: pickFor(t), ...(t.metadata?.split && { whole: true }) };
+  };
+  const keepSplit = (t: BankTxn, parts: SplitPart[], everyBill: boolean) => {
+    const done = () => {
+      setSplits((s) => ({ ...s, [t.id]: parts }));
+      setSplitting(null);
+    };
+    if (everyBill) addBill.mutate({ lineId: t.id, accountId: parts[0].accountId }, { onSuccess: done });
+    else done();
+  };
   const pickFor = (t: BankTxn) => picks[t.id] ?? t.categoryAccountId ?? '';
   const [added, setAdded] = useState<Record<string, boolean>>({});
   const suggestionFor = (t: BankTxn) => t.metadata?.suggestion;
   const reviewRows = review.data?.items ?? [];
-  const canSelect = (t: BankTxn) => !!pickFor(t) && !matches.data?.[t.id] && !added[t.id];
-  const isSure = (t: BankTxn) => canSelect(t) && !!matches.data && !picks[t.id] && suggestionFor(t)?.sure === 'high';
+  const canSelect = (t: BankTxn) => (!!partsFor(t) || !!pickFor(t)) && !matches.data?.[t.id] && !added[t.id];
+  const isSure = (t: BankTxn) => canSelect(t) && !!matches.data && !picks[t.id] && !(t.id in splits) && suggestionFor(t)?.sure === 'high';
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const sureRows = reviewRows.filter(isSure);
   const chosen = reviewRows.filter((t) => ticked[t.id] && canSelect(t));
   const [adding, setAdding] = useState<string | null>(null);
-  const addTogether = (lines: { id: string; accountId: string }[], key: string, done?: () => void) => {
+  const addTogether = (lines: LineChoice[], key: string, done?: () => void) => {
     undo.reset();
     setAdding(key);
     confirm.mutate(lines, { onSuccess: done, onSettled: () => setAdding(null) });
   };
   const confirmChosen = () =>
     addTogether(
-      chosen.map((t) => ({ id: t.id, accountId: pickFor(t) })),
+      chosen.map(choiceFor),
       'selected',
       () => setTicked({}),
     );
@@ -106,7 +131,7 @@ export function BankFeedReview() {
 
   const addRow = (t: BankTxn) => {
     categorize.mutate(
-      { id: t.id, accountId: pickFor(t) },
+      choiceFor(t),
       { onSuccess: () => setAdded((a) => ({ ...a, [t.id]: true })) },
     );
   };
@@ -204,6 +229,8 @@ export function BankFeedReview() {
         <SimilarCharges data={groups.data} adding={adding} onAdd={addGroup} onAfter={(n) => groupAfter.mutate(n)} />
       )}
 
+      {tab === 'review' && <HomeOfficeCard office={office} />}
+
       <Card>
         <div className="px-4 pt-2">
           <TabBar tabs={tabs} active={tab} onChange={(k) => setTab(k as TabKey)} />
@@ -275,13 +302,37 @@ export function BankFeedReview() {
                         <td className="px-4 py-2.5 text-sm font-medium text-gray-900">{t.description || '—'}</td>
                         {tab === 'review' && (
                           <td className="px-4 py-2.5">
-                            <AccountSelect
-                              label={`Category for ${t.description || 'this line'}`}
-                              value={pickFor(t)}
-                              onChange={(accountId) => setPicks((p) => ({ ...p, [t.id]: accountId }))}
-                              className="w-full max-w-[13rem] px-2 py-1.5 text-sm rounded-md border border-gray-300 bg-white focus:outline-none focus:ring-1 focus:ring-primary-500"
-                            />
-                            <SuggestionNote line={t} suggestion={suggestionFor(t)} changed={!!picks[t.id] && picks[t.id] !== t.categoryAccountId} />
+                            {partsFor(t) ? (
+                              <SplitSummary parts={partsFor(t)!} />
+                            ) : (
+                              <AccountSelect
+                                label={`Category for ${t.description || 'this line'}`}
+                                value={pickFor(t)}
+                                onChange={(accountId) => setPicks((p) => ({ ...p, [t.id]: accountId }))}
+                                className="w-full max-w-[13rem] px-2 py-1.5 text-sm rounded-md border border-gray-300 bg-white focus:outline-none focus:ring-1 focus:ring-primary-500"
+                              />
+                            )}
+                            <SuggestionNote line={t} suggestion={suggestionFor(t)} changed={t.id in splits || (!!picks[t.id] && picks[t.id] !== t.categoryAccountId)} />
+                            {!added[t.id] && (
+                              <div className="flex gap-3 mt-1 text-xs">
+                                <button
+                                  className="inline-flex items-center text-primary-700 hover:underline"
+                                  aria-label={`${partsFor(t) ? 'Change the split of' : 'Split'} ${t.description || 'this line'}`}
+                                  onClick={() => {
+                                    addBill.reset();
+                                    setSplitting(t);
+                                  }}
+                                >
+                                  <Split className="w-3 h-3 mr-1" />
+                                  {partsFor(t) ? 'Change split' : 'Split'}
+                                </button>
+                                {partsFor(t) && (
+                                  <button className="text-gray-500 hover:underline" aria-label={`Use one account for ${t.description || 'this line'}`} onClick={() => setSplits((s) => ({ ...s, [t.id]: null }))}>
+                                    Use one account
+                                  </button>
+                                )}
+                              </div>
+                            )}
                             {matches.data?.[t.id] && (
                               <p className="text-xs text-gray-500 mt-1">
                                 Looks like {matches.data[t.id].reference || matches.data[t.id].entryNumber}, already in the ledger
@@ -293,7 +344,9 @@ export function BankFeedReview() {
                         <td className="px-4 py-2.5 text-sm text-right tabular-nums text-green-700">{!spent ? formatMoney(num(t.amount)) : ''}</td>
                         {tab === 'categorized' && (
                           <>
-                            <td className="px-4 py-2.5 text-sm text-gray-700">{t.categoryAccount ? `${t.categoryAccount.accountNumber} ${t.categoryAccount.name}` : ''}</td>
+                            <td className="px-4 py-2.5 text-sm text-gray-700">
+                              {t.metadata?.split ? <SplitSummary parts={t.metadata.split.parts} /> : t.categoryAccount ? `${t.categoryAccount.accountNumber} ${t.categoryAccount.name}` : ''}
+                            </td>
                             <td className="px-4 py-2.5 text-right whitespace-nowrap">
                               {canUndo(t) && (
                                 <button
@@ -331,7 +384,7 @@ export function BankFeedReview() {
                                       ? 'btn-secondary text-xs py-1.5 px-3'
                                       : 'btn-primary text-xs py-1.5 px-3'
                                 }
-                                disabled={added[t.id] || !pickFor(t) || pendingId === t.id}
+                                disabled={added[t.id] || !(partsFor(t) || pickFor(t)) || pendingId === t.id}
                                 onClick={() => addRow(t)}
                               >
                                 {pendingId === t.id ? (
@@ -365,6 +418,22 @@ export function BankFeedReview() {
         Lines come from the linked bank or an imported statement. Add posts a line to the ledger under the account you pick. Match
         ties it to an entry that is already there, so it is not counted twice.
       </p>
+
+      {splitting && (
+        <SplitLine
+          key={splitting.id}
+          description={splitting.description || 'This line'}
+          cents={Math.round(num(splitting.amount) * 100)}
+          accountId={pickFor(splitting)}
+          parts={partsFor(splitting)}
+          office={office}
+          isHomeBill={!!splitting.metadata?.split?.homeOffice}
+          saving={addBill.isPending}
+          error={addBill.error}
+          onSave={(parts, everyBill) => keepSplit(splitting, parts, everyBill)}
+          onClose={() => setSplitting(null)}
+        />
+      )}
     </div>
   );
 }

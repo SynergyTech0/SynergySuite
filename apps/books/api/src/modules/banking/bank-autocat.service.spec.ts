@@ -84,3 +84,67 @@ describe('past choices', () => {
     expect(await learn('FOOD LION LELAND NC', 5)).toBe('medium');
   });
 });
+
+describe('home bills', () => {
+  const DUKE = 'CHECKCARD  1019 SPI*DUKE-ENERGY   XXXXX79898   NC XXXXX8462';
+  const homeOffice = { officeSqFt: 400, homeSqFt: 1500, ownerAccountId: '3200', bills: [{ name: 'Duke Energy', accountId: '6300' }] };
+  const chart = [account('6300', 'Utilities'), account('3200', "Owner's Draws", 'EQUITY')];
+
+  type Saved = { categoryAccountId: string | null; metadata: { split?: { parts: { accountId: string; cents: number }[] }; suggestion: { why?: string } } };
+  function books(lines: ReturnType<typeof line>[], settings: object | null, done: ReturnType<typeof line>[] = [], accounts = chart) {
+    const saved: Record<string, Saved> = {};
+    const prisma = {
+      account: { findMany: async () => accounts },
+      organization: { findUnique: async () => ({ settings }) },
+      customerPayment: { findMany: async () => [] },
+      bankTransaction: {
+        findMany: async ({ where }: { where: { status?: unknown } }) => (where.status === 'UNMATCHED' ? lines : done),
+        updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: Saved }) => {
+          for (const id of where.id.in) saved[id] = data;
+        },
+      },
+    };
+    return { saved, service: new BankAutoCategorizeService(prisma as unknown as PrismaService) };
+  }
+  const paid = (id: string) => line(id, DUKE, 'DEBIT', { status: 'CLEARED', categoryAccountId: '6300', matchMethod: null });
+
+  it('get the split suggested over earlier whole picks, in a run and after a new pick', async () => {
+    for (const go of ['run', 'relearn'] as const) {
+      const { saved, service } = books([line('d', DUKE, 'DEBIT', { amount: 250 })], { homeOffice }, [paid('1'), paid('2'), paid('3')]);
+      if (go === 'run') await service.run('org');
+      else await service.relearn('org', ['DUKE-ENERGY']);
+      if (go === 'run') expect(saved.d.metadata.split?.parts).toEqual([{ accountId: '6300', cents: 6667 }, { accountId: '3200', cents: 18333 }]);
+      else expect(saved.d).toBeUndefined();
+    }
+  });
+
+  it('stay out of the groups that add whole lines', async () => {
+    const lines = [line('d', DUKE, 'DEBIT', { amount: 250 })];
+    const done = [paid('1'), paid('2'), paid('3')];
+    expect((await books(lines, null, done).service.groups('org', new Set())).groups).toHaveLength(1);
+    expect((await books(lines, { homeOffice }, done).service.groups('org', new Set())).groups).toHaveLength(0);
+  });
+
+  it('go back to a whole line when the share is taken off', async () => {
+    const split = { parts: [{ cents: 6667, accountId: '6300' }, { cents: 18333, accountId: '3200' }], homeOffice: { homeSqFt: 1500, officeSqFt: 400 } };
+    const before = line('d', DUKE, 'DEBIT', { amount: 250, categoryAccountId: '6300', category: 'Utilities', merchantName: 'DUKE-ENERGY', metadata: { split, suggestion: { by: 'you', sure: 'high', why: 'home-office' } } });
+    const { saved, service } = books([before], null, [paid('1')]);
+    await service.run('org');
+    expect(saved.d.categoryAccountId).toBe('6300');
+    expect(saved.d.metadata.split).toBeUndefined();
+  });
+
+  it('wait for a person when one of the accounts is closed', async () => {
+    const { saved, service } = books([line('d', DUKE, 'DEBIT', { amount: 250 })], { homeOffice }, [paid('1')], [chart[0]]);
+    await service.run('org');
+    expect(saved.d.categoryAccountId).toBeNull();
+    expect(saved.d.metadata.suggestion.why).toBe('home-setup');
+  });
+
+  it('do not teach Books that a split line belongs whole to one account', async () => {
+    const split = { parts: [{ accountId: '6300', cents: 500 }, { accountId: '3200', cents: 500 }] };
+    const { saved, service } = books([line('x', 'SMITH HARDWARE', 'DEBIT')], null, [line('1', 'SMITH HARDWARE', 'DEBIT', { status: 'CLEARED', categoryAccountId: '6300', metadata: { split } })]);
+    await service.run('org');
+    expect(saved.x.categoryAccountId).toBeNull();
+  });
+});
