@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, HttpException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -192,11 +192,18 @@ export class BankTransactionService {
     return transaction;
   }
 
-  async categorize(organizationId: string, id: string, dto: CategorizeTransactionDto) {
+  async categorize(organizationId: string, id: string, dto: CategorizeTransactionDto, onlyNew = false) {
     const transaction = await this.findById(organizationId, id);
 
     if (transaction.status === TransactionStatus.RECONCILED) {
       throw new BadRequestException('Cannot modify reconciled transaction');
+    }
+    const beingAdded =
+      !transaction.matchedJournalId &&
+      !['UNMATCHED', 'EXCLUDED'].includes(transaction.status) &&
+      Date.now() - transaction.updatedAt.getTime() < 60_000;
+    if (beingAdded || (onlyNew && transaction.matchedJournalId)) {
+      throw new BadRequestException('This line was just added by someone else');
     }
 
     const account = await this.prisma.account.findFirst({ where: { id: dto.accountId, organizationId, isActive: true } });
@@ -251,10 +258,10 @@ export class BankTransactionService {
       else if (inLedger.get(id)?.length) skipped.push({ id, reason: 'It may already be in the ledger, so match it or add it by itself' });
       else {
         try {
-          await this.categorize(organizationId, id, { accountId });
+          await this.categorize(organizationId, id, { accountId }, true);
           added++;
         } catch (e) {
-          skipped.push({ id, reason: (e as Error).message });
+          skipped.push({ id, reason: e instanceof HttpException ? e.message : 'It could not be added, so try it again' });
         }
       }
     }
@@ -413,16 +420,21 @@ export class BankTransactionService {
           { accountId: transaction.categoryAccountId, credit: split ? split.gross : amount, description: lineDescription },
         ];
 
-    const journal = await this.journalService.create(organizationId, {
+    const entry = {
       date: transaction.transactionDate.toISOString(),
       type: JournalType.GENERAL,
       source: JournalSource.BANK_FEED,
       reference: transaction.reference || undefined,
       description: transaction.description || 'Bank transaction',
       lines,
-    });
-
-    await this.journalService.post(organizationId, journal.id);
+    };
+    const journal = await this.createEntry(organizationId, entry);
+    try {
+      await this.journalService.post(organizationId, journal.id);
+    } catch (e) {
+      await this.journalService.delete(organizationId, journal.id);
+      throw e;
+    }
 
     await this.prisma.bankTransaction.update({
       where: { id: transactionId },
@@ -431,6 +443,17 @@ export class BankTransactionService {
         status: TransactionStatus.CLEARED,
       },
     });
+  }
+
+  private async createEntry(organizationId: string, entry: Parameters<JournalService['create']>[1]) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.journalService.create(organizationId, entry);
+      } catch (e) {
+        if ((e as { code?: string }).code !== 'P2002' || attempt === 5) throw e;
+        await new Promise((resolve) => setTimeout(resolve, 40 * attempt * Math.random()));
+      }
+    }
   }
 
   private async payoutFees(
