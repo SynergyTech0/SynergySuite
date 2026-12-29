@@ -119,6 +119,14 @@ the panel. `vendor-name.ts` matches one vendor written in different ways. Where 
 is no group, and lines that look personal, mention health care, were returned or may already be in the
 ledger are listed unticked. Undo voids the entries and puts the lines back in review.
 
+A line can also be split across accounts. The parts must add up to the bank amount to the cent, the entry
+gets one ledger line per part, and Undo voids the whole entry. The home office share, kept as two areas in
+the company's settings, is suggested as a split on bills from the companies listed with it: the company's
+part under the bill's account and the rest under the owner's. Those lines stay out of Similar charges, and
+changing the share changes only what is still in review. For a 1099, only the parts under expense accounts
+count as paid by the company. A client that sends just the suggested `accountId` gets the suggested split;
+`whole: true` puts the full amount under one account.
+
 - `key` calls a model with `BOOKS_AI_API_KEY`. Use this for any company other than the plan's owner.
 - `worker` lets the `books-bank-ai` container (`COMPOSE_PROFILES=bank-ai`) fetch the questions and run
   the command line program with no tools, servers or files, signed in with the owner's own plan. The

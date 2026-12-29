@@ -170,9 +170,71 @@ export class AutoCategorizeDto {
   useAi?: boolean;
 }
 
+export class SplitPartDto {
+  @IsString()
+  accountId: string;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  amount: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string;
+}
+
 export class ConfirmLineDto {
   @IsString()
   id: string;
+
+  @IsString()
+  accountId: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(2)
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => SplitPartDto)
+  parts?: SplitPartDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  whole?: boolean;
+}
+
+export class HomeBillDto {
+  @IsString()
+  @MaxLength(80)
+  name: string;
+
+  @IsString()
+  accountId: string;
+}
+
+export class HomeOfficeDto {
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  officeSqFt: number;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  homeSqFt: number;
+
+  @IsString()
+  ownerAccountId: string;
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => HomeBillDto)
+  bills: HomeBillDto[];
+}
+
+export class AddHomeBillDto {
+  @IsString()
+  lineId: string;
 
   @IsString()
   accountId: string;
@@ -206,6 +268,20 @@ export class CategorizeTransactionDto {
   @ApiProperty({ description: 'Expense/Income account ID' })
   @IsString()
   accountId: string;
+
+  @ApiPropertyOptional({ type: [SplitPartDto], description: 'Split across these accounts; must add up to the line' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(2)
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => SplitPartDto)
+  parts?: SplitPartDto[];
+
+  @ApiPropertyOptional({ description: 'Put the whole line under accountId even if a split was suggested' })
+  @IsOptional()
+  @IsBoolean()
+  whole?: boolean;
 
   @ApiPropertyOptional({ description: 'Description override' })
   @IsOptional()

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -19,12 +19,14 @@ import {
 import { CATEGORIES, accountFor, isSureCategory, refundedCategory, suggestCategory } from './bank-categories';
 import { payoutSplits, payoutsAreIncome, type PayoutSplit } from './stripe-payouts';
 import { PICKS_KEPT, groupAfter, groupLines, type Pick } from './bank-groups';
+import { billName, homeBillFor, homeParts, readHomeOffice, readSplit, sameSplit, withSplit, type HomeOffice, type LineSplit } from './bank-split';
+import { sameVendor, vendorName } from './vendor-name';
 import { holdReason, isPayout, processorOf, vendorKey, type Direction, type HoldReason } from './bank-text';
 
 export type Suggestion = {
   by: 'you' | 'vendor' | 'ai' | 'none';
   sure: 'high' | 'medium' | 'low';
-  why?: HoldReason | 'left-out' | 'mixed' | 'payout-recorded';
+  why?: HoldReason | 'left-out' | 'mixed' | 'payout-recorded' | 'home-office' | 'home-setup';
   asked?: boolean;
 };
 
@@ -41,7 +43,7 @@ type Line = {
   accountName: string | null;
   metadata: Record<string, unknown>;
 };
-type Verdict = { account?: Account; suggestion: Suggestion; payout?: PayoutSplit; vendor?: string };
+type Verdict = { account?: Account; suggestion: Suggestion; payout?: PayoutSplit; split?: LineSplit; vendor?: string };
 type History = { after: number; past: Map<string, (string | null)[]>; picks: Pick[] };
 
 const DONE: Prisma.BankTransactionWhereInput = { status: { in: ['CLEARED', 'MATCHED', 'RECONCILED', 'EXCLUDED'] } };
@@ -85,12 +87,16 @@ export class BankAutoCategorizeService {
 
   async run(organizationId: string, useAi = false) {
     const chart = await this.chart(organizationId);
-    const lines = (await this.reviewLines(organizationId)).filter((l) => !l.accountId || !l.metadata.suggestion || isPayout(l.description, l.direction));
+    const waiting = await this.reviewLines(organizationId);
+    const homes = await this.homeBills(organizationId, waiting, chart);
+    const lines = waiting.filter(
+      (l) => homes.has(l.id) || l.metadata.split || !l.accountId || !l.metadata.suggestion || isPayout(l.description, l.direction),
+    );
     const history = await this.history(organizationId);
     const verdicts = new Map<string, Verdict>();
     const recorded = await this.recordedPayments(organizationId, lines);
     const similar = this.similar(lines, chart, history, recorded);
-    for (const line of lines) verdicts.set(line.id, similar.get(line.id) ?? this.settle(line, chart, history, recorded));
+    for (const line of lines) verdicts.set(line.id, homes.get(line.id) ?? similar.get(line.id) ?? this.settle(line, chart, history, recorded));
     const unsplit = lines.filter((l) => verdicts.get(l.id)?.account && verdicts.get(l.id)?.suggestion.why === 'payout' && !l.metadata.payout);
     for (const [id, split] of await payoutSplits(unsplit)) verdicts.get(id)!.payout = split;
     await this.save(lines, verdicts);
@@ -103,13 +109,13 @@ export class BankAutoCategorizeService {
       aiCategorized = result.categorized;
       aiUsed = result.used;
     }
-    const waiting = aiSource() !== 'off' && aiCompany(organizationId) ? (await this.openQuestions(organizationId)).lines : 0;
+    const unanswered = aiSource() !== 'off' && aiCompany(organizationId) ? (await this.openQuestions(organizationId)).lines : 0;
     return {
       total: lines.length,
       categorized,
       aiCategorized,
       remaining: lines.length - categorized - aiCategorized,
-      waitingForAi: waiting,
+      waitingForAi: unanswered,
       aiUsed,
     };
   }
@@ -133,9 +139,10 @@ export class BankAutoCategorizeService {
     const chart = await this.chart(organizationId);
     const history = await this.history(organizationId);
     const recorded = await this.recordedPayments(organizationId, waiting);
-    const verdicts = this.similar(waiting, chart, history, recorded);
+    const homes = await this.homeBills(organizationId, waiting, chart);
+    const verdicts = this.similar(waiting.filter((l) => !homes.has(l.id)), chart, history, recorded);
     for (const line of lines) {
-      if (verdicts.has(line.id)) continue;
+      if (verdicts.has(line.id) || homes.has(line.id)) continue;
       const payout = isPayout(line.description, line.direction);
       if (payout && coveredBy(line, recorded)) continue;
       const learned = this.fromHistory(line, chart, history);
@@ -253,6 +260,86 @@ export class BankAutoCategorizeService {
     return { suggestion: { by: 'none', sure: 'low' } };
   }
 
+  private async homeBills(organizationId: string, lines: Line[], chart: Account[], settings?: Record<string, unknown>): Promise<Map<string, Verdict>> {
+    const verdicts = new Map<string, Verdict>();
+    const office = readHomeOffice(settings ?? (await this.settings(organizationId)));
+    if (!office) return verdicts;
+    const byId = new Map(chart.map((a) => [a.id, a]));
+    for (const line of lines) {
+      const bill = homeBillFor(line, office.bills);
+      if (!bill) continue;
+      if (!byId.has(bill.accountId) || !byId.has(office.ownerAccountId)) {
+        verdicts.set(line.id, { suggestion: { by: 'none', sure: 'low', why: 'home-setup' } });
+        continue;
+      }
+      const parts = homeParts(line.cents, bill.accountId, office);
+      verdicts.set(line.id, {
+        account: byId.get(parts[0].accountId),
+        suggestion: { by: 'you', sure: 'high', why: 'home-office' },
+        ...(parts.length > 1 && { split: { parts, homeOffice: { officeSqFt: office.officeSqFt, homeSqFt: office.homeSqFt } } }),
+      });
+    }
+    return verdicts;
+  }
+
+  async homeOffice(organizationId: string) {
+    const office = readHomeOffice(await this.settings(organizationId));
+    if (!office) return { office: null };
+    const rows = office.bills.length
+      ? await this.prisma.bankTransaction.findMany({
+          where: { bankAccount: { organizationId } },
+          select: { description: true, transactionType: true },
+          orderBy: { transactionDate: 'desc' },
+          take: 5000,
+        })
+      : [];
+    const seen = new Map<string, number>();
+    for (const r of rows) {
+      const bill = homeBillFor({ description: r.description ?? '', direction: r.transactionType === 'CREDIT' ? 'CREDIT' : 'DEBIT' }, office.bills);
+      if (bill) seen.set(bill.name, (seen.get(bill.name) ?? 0) + 1);
+    }
+    return { office: { ...office, bills: office.bills.map((b) => ({ ...b, seen: seen.get(b.name) ?? 0 })) } };
+  }
+
+  async setHomeOffice(organizationId: string, dto: HomeOffice | null) {
+    let office: HomeOffice | null = null;
+    if (dto) {
+      if (dto.homeSqFt <= dto.officeSqFt) throw new BadRequestException('The home has to be bigger than the office');
+      const chart = new Map((await this.chart(organizationId)).map((a) => [a.id, a]));
+      const owner = chart.get(dto.ownerAccountId);
+      if (!owner || owner.accountType === 'EXPENSE' || owner.accountType === 'REVENUE') throw new BadRequestException("Pick an equity or loan account for the owner's share");
+      const bills: HomeOffice['bills'] = [];
+      for (const { name: typed, accountId } of dto.bills) {
+        const name = typed.trim();
+        const vendor = vendorName(name);
+        if (!vendor || vendor.person) throw new BadRequestException(`Type "${name}" the way the bank shows the company's name`);
+        if (chart.get(accountId)?.accountType !== 'EXPENSE') throw new BadRequestException(`Pick an expense account for ${name}`);
+        if (bills.some((b) => sameVendor(vendorName(b.name)!, vendor))) throw new BadRequestException(`${name} is listed twice`);
+        bills.push({ name, accountId });
+      }
+      office = { officeSqFt: dto.officeSqFt, homeSqFt: dto.homeSqFt, ownerAccountId: dto.ownerAccountId, bills };
+    }
+    const { homeOffice: _old, ...settings } = await this.settings(organizationId);
+    await this.prisma.organization.update({
+      where: { id: organizationId },
+      data: { settings: { ...settings, ...(office && { homeOffice: office }) } as Prisma.InputJsonObject },
+    });
+    await this.run(organizationId);
+    return this.homeOffice(organizationId);
+  }
+
+  async addHomeBill(organizationId: string, lineId: string, accountId: string) {
+    const office = readHomeOffice(await this.settings(organizationId));
+    if (!office) throw new BadRequestException('Set the home office share first');
+    const line = await this.prisma.bankTransaction.findFirst({ where: { id: lineId, bankAccount: { organizationId } }, select: { description: true } });
+    if (!line) throw new NotFoundException('Bank line not found');
+    const name = billName(line.description ?? '');
+    if (!name) throw new BadRequestException('This line does not name a company, so its bills cannot be recognized');
+    const listed = homeBillFor({ description: line.description ?? '', direction: 'DEBIT' }, office.bills);
+    const bills = listed ? office.bills.map((b) => (b === listed ? { ...b, accountId } : b)) : [...office.bills, { name, accountId }];
+    return this.setHomeOffice(organizationId, { ...office, bills });
+  }
+
   private similar(lines: Line[], chart: Account[], history: History, recorded: Date[]): Map<string, Verdict> {
     const { groups } = groupLines(history.picks, lines.map((l) => groupLine(l, recorded)), history.after, ownerAccounts(chart));
     const verdicts = new Map<string, Verdict>();
@@ -324,12 +411,14 @@ export class BankAutoCategorizeService {
   }
 
   async groups(organizationId: string, inLedger: Set<string>) {
-    const [settings, chart, picks, lines] = await Promise.all([
+    const [settings, chart, picks, waiting] = await Promise.all([
       this.settings(organizationId),
       this.prisma.account.findMany({ where: { organizationId }, select: { id: true, accountNumber: true, name: true, accountType: true, isActive: true } }),
       this.picks(organizationId),
       this.reviewLines(organizationId),
     ]);
+    const homes = await this.homeBills(organizationId, waiting, chart, settings);
+    const lines = waiting.filter((l) => !homes.has(l.id));
     const recorded = await this.recordedPayments(organizationId, lines);
     const accounts = new Map(chart.map((a) => [a.id, a]));
     const after = groupAfter(settings);
@@ -394,7 +483,7 @@ export class BankAutoCategorizeService {
       take: 5000,
     });
     return rows
-      .filter((r) => r.status === 'EXCLUDED' || (r.categoryAccountId && !r.matchMethod))
+      .filter((r) => r.status === 'EXCLUDED' || (r.categoryAccountId && !r.matchMethod && !readSplit(r.metadata)))
       .map((r) => ({
         description: r.description ?? '',
         direction: r.transactionType === 'CREDIT' ? 'CREDIT' : 'DEBIT',
@@ -421,10 +510,11 @@ export class BankAutoCategorizeService {
     for (const line of lines) {
       const v = verdicts.get(line.id);
       if (!v) continue;
-      const metadata = { ...line.metadata, suggestion: v.suggestion, ...(v.payout && { payout: v.payout }), ...(v.vendor && { vendor: v.vendor }) };
+      const metadata = { ...withSplit(line.metadata, v.split ?? null), suggestion: v.suggestion, ...(v.payout && { payout: v.payout }), ...(v.vendor && { vendor: v.vendor }) };
       const same =
         line.accountId === (v.account?.id ?? null) &&
         !v.payout &&
+        sameSplit(readSplit(line.metadata), v.split ?? null) &&
         line.storedKey === line.key &&
         sameSuggestion(line.metadata.suggestion as Suggestion | undefined, v.suggestion);
       if (same) continue;

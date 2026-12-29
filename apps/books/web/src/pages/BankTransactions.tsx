@@ -203,7 +203,7 @@ export function BankTransactions() {
                   <td className="text-gray-500 text-sm">{txn.bankAccount?.accountName ?? '-'}</td>
                   <td>
                     {txn.categoryAccount ? (
-                      <span className="text-sm">{txn.categoryAccount.name}</span>
+                      <span className="text-sm">{txn.categoryAccount.name}{txn.metadata?.split && `, split ${txn.metadata.split.parts.length} ways`}</span>
                     ) : (
                       <span className="text-gray-400 text-sm italic">Uncategorized</span>
                     )}
