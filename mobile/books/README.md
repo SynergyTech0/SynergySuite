@@ -6,7 +6,7 @@ Compose, on the shared look in [`mobile/synergy-ui`](../synergy-ui).
 - **Snap a receipt**: the store, date and total are read from the photo on the phone, and the
   category comes from the last choice for that place. Photos and PDFs can also be shared to the app.
 - **Bank lines**: Books' suggestion for each line, with one tap to add, match or leave out, and one
-  to add every line it is sure about.
+  to add every line it is sure about. Added lines can be undone, which voids their entries.
 - **Approvals**: expenses with their receipts, and bills with their lines.
 - **Home**: cash, this month's spending against the budget, and what needs you.
 
