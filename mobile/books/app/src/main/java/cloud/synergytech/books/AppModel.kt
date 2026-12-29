@@ -79,6 +79,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var books: Books = SampleBooks()
     private var refreshing: Job? = null
     private var waitingReceipt: Uri? = null
+    private var afterRenewal: Pair<String, () -> Unit>? = null
     private var freshSession = false
 
     var stage by mutableStateOf(Stage.STARTING)
@@ -200,6 +201,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         resetCompany()
         draft = null
         waitingReceipt = null
+        afterRenewal = null
         tab = Tab.HOME
     }
 
@@ -241,6 +243,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 loadedOnce = true
+                afterRenewal?.let { (person, retry) -> afterRenewal = null; if (person == me.id) retry() }
                 waitingReceipt?.let { waitingReceipt = null; receipt(it) }
             } catch (e: CancellationException) {
                 throw e
@@ -289,13 +292,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun failed(e: Exception, show: (String) -> Unit) {
+    private fun failed(e: Exception, retry: (() -> Unit)? = null, show: (String) -> Unit) {
         when (e) {
             is SignedOut -> if (freshSession) {
                 freshSession = false
                 signOut()
                 notice = "Books didn't accept that sign-in"
             } else {
+                afterRenewal = user?.id?.let { id -> retry?.let { id to it } }
                 stage = Stage.SIGNING_IN
             }
             is BooksError, is Unreachable, is IOException -> show(e.message ?: "That didn't work. Try again.")
@@ -303,7 +307,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun act(id: String, done: String?, work: suspend () -> Unit) {
+    private fun act(id: String, done: String?, first: Boolean = true, work: suspend () -> Unit) {
         if (busy[id] == true) return
         busy[id] = true
         viewModelScope.launch {
@@ -313,7 +317,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failed(e) { notice = it }
+                failed(e, if (first) ({ act(id, done, false, work) }) else null) { notice = it }
             } finally {
                 busy.remove(id)
             }
@@ -495,7 +499,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         draft = null
     }
 
-    fun sendDraft(approveToo: Boolean) {
+    fun sendDraft(approveToo: Boolean) = sendDraft(approveToo, true)
+
+    private fun sendDraft(approveToo: Boolean, first: Boolean) {
         val d = draft?.takeIf { it.complete && !it.sending } ?: return
         draft = d.copy(sending = true, problem = null)
         viewModelScope.launch {
@@ -526,7 +532,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 draft = draft?.copy(sending = false, tried = true)
-                failed(e) { message -> if (draft != null) draft = draft?.copy(problem = message) else notice = message }
+                failed(e, if (first) ({ sendDraft(approveToo, false) }) else null) { message -> if (draft != null) draft = draft?.copy(problem = message) else notice = message }
             }
         }
     }
