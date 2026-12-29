@@ -567,6 +567,7 @@ model Organization {
   purchaseOrders       PurchaseOrder[]     @relation("OrganizationPOs")
   goodsReceipts        GoodsReceipt[]      @relation("OrganizationReceipts")
   expenses             Expense[]           @relation("OrganizationExpenses")
+  inboxReceipts        InboxReceipt[]
   inventoryItems       InventoryItem[]     @relation("OrganizationInventory")
   budgets              Budget[]            @relation("OrganizationBudgets")
   employees            Employee[]          @relation("OrganizationEmployees")
@@ -1249,6 +1250,7 @@ model BankTransaction {
   metadata                  Json?
   createdAt                 DateTime              @default(now())
   updatedAt                 DateTime              @updatedAt
+  inboxReceipts             InboxReceipt[]
 
   @@index([transactionDate])
   @@index([status])
@@ -1680,6 +1682,58 @@ model ExpenseReceipt {
   fileSize  Int
   data      Bytes
   createdAt DateTime @default(now())
+}
+
+model InboxReceipt {
+  id                String             @id @default(cuid())
+  organizationId    String
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  source            String
+  sourceKey         String
+  status            String             @default("NEW")
+  kind              String
+  owner             String             @default("UNSURE")
+  ownerSetBy        String?
+  mailbox           String?
+  sender            String?
+  subject           String?
+  receivedAt        DateTime?
+  vendor            String?
+  vendorKey         String             @default("")
+  docNumber         String?
+  docDate           DateTime
+  amount            Decimal?           @db.Decimal(19, 4)
+  currency          String             @default("USD")
+  paidWith          String?
+  note              String?
+  bankTransactionId String?
+  bankTransaction   BankTransaction?   @relation(fields: [bankTransactionId], references: [id], onDelete: SetNull)
+  expenseId         String?
+  handledBy         String?
+  handledAt         DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  files             InboxReceiptFile[]
+
+  @@unique([organizationId, sourceKey])
+  @@index([organizationId, status])
+  @@index([organizationId, vendorKey])
+  @@index([bankTransactionId])
+}
+
+model InboxReceiptFile {
+  id        String       @id @default(cuid())
+  receiptId String
+  receipt   InboxReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  position  Int          @default(0)
+  fileName  String
+  mimeType  String
+  fileSize  Int
+  sha256    String
+  data      Bytes
+  createdAt DateTime     @default(now())
+
+  @@index([receiptId])
 }
 
 enum InventoryValuationMethod {

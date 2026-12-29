@@ -53,6 +53,7 @@ const navigation = [
       { name: 'Bank Accounts', href: '/banking' },
       { name: 'Spend Cards', href: '/cards' },
       { name: 'For Review', href: '/banking/review' },
+      { name: 'Receipts', href: '/receipts' },
       { name: 'Transactions', href: '/banking/transactions' },
     ],
   },

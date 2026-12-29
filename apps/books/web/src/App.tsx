@@ -16,6 +16,7 @@ import { Vendors } from './pages/Vendors';
 import { Bills } from './pages/Bills';
 import { NewBill } from './pages/NewBill';
 import { Expenses } from './pages/Expenses';
+import { Receipts } from './pages/Receipts';
 import { Projects } from './pages/Projects';
 import { Payroll } from './pages/Payroll';
 import { PayStub } from './pages/PayStub';
@@ -86,6 +87,7 @@ function App() {
         <Route path="bills" element={<Bills />} />
         <Route path="bills/new" element={<NewBill />} />
         <Route path="expenses" element={<Expenses />} />
+        <Route path="receipts" element={<Receipts />} />
         <Route path="banking" element={<BankAccounts />} />
         <Route path="banking/review" element={<BankFeedReview />} />
         <Route path="cards" element={<SpendCards />} />

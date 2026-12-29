@@ -665,6 +665,12 @@ services:
       HR_INTERNAL_URL: ${HR_INTERNAL_URL:-http://hr:3145}
       # The shared Stripe service (Synergy-private apps/payments, compose service "payments", port 9090).
       PAYMENTS_URL: ${PAYMENTS_URL:-http://payments:9090}
+      # The mailbox Books reads receipts from (apps/books/README.md). Off until all five are set.
+      BOOKS_RECEIPTS_COMPANY: ${BOOKS_RECEIPTS_COMPANY:-}
+      BOOKS_RECEIPTS_MAILBOX: ${BOOKS_RECEIPTS_MAILBOX:-}
+      BOOKS_RECEIPTS_TENANT_ID: ${BOOKS_RECEIPTS_TENANT_ID:-}
+      BOOKS_RECEIPTS_CLIENT_ID: ${BOOKS_RECEIPTS_CLIENT_ID:-}
+      BOOKS_RECEIPTS_CLIENT_SECRET: ${BOOKS_RECEIPTS_CLIENT_SECRET:-}
       # AI suggestions for bank lines: off, key (BOOKS_AI_*) or worker (books-bank-ai below).
       # Only the company whose id is in BOOKS_BANK_AI_COMPANY gets them.
       BOOKS_BANK_AI: ${BOOKS_BANK_AI:-off}

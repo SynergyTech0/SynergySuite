@@ -128,6 +128,29 @@ ledger are listed unticked. Undo voids the entries and puts the lines back in re
 `node apps/books/api/scripts/score-bank-lines.mjs [dev|test|all] [model] [effort]` scores the rules, and
 the AI when a model is given, against the made-up lines in `api/test/bank-lines`.
 
+## Receipts
+
+The Receipts page puts proof behind bank lines. Each receipt is compared with the bank lines by exact
+amount, day, vendor, order number and card; a match is "sure" or "likely", and nothing is attached until
+an admin or accountant says so. Attaching never changes the ledger. "No receipt" lists money that left
+the bank with nothing behind it. A company purchase paid some other way becomes an expense.
+
+Receipts get in two ways:
+
+- `POST /api/organizations/:id/receipts/import` takes ones gathered elsewhere. Sending the same one twice
+  adds it once.
+- One Microsoft 365 mailbox, read every hour. It is off until `BOOKS_RECEIPTS_COMPANY`,
+  `BOOKS_RECEIPTS_MAILBOX`, `BOOKS_RECEIPTS_TENANT_ID`, `BOOKS_RECEIPTS_CLIENT_ID` and
+  `BOOKS_RECEIPTS_CLIENT_SECRET` are all set. Limit the app to that one mailbox with role based access control for applications in
+  Exchange Online, and do not also grant `Mail.Read` in Entra, which would reach every mailbox. Books
+  goes through subjects and senders and opens only mail that looks like a receipt or a bill; replies,
+  mail from the company's own people, reminders and anything that mentions a patient are not kept. It
+  never moves, marks, answers or deletes mail, and never opens a link in it.
+
+Payment reminders and failed payments are left out. PDFs and photos up to 5 MB are kept, other files are
+named in a note. Amounts are read from the text of the mail, not from the PDF, so a mail that only says
+"see attached" shows "Not read" until someone fills it in.
+
 ## Payroll
 
 People, their dates, approved time off and holidays come from HR (`HR_INTERNAL_URL`, with the
