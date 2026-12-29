@@ -1,6 +1,6 @@
 import { derive, fromSources, known, minus, missing, mulRate, sum, type Figure, type Source } from './figure';
 import type { YearRules } from './rules';
-import { socialSecurityTaxable, type PayStatement } from './w2';
+import { notWithheld, socialSecurityTaxable, type PayStatement } from './w2';
 
 export interface Form941 {
   year: number;
@@ -65,7 +65,7 @@ export function payrollTax(statements: PayStatement[], included: (p: PayStatemen
   }
 
   const wages = add((p) => p.federalWages, 'Federal wages');
-  const incomeTax = add((p) => p.federalTax, 'Federal income tax');
+  const incomeTax = add((p) => p.federalTax + notWithheld(p).federalTax, 'Federal income tax');
   const ssWages = add((p) => capped.get(p.id) ?? null, 'Social Security wages');
   const medicareWages = add((p) => p.medicareWages, 'Medicare wages');
   const extraWages = add((p) => (p.medicareWages === null ? null : (extra.get(p.id) as number)), 'Medicare wages');
@@ -74,7 +74,7 @@ export function payrollTax(statements: PayStatement[], included: (p: PayStatemen
   const extraTax = derive([extraWages], (w) => mulRate(w, rules.additionalMedicareRate));
   const employmentTax = sum(ssTax, medicareTax, extraTax);
   const beforeAdjustments = sum(incomeTax, employmentTax);
-  const withheld = add((p) => p.socialSecurityTax + p.medicareTax + p.additionalMedicareTax, 'Employee tax');
+  const withheld = add((p) => p.socialSecurityTax + p.medicareTax + p.additionalMedicareTax + notWithheld(p).socialSecurityTax + notWithheld(p).medicareTax, 'Employee tax');
   const employeeShare = derive([ssTax, medicareTax, extraTax], (a, c, d) => Math.round(a / 2) + Math.round(c / 2) + d);
   const adjustments = minus(withheld, employeeShare);
   if (adjustments.cents !== null && Math.abs(adjustments.cents) > Math.max(10, mine.length * 2)) {
@@ -92,7 +92,8 @@ export function payrollTax(statements: PayStatement[], included: (p: PayStatemen
     for (const { p, weight: w } of base) {
       weight += w;
       const upTo = totalWeight ? Number((BigInt(employer) * BigInt(weight) * 2n + BigInt(totalWeight)) / (2n * BigInt(totalWeight))) : 0;
-      const cents = p.federalTax + p.socialSecurityTax + p.medicareTax + p.additionalMedicareTax + upTo - given;
+      const short = notWithheld(p);
+      const cents = p.federalTax + p.socialSecurityTax + p.medicareTax + p.additionalMedicareTax + short.federalTax + short.socialSecurityTax + short.medicareTax + upTo - given;
       given = upTo;
       const day = liabilities.find((l) => l.date === p.payDate);
       if (day) day.cents += cents;
