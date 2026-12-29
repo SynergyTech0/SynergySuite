@@ -96,6 +96,33 @@ describe('W-2 and the Social Security file', () => {
     expect(at(5, 8, 16)).toBe('000000001');
   });
 
+  it('lists both states when one paycheck has tax for two', () => {
+    const two = { otherStates: [{ state: 'NJ', wages: 90_000, tax: 1_500 }] };
+    const [w2] = buildW2s([stub('a', '2026-03-27', 100_000, two), stub('b', '2026-04-10', 100_000, two), stub('c', '2026-04-24', 100_000)], rules);
+    expect(w2.states.map((s) => [s.state, s.wages.cents, s.tax.cents])).toEqual([
+      ['NC', 300_000, 12_000],
+      ['NJ', 180_000, 3_000],
+    ]);
+    expect(w2.problems).toEqual([]);
+  });
+
+  it('asks for the wages of a second state instead of assuming them', () => {
+    const [w2] = buildW2s([stub('a', '2026-03-27', 100_000, { otherStates: [{ state: 'NJ', wages: null, tax: 1_500 }] })], rules);
+    expect(w2.states[1].wages).toMatchObject({ cents: null, missing: ['NJ wages is missing on the paycheck dated 2026-03-27.'] });
+  });
+
+  it('leaves out a state with no income tax, and flags tax withheld for one', () => {
+    const at = (tax: number) => buildW2s([stub('a', '2026-03-27', 100_000, { state: 'SD', stateWages: null, stateTax: tax })], rules)[0];
+    expect(at(0)).toMatchObject({ states: [], problems: [] });
+    expect(at(500).problems).toEqual(['SD has no income tax on wages, but tax was withheld for it.']);
+  });
+
+  it('writes only North Carolina state records', () => {
+    const file = writeEfw2(employer, [person([stub('a', '2026-03-27', 100_000, { otherStates: [{ state: 'NJ', wages: 100_000, tax: 1_500 }] })])], { withStates: true });
+    expect(file.split('\r\n').map((l) => l.slice(0, 2))).toEqual(['RA', 'RE', 'RW', 'RS', 'RT', 'RF', '']);
+    expect(file.split('\r\n')[3].slice(286, 297)).toBe('00000004000');
+  });
+
   it('will not write the file with a bad or repeated Social Security number', () => {
     const p = person([stub('a', '2026-03-27', 400_000)]);
     expect(() => writeEfw2(employer, [{ ...p, ssn: '900-12-3456' }], { withStates: false })).toThrow('starts with those digits');

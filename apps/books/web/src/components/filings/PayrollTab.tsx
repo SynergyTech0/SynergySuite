@@ -90,13 +90,14 @@ export function PayrollTab({ year }: { year: number }) {
   const filings = useEfile<Filing[]>(`${year}/filings`);
   const copies = filings.data?.some((f) => f.form === 'W-2' && f.system === 'production' && ['approved', 'sent', 'accepted'].includes(f.state));
   const [editing, setEditing] = useState<Worker | null>(null);
+  const elsewhere = [...new Set((w2s.data ?? []).flatMap((w) => w.states.map((s) => s.state)))].filter((s) => s !== 'NC').sort();
   if (workers.isLoading || w2s.isLoading) return <Loading />;
   const read = async (file?: File) => {
     if (file) load.mutate({ path: 'pay', body: { text: await file.text() } });
   };
   return (
     <>
-      <Section title="Paychecks" note="Paid pay runs in Books are here already. For paychecks from another payroll provider, add its CSV export of every paycheck. Loading the same pay dates again replaces them.">
+      <Section title="Paychecks" note="Paid pay runs in Books are here already. For paychecks from another payroll provider, add its CSV export of every paycheck. Pay taxed by two states goes in the columns State 2, State wages 2 and State income tax 2. Loading the same pay dates again replaces them.">
         <Problem error={workers.error || w2s.error || load.error} />
         <input type="file" accept=".csv" aria-label="Paycheck export" onChange={(e) => read(e.target.files?.[0])} />
         {load.data && (
@@ -114,6 +115,7 @@ export function PayrollTab({ year }: { year: number }) {
         )}
       </Section>
       <Section title="W-2s" note={`Due February 1, ${year + 1}, to workers and Social Security.`}>
+        {elsewhere.length > 0 && <p className="text-sm text-gray-600 mb-3">Books does not make the W-2 filing for {elsewhere.join(' or ')}. Send it on the state’s own site, using these figures.</p>}
         {!w2s.data?.length && <p className="text-sm text-gray-500">There are no {year} paychecks in Books.</p>}
         {w2s.data?.map((w) => {
           const worker = workers.data?.find((x) => x.employeeId === w.employeeId);
