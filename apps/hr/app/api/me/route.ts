@@ -1,6 +1,5 @@
 import { vroute } from "@/lib/api";
 import { balances, employeeByEmail, getEmployee, myTasks } from "@/lib/hr";
-import { booksConfigured } from "@/lib/books";
 
 export const GET = vroute(async (v) => {
   const row = await employeeByEmail(v.email);
@@ -12,6 +11,5 @@ export const GET = vroute(async (v) => {
     employee: row ? await getEmployee(v, row.id as string) : null,
     balances: await balances(v.email),
     openTasks: (await myTasks(v)).length,
-    booksConnected: booksConfigured(),
   };
 });

@@ -61,6 +61,13 @@ export interface WorkerInput {
   ssn?: string;
 }
 
+export interface W2Copy {
+  year: number;
+  w2: W2;
+  employer: { name: string; address: PostalAddress; ein: string; stateIds: Record<string, string> };
+  employee: { name: string; address: PostalAddress; ssn: string; retirementPlan: boolean };
+}
+
 interface Secrets {
   tin?: string;
   ncWithholdingAccount?: string;
@@ -209,6 +216,30 @@ export class Filings {
       const tin = this.secrets(profile).tin;
       return { employeeId, name, details: (profile?.data as unknown as WorkerInput) ?? null, ssn: tin ? maskTin(tin) : null };
     });
+  }
+
+  async worker(org: string, employeeId: string): Promise<{ details: Omit<WorkerInput, 'ssn'> | null; ssn: string | null }> {
+    const profile = (await this.store.profiles(org, 'worker')).find((p) => p.subjectId === employeeId);
+    const tin = this.secrets(profile).tin;
+    return { details: (profile?.data as unknown as WorkerInput) ?? null, ssn: tin ? maskTin(tin) : null };
+  }
+
+  async w2Copy(org: string, year: number, employeeId: string): Promise<W2Copy | null> {
+    const approved = (await this.store.filings(org, year)).find((f) => f.form === 'W-2' && f.system === 'production' && ['approved', 'sent', 'accepted'].includes(f.state));
+    if (!approved) return null;
+    const { figures } = JSON.parse(this.box.open(approved.content)) as FilingContent;
+    const w2 = (figures as W2[]).find((w) => w.employeeId === employeeId);
+    const [filer, { details, ssn }] = await Promise.all([this.filer(org), this.worker(org, employeeId)]);
+    if (!w2 || !filer || !details) return null;
+    const [employer] = await this.store.profiles(org, 'filer');
+    const { tin, ncWithholdingAccount } = this.secrets(employer);
+    const { firstName, middleName, lastName, address, retirementPlan } = details;
+    return {
+      year,
+      w2,
+      employer: { name: filer.name, address: filer.address, ein: tin ? `${tin.slice(0, 2)}-${tin.slice(2)}` : '', stateIds: ncWithholdingAccount ? { NC: ncWithholdingAccount } : {} },
+      employee: { name: [firstName, middleName, lastName].filter(Boolean).join(' '), address, ssn: ssn ?? '', retirementPlan },
+    };
   }
 
   async labelPayment(org: string, kind: VendorPaymentRow['kind'], id: string, label: PaymentLabel, by: Person): Promise<void> {
@@ -498,12 +529,10 @@ export class Filings {
       const f = await this.form941(org, year, quarter as 1 | 2 | 3 | 4);
       content.figures = f;
       gaps.push(...lineGaps(f.lines), ...f.problems);
-      if (!f.lines['2'].sources.length) gaps.push(`There are no paychecks in quarter ${quarter} of ${year}.`);
     } else if (form === '940') {
       const f = await this.form940(org, year);
       content.figures = f;
       gaps.push(...lineGaps(f.lines), ...f.problems);
-      if (!f.lines['3'].sources.length) gaps.push(`There are no ${year} paychecks in Books.`);
     } else {
       const f = await this.form1120(org, year);
       content.figures = f;

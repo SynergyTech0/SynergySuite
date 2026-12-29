@@ -211,7 +211,7 @@ export function ContractorsTab({ year }: { year: number }) {
         )}
       </Section>
 
-      <Section title="Who gets a 1099" note={`1099-NEC ${due(r.dueDate.nec)?.toLowerCase()}. 1099-MISC ${due(r.dueDate.misc)?.toLowerCase()}.`}>
+      <Section title="Who gets a 1099" note={`1099-NEC ${due(r.dueDate.nec)?.replace('Due', 'due')}. 1099-MISC ${due(r.dueDate.misc)?.replace('Due', 'due')}.`}>
         {list.length === 0 && <p className="text-sm text-gray-500">No vendor was paid in {year}.</p>}
         {list.map((p) => (
           <PayeeCard key={p.vendorId} payee={p} onEdit={() => setEditing(p.vendorId)} onPayment={setPayment} />

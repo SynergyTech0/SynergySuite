@@ -13,7 +13,7 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   return data as T;
 }
 
-export type Roles = { hrAdmin: boolean; payrollAdmin: boolean; manager: boolean };
+export type Roles = { hrAdmin: boolean; manager: boolean };
 
 export type Employee = {
   id: string; email: string; name: string; title?: string; department?: string; location?: string; manager_email: string; phone?: string;
@@ -26,7 +26,6 @@ export type Balance = { kind: "vacation" | "sick"; allowance: number; used: numb
 
 export type MeInfo = {
   email: string; name: string; roles: Roles; teamSize: number; employee: Employee | null; balances: Balance[] | null; openTasks: number;
-  booksConnected: boolean;
 };
 
 export type TimeOff = {

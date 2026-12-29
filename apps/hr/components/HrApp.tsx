@@ -7,7 +7,6 @@ import { People } from "./People";
 import { OrgChart } from "./OrgChart";
 import { TimeOffView } from "./TimeOff";
 import { Onboarding } from "./Onboarding";
-import { Payroll } from "./Payroll";
 
 const TABS = [
   { id: "home", label: "Home", icon: HomeIcon },
@@ -15,7 +14,6 @@ const TABS = [
   { id: "org", label: "Org chart", icon: Network },
   { id: "timeoff", label: "Time off", icon: CalendarDays },
   { id: "onboarding", label: "Onboarding", icon: ClipboardCheck },
-  { id: "payroll", label: "Payroll", icon: Wallet },
 ] as const;
 
 function readUrl(): { tab: string; person: string | null } {
@@ -71,24 +69,24 @@ export function HrApp() {
     openPerson: (id) => navigate("people", id),
     go: (t) => navigate(t),
   };
-  const visible = TABS.filter((t) => t.id !== "payroll" || me.roles.payrollAdmin);
+  const books = me.roles.hrAdmin && window.location.host.startsWith("hr.") ? `https://books.${window.location.host.slice(3)}/payroll` : null;
 
   return (
     <div className="hr">
       <nav className="nav" aria-label="HR">
-        {visible.map((t) => (
+        {TABS.map((t) => (
           <button key={t.id} className={`navitem${tab === t.id ? " active" : ""}`} onClick={() => navigate(t.id)}>
             <t.icon size={18} /> {t.label}
             {t.id === "onboarding" && me.openTasks > 0 && <span className="count">{me.openTasks}</span>}
           </button>
         ))}
+        {books && <a className="navitem" href={books}><Wallet size={18} /> Payroll in Books</a>}
       </nav>
       {tab === "home" && <Home ctx={ctx} />}
       {tab === "people" && <People ctx={ctx} selected={person} onSelect={(id) => navigate("people", id)} />}
       {tab === "org" && <OrgChart ctx={ctx} />}
       {tab === "timeoff" && <TimeOffView ctx={ctx} />}
       {tab === "onboarding" && <Onboarding ctx={ctx} />}
-      {tab === "payroll" && me.roles.payrollAdmin && <Payroll ctx={ctx} />}
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
     </div>
   );

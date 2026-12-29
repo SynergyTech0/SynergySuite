@@ -3,7 +3,7 @@ import { CheckCircle2, Circle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type Ctx, type Task, type TimeOff, KIND_LABELS, addDays, api, dayLabel, money, rangeLabel, today } from "./client";
 
-type Stub = { id: string; runNumber: number; payDate: string; periodStart: string; periodEnd: string; grossCents: number; netCents: number };
+type Stub = { id: string; payDate: string; grossCents: number; netCents: number };
 
 export function TaskList({ tasks, onToggle }: { tasks: Task[]; onToggle: (t: Task) => void }) {
   const now = today();
@@ -34,25 +34,25 @@ export function Home({ ctx }: { ctx: Ctx }) {
   const [mine, setMine] = useState<TimeOff[]>([]);
   const [out, setOut] = useState<TimeOff[]>([]);
   const [stubs, setStubs] = useState<Stub[]>([]);
-  const [w2s, setW2s] = useState<{ employeeId: string; years: number[] }>({ employeeId: "", years: [] });
+  const [w2Years, setW2Years] = useState<number[]>([]);
+  const [payMissing, setPayMissing] = useState(false);
   const [approvals, setApprovals] = useState(0);
 
   const load = async () => {
-    const [t, m, o, s, a, w] = await Promise.all([
+    const [t, m, o, p, a] = await Promise.all([
       api<Task[]>("/api/tasks"),
       api<TimeOff[]>("/api/timeoff"),
       api<TimeOff[]>(`/api/timeoff?scope=calendar&from=${today()}&to=${addDays(today(), 13)}`),
-      api<Stub[]>("/api/stubs"),
+      api<{ stubs: Stub[]; w2Years: number[] }>("/api/stubs").catch(() => null),
       me.roles.hrAdmin || me.roles.manager ? api<TimeOff[]>("/api/timeoff?scope=approvals") : Promise.resolve([]),
-      api<{ employeeId: string; years: number[] }>("/api/w2"),
     ]);
     setTasks(t);
     setMine(m.filter((r) => r.end_date >= today() && ["pending", "approved"].includes(r.status)));
     setOut(o.filter((r) => r.status === "approved"));
-    setStubs(s);
+    setStubs(p?.stubs ?? []);
+    setW2Years(p?.w2Years ?? []);
+    setPayMissing(!p);
     setApprovals(a.length);
-    // A year's W-2 is ready once the year is over.
-    setW2s({ ...w, years: w.years.filter((y) => y < new Date().getFullYear()) });
   };
   useEffect(() => {
     load().catch((e) => ctx.toast((e as Error).message));
@@ -131,16 +131,16 @@ export function Home({ ctx }: { ctx: Ctx }) {
           ) : <p className="empty">Everyone&apos;s in.</p>}
         </section>
 
-        {stubs.length > 0 && (
+        {payMissing && <p className="small muted">Books isn&apos;t answering, so your pay stubs aren&apos;t showing right now.</p>}
+        {(stubs.length > 0 || w2Years.length > 0) && (
           <section className="section">
             <h3>Pay stubs</h3>
             <table className="list">
-              <thead><tr><th>Paid</th><th className="hide-sm">Period</th><th className="num">Gross</th><th className="num">Take-home</th><th /></tr></thead>
+              <thead><tr><th>Paid</th><th className="num">Gross</th><th className="num">Take-home</th><th /></tr></thead>
               <tbody>
                 {stubs.slice(0, 12).map((s) => (
                   <tr key={s.id}>
                     <td>{dayLabel(s.payDate)}</td>
-                    <td className="hide-sm">{rangeLabel(s.periodStart, s.periodEnd)}</td>
                     <td className="num">{money(s.grossCents)}</td>
                     <td className="num">{money(s.netCents)}</td>
                     <td className="num"><a href={`/stubs/${s.id}`} target="_blank" rel="noreferrer">View</a></td>
@@ -148,10 +148,10 @@ export function Home({ ctx }: { ctx: Ctx }) {
                 ))}
               </tbody>
             </table>
-            {w2s.years.length > 0 && (
+            {w2Years.length > 0 && (
               <p className="small" style={{ marginTop: 8 }}>
-                W-2: {w2s.years.map((y, i) => (
-                  <span key={y}>{i > 0 && ", "}<a href={`/w2/${w2s.employeeId}?year=${y}`} target="_blank" rel="noreferrer">{y}</a></span>
+                W-2: {w2Years.map((y, i) => (
+                  <span key={y}>{i > 0 && ", "}<a href={`/w2/${y}`} target="_blank" rel="noreferrer">{y}</a></span>
                 ))}
               </p>
             )}

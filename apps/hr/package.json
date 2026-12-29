@@ -2,7 +2,7 @@
   "name": "synergy-hr",
   "version": "0.1.0",
   "private": true,
-  "description": "Synergy HR - people records, org chart, time off, onboarding and US payroll that posts to Books",
+  "description": "Synergy HR - people records, org chart, time off and onboarding",
   "scripts": {
     "dev": "next dev -p 3145",
     "build": "next build",
