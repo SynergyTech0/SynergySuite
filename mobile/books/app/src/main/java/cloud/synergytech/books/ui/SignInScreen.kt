@@ -47,6 +47,7 @@ import cloud.synergytech.books.AppModel
 import cloud.synergytech.books.BooksApp
 import cloud.synergytech.books.BuildConfig
 import cloud.synergytech.books.R
+import cloud.synergytech.books.data.loginCookies
 import cloud.synergytech.ui.LoadingState
 import cloud.synergytech.ui.PagePadding
 import cloud.synergytech.ui.PrimaryButton
@@ -86,12 +87,13 @@ fun WelcomeScreen(model: AppModel) {
 
 private class SuiteSignIn(
     private val server: Uri,
+    known: Set<String>,
     private val onForm: () -> Unit,
     private val onProblem: () -> Unit,
     private val onDone: (Map<String, String>) -> Unit,
 ) : WebViewClient() {
     private val suite = server.host.orEmpty().substringAfter('.')
-    private val seen = linkedSetOf<Pair<String, String>>()
+    private val seen = known.mapTo(linkedSetOf()) { it to origin(it, server) }
     private var finished = false
 
     private fun ours(uri: Uri) = uri.scheme == "https" && uri.host.orEmpty().let { it == suite || it.endsWith(".$suite") }
@@ -105,7 +107,7 @@ private class SuiteSignIn(
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-        Uri.parse(url).takeIf(::ours)?.let { seen += it.host.orEmpty() to "https://${it.authority}" }
+        Uri.parse(url).takeIf(::ours)?.let { seen += it.host.orEmpty() to origin(it.host.orEmpty(), server) }
     }
 
     override fun onPageFinished(view: WebView, url: String) {
@@ -127,18 +129,19 @@ private class SuiteSignIn(
     }
 }
 
+private fun origin(host: String, server: Uri) = "https://$host" + if (server.port > 0) ":${server.port}" else ""
+
 private fun forget(view: WebView?) {
     CookieManager.getInstance().apply { removeAllCookies(null); flush() }
     WebStorage.getInstance().deleteAllData()
     view?.apply { clearCache(true); clearHistory(); clearFormData() }
 }
 
-private fun restore(vault: Map<String, String>, port: Int) {
+private fun restore(vault: Map<String, String>, server: Uri) {
     val jar = CookieManager.getInstance()
     jar.removeAllCookies(null)
-    val suffix = if (port > 0) ":$port" else ""
-    for ((host, cookies) in vault) {
-        for (pair in cookies.split("; ")) jar.setCookie("https://$host$suffix", "$pair; Path=/; Secure; HttpOnly; SameSite=Lax")
+    for ((host, pair) in loginCookies(vault, server.host.orEmpty())) {
+        jar.setCookie(origin(host, server), "$pair; Path=/; Secure; HttpOnly; SameSite=Lax")
     }
 }
 
@@ -173,8 +176,9 @@ fun SignInScreen(model: AppModel) {
                             settings.setGeolocationEnabled(false)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                             val server = Uri.parse(BuildConfig.SERVER)
-                            restore((context.applicationContext as BooksApp).vault.all(), server.port)
-                            webViewClient = SuiteSignIn(server, { form = true }, { problem = true }, model::signedIn)
+                            val vault = (context.applicationContext as BooksApp).vault.all()
+                            restore(vault, server)
+                            webViewClient = SuiteSignIn(server, vault.keys, { form = true }, { problem = true }, model::signedIn)
                             web = this
                             start()
                         }
