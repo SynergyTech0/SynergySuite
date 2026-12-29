@@ -27,6 +27,7 @@ export class FilerDto {
   @IsOptional() @IsBoolean() closedThisYear?: boolean;
   @IsOptional() @IsString() @MaxLength(12) ein?: string;
   @IsOptional() @IsString() @MaxLength(12) ncWithholdingAccount?: string;
+  @IsOptional() @IsObject() stateIds?: Record<string, string>;
 }
 
 export class PayeeDto {

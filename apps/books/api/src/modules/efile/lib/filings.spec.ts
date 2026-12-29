@@ -218,6 +218,42 @@ describe('from a payroll export to the W-2 file and the 941', () => {
     expect(file.text.split('\r\n').filter(Boolean).every((l) => l.length === 512)).toBe(true);
   });
 
+  const STATES = [
+    'Employee,Pay date,Gross,Federal wages,Social security wages,Medicare wages,Federal income tax,Social security,Medicare,State,State wages,State income tax,State 2,State wages 2,State income tax 2',
+    'Ana Lee,2026-04-10,1000.00,1000.00,1000.00,1000.00,100.00,62.00,14.50,NC,1000.00,40.00,nj,1000.00,15.00',
+    'Bo Roe,2026-04-10,1000.00,1000.00,1000.00,1000.00,100.00,62.00,14.50,IL,1000.00,49.50,,,',
+    'Cy Poe,2026-04-10,1000.00,1000.00,1000.00,1000.00,100.00,62.00,14.50,SD,,,,,',
+  ].join('\n');
+
+  it('gives North Carolina its own file when others were taxed elsewhere', async () => {
+    const { filings } = setup();
+    expect((await filings.importPay('o', STATES, {}, admin)).problems).toEqual([]);
+    await filings.saveFiler('o', { ...filer, ncWithholdingAccount: '600000000', stateIds: { NJ: '123-456-789 000' } }, admin);
+    await filings.saveFiler('o', { ...filer, stateIds: { IL: '1234-5678' } }, admin);
+    expect((await filings.filer('o'))?.stateIds).toEqual({ NJ: '*****9000', IL: '*****5678' });
+    const ssns = ['123-45-6789', '123-45-6788', '123-45-6787'];
+    for (const [i, w] of (await filings.workers('o', 2026)).entries()) {
+      await filings.saveWorker('o', w.employeeId, { firstName: w.name.split(' ')[0], lastName: w.name.split(' ')[1], address, retirementPlan: false, ssn: ssns[i] }, admin);
+    }
+    const f = await filings.prepareFiling('o', 'W-2', 2026, 0, 'test', admin);
+    expect(f.gaps).toEqual([]);
+    await filings.approveFiling('o', f.id, f.contentHash, 'Pat Doe', admin);
+    const files = await filings.filesToSend('o', f.id);
+    const kinds = (text: string): string => text.split('\r\n').map((l) => l.slice(0, 2)).join(' ').trim();
+    expect(files.map((x) => [x.name, kinds(x.text)])).toEqual([
+      ['W2-2026.txt', 'RA RE RW RS RW RW RT RF'],
+      ['W2-2026-NC.txt', 'RA RE RW RS RT RF'],
+    ]);
+  });
+
+  it('refuses a second state with no name, and says which state wages are missing', async () => {
+    const { filings, store } = setup();
+    expect((await filings.importPay('o', STATES.replace(',nj,', ',,'), {}, admin)).problems).toEqual(['Row 2: The second state has pay or tax but no name.']);
+    expect(store.payRows).toEqual([]);
+    await filings.importPay('o', STATES.replace('nj,1000.00', 'nj,'), {}, admin);
+    expect((await filings.prepareFiling('o', 'W-2', 2026, 0, 'test', admin)).gaps.join(' ')).toContain('NJ wages is missing');
+  });
+
   it('asks for the 941 deposits, then shows what is still owed', async () => {
     const { filings } = setup();
     await filings.importPay('o', PAY, {}, admin);
