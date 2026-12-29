@@ -34,6 +34,7 @@ export function cleanText(description: string): string {
 }
 
 const PERSON = /\b(?:zelle|venmo|cash ?app)\b/i;
+export const isPersonPayment = (description: string) => PERSON.test(description);
 const RESELLER = /^(?:sq|tst|sp|spi|pp|paypal|py|fs|in|ic|dd|clv|google pay|apple pay)\s*\*\s*/i;
 
 export function vendorKey(description: string): string | null {
@@ -61,6 +62,12 @@ const TRANSFER =
   /\b(?:transfer|xfr|xfer|loan|line of credit|capital contribution|owner|shareholder|payment thank you|autopay|credit card (?:pmt|payment)|card (?:pmt|payment)|epay)\b/i;
 const PERSONAL =
   /\b(?:food lion|harris teeter|publix|kroger|aldi|lidl|trader joe|whole foods|piggly wiggly|instacart|grocer\w*|supermarket|wal-?mart|target|sams club|costco|netflix|hulu|disney ?(?:plus|\+)|spotify|playstation|nintendo|xbox|steam(?:games)?|salon|barber|nails|spa|petco|petsmart|old navy|marshalls|tj ?maxx|ross stores|nike|sephora|ulta|atm|cash withdrawal|planet fitness|tinder|vape|tobacco|liquor|abc store)\b/i;
+
+export const processorOf = (description: string): string | null => {
+  if (PERSON.test(description) || RETURNED.test(description) || /\bfees?\b/i.test(description)) return null;
+  const name = PROCESSOR.exec(description)?.[0].toUpperCase();
+  return !name || name.startsWith('PAYPAL INST') ? null : name.split(' ')[0];
+};
 
 export const isPayout = (description: string, direction: Direction) =>
   direction === 'CREDIT' && PROCESSOR.test(description) && !RETURNED.test(description) && !PERSON.test(description);

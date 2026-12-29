@@ -16,7 +16,6 @@ export class VendorService {
         email: dto.email,
         phone: dto.phone,
         company: dto.company,
-        taxId: dto.taxId,
         address: dto.address as any,
         paymentTerms: dto.paymentTerms || 30,
         defaultExpenseAccountId: dto.defaultExpenseAccountId,
@@ -57,7 +56,7 @@ export class VendorService {
     ]);
 
     return {
-      items: items.map((vendor) => ({ ...vendor, is1099: vendor.requires1099 })),
+      items: items.map(({ taxId: _hidden, ...vendor }) => ({ ...vendor, is1099: vendor.requires1099 })),
       total,
       page: Math.floor(skip / take) + 1,
       pageSize: take,
@@ -78,7 +77,8 @@ export class VendorService {
       throw new NotFoundException(`Vendor ${id} not found`);
     }
 
-    return { ...vendor, is1099: vendor.requires1099 };
+    const { taxId: _hidden, ...shown } = vendor;
+    return { ...shown, is1099: vendor.requires1099 };
   }
 
   async update(organizationId: string, id: string, dto: UpdateVendorDto) {
@@ -90,7 +90,6 @@ export class VendorService {
         name: dto.name,
         email: dto.email,
         phone: dto.phone,
-        taxId: dto.taxId,
         address: dto.address as any,
         paymentTerms: dto.paymentTerms,
         defaultExpenseAccountId: dto.defaultExpenseAccountId,
@@ -135,33 +134,5 @@ export class VendorService {
     });
 
     return totalBalance;
-  }
-
-  async get1099Report(organizationId: string, year: number) {
-    const startDate = new Date(year, 0, 1);
-    const endDate = new Date(year, 11, 31);
-
-    const vendors = await this.prisma.vendor.findMany({
-      where: { organizationId, requires1099: true },
-      include: {
-        bills: {
-          where: {
-            status: { in: ['PAID', 'PARTIAL'] },
-            billDate: { gte: startDate, lte: endDate },
-          },
-        },
-      },
-    });
-
-    return vendors.map((vendor) => ({
-      vendorId: vendor.id,
-      vendorName: vendor.name,
-      taxId: vendor.taxId,
-      address: vendor.address,
-      totalPaid: vendor.bills.reduce(
-        (sum, bill) => sum + parseFloat(bill.amountPaid.toString()),
-        0,
-      ),
-    }));
   }
 }

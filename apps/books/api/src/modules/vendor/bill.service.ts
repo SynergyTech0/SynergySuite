@@ -114,7 +114,7 @@ export class BillService {
     const bill = await this.prisma.bill.findFirst({
       where: { id, organizationId },
       include: {
-        vendor: true,
+        vendor: { select: { id: true, name: true, email: true, phone: true, address: true } },
         lineItems: { orderBy: { lineNumber: 'asc' } },
         payments: { orderBy: { paymentDate: 'desc' } },
         journalEntry: { select: { id: true, journalNumber: true } },

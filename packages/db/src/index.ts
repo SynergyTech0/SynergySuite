@@ -41,7 +41,14 @@ export function createDb(opts: DbOptions = {}): Db {
       try {
         await client.query("SELECT pg_advisory_lock(hashtext($1))", [lockKey]);
         try {
-          await client.query(sql);
+          await client.query("BEGIN");
+          try {
+            await client.query(sql);
+            await client.query("COMMIT");
+          } catch (err) {
+            await client.query("ROLLBACK").catch(() => {});
+            throw err;
+          }
         } finally {
           await client.query("SELECT pg_advisory_unlock(hashtext($1))", [lockKey]);
         }

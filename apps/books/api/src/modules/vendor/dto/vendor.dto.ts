@@ -34,12 +34,6 @@ export class CreateVendorDto {
   @MaxLength(255)
   company?: string;
 
-  @ApiPropertyOptional({ description: 'Tax ID / EIN' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(20)
-  taxId?: string;
-
   @ApiPropertyOptional({ description: 'Address' })
   @IsOptional()
   @IsObject()
@@ -85,12 +79,6 @@ export class UpdateVendorDto {
   @IsString()
   @MaxLength(20)
   phone?: string;
-
-  @ApiPropertyOptional({ description: 'Tax ID / EIN' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(20)
-  taxId?: string;
 
   @ApiPropertyOptional({ description: 'Address' })
   @IsOptional()

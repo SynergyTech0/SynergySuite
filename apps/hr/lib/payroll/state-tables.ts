@@ -18,6 +18,7 @@ export interface StateTable {
   allowanceCredit?: number;
   personalExemption?: Partial<Record<StateStatus, number>>;
   federalDeduction?: boolean;
+  roundToDollar?: boolean;
   notes?: string;
 }
 
@@ -495,4 +496,19 @@ export const STATE_TABLES: Record<string, StateTable> = {
   },
 
   WY: { year: 2026, source: "https://revenue.wyo.gov/", method: "none", notes: "No state income tax." },
+};
+
+export const LATER_STATE_TABLES: Record<number, Record<string, StateTable>> = {
+  2027: {
+    NC: {
+      year: 2027,
+      source: "https://www.ncdor.gov/income-tax-withholding-tables-and-instructions-employers/open",
+      method: "flat",
+      flatRate: 0.0359,
+      standardDeduction: { single: 12750, married: 12750, head: 19125 },
+      allowance: 2500,
+      roundToDollar: true,
+      notes: "NC-30 for 2027: 3.49% plus 0.10%, rounded to the nearest whole dollar.",
+    },
+  },
 };

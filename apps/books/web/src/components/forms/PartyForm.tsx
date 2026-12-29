@@ -36,12 +36,13 @@ export function PartyForm({ kind, onClose }: { kind: Kind; onClose: () => void }
       company: opt(f.company),
       email: opt(f.email),
       phone: opt(f.phone),
-      taxId: opt(f.taxId),
       paymentTerms: f.paymentTerms ? Number(f.paymentTerms) : undefined,
       notes: opt(f.notes),
     };
-    if (kind === 'customer') body.billingAddress = address;
-    else {
+    if (kind === 'customer') {
+      body.billingAddress = address;
+      body.taxId = opt(f.taxId);
+    } else {
       body.address = address;
       body.is1099 = f.is1099;
     }
@@ -91,9 +92,11 @@ export function PartyForm({ kind, onClose }: { kind: Kind; onClose: () => void }
         <Field label="Payment terms (days)">
           <input type="number" min="0" className="input" value={f.paymentTerms} onChange={set('paymentTerms')} />
         </Field>
-        <Field label="Tax ID">
-          <input className="input" value={f.taxId} onChange={set('taxId')} />
-        </Field>
+        {kind === 'customer' && (
+          <Field label="Tax ID">
+            <input className="input" value={f.taxId} onChange={set('taxId')} />
+          </Field>
+        )}
       </div>
       {kind === 'vendor' && (
         <label className="flex items-center gap-2 text-sm">

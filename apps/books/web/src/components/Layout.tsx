@@ -8,6 +8,7 @@ import {
   Landmark,
   BarChart3,
   Calculator,
+  FileCheck,
   Sparkles,
   Settings,
   X,
@@ -58,6 +59,7 @@ const navigation = [
   { name: 'Reports', href: '/reports', icon: BarChart3 },
   { name: 'Budgets', href: '/budgets', icon: Target },
   { name: 'Tax Classification', href: '/tax-classification', icon: Calculator },
+  { name: 'Tax Filings', href: '/tax-filings', icon: FileCheck },
   { name: 'Tax AI', href: '/tax-ai', icon: Sparkles },
   { name: 'Settings', href: '/settings', icon: Settings },
 ];

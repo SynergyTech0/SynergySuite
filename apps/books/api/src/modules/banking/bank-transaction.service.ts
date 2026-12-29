@@ -179,7 +179,7 @@ export class BankTransactionService {
       include: {
         bankAccount: true,
         categoryAccount: true,
-        vendor: true,
+        vendor: { select: { id: true, name: true, email: true, phone: true, address: true } },
         customer: true,
         matchedJournal: { include: { lines: true } },
       },
@@ -208,6 +208,9 @@ export class BankTransactionService {
 
     const account = await this.prisma.account.findFirst({ where: { id: dto.accountId, organizationId, isActive: true } });
     if (!account) throw new BadRequestException('Pick an active account');
+    if (dto.accountId === transaction.bankAccount.accountId) {
+      throw new BadRequestException('That is this bank account itself, so the entry would cancel out. Pick where the money went or came from');
+    }
 
     const { count } = await this.prisma.bankTransaction.updateMany({
       where: { id, matchedJournalId: transaction.matchedJournalId, status: transaction.status },
@@ -266,6 +269,62 @@ export class BankTransactionService {
       }
     }
     return { added, skipped };
+  }
+
+  async inLedger(organizationId: string): Promise<Set<string>> {
+    const lines = await this.prisma.bankTransaction.findMany({
+      where: { bankAccount: { organizationId }, status: 'UNMATCHED', matchedJournalId: null },
+      include: { bankAccount: { select: { accountId: true } } },
+    });
+    const found = await this.candidates(organizationId, lines);
+    return new Set(lines.filter((l) => found.get(l.id)?.length).map((l) => l.id));
+  }
+
+  async undo(organizationId: string, ids: string[]) {
+    const skipped: { id: string; reason: string }[] = [];
+    let undone = 0;
+    for (const id of [...new Set(ids)]) {
+      const reason = await this.undoOne(organizationId, id);
+      if (reason) skipped.push({ id, reason });
+      else undone++;
+    }
+    return { undone, skipped };
+  }
+
+  private async undoOne(organizationId: string, id: string): Promise<string | null> {
+    const line = await this.prisma.bankTransaction.findFirst({
+      where: { id, bankAccount: { organizationId } },
+      include: { matchedJournal: { select: { id: true, sourceType: true, status: true, reversedByJournalId: true, _count: { select: { matchedBankTransactions: true } } } } },
+    });
+    const entry = line?.matchedJournal;
+    if (!line || !entry || line.status === 'UNMATCHED') return 'It is not in the ledger';
+    if (line.status === 'RECONCILED') return 'It is part of a finished reconciliation';
+    if (line.matchMethod || entry.sourceType !== 'BANK_FEED' || entry._count.matchedBankTransactions !== 1) return 'It was matched to an entry made elsewhere';
+    if (entry.status !== 'POSTED' || entry.reversedByJournalId) return 'Its entry was already reversed or voided';
+
+    const metadata = line.metadata && typeof line.metadata === 'object' && !Array.isArray(line.metadata) ? { ...(line.metadata as Prisma.JsonObject) } : {};
+    delete metadata.suggestion;
+    const { count } = await this.prisma.bankTransaction.updateMany({
+      where: { id, status: line.status, matchedJournalId: entry.id },
+      data: { status: 'UNMATCHED', matchedJournalId: null, categoryAccountId: null, category: null, metadata },
+    });
+    if (!count) return 'It was just changed by someone else';
+    try {
+      await this.journalService.void(organizationId, entry.id, 'Taken back to bank review');
+    } catch (e) {
+      await this.prisma.bankTransaction.updateMany({
+        where: { id, status: 'UNMATCHED', matchedJournalId: null },
+        data: {
+          status: line.status,
+          matchedJournalId: entry.id,
+          categoryAccountId: line.categoryAccountId,
+          category: line.category,
+          metadata: line.metadata ?? Prisma.DbNull,
+        },
+      });
+      return e instanceof HttpException ? e.message : 'It could not be undone, so try it again';
+    }
+    return null;
   }
 
   async vendorKeys(organizationId: string, ids: string[]) {

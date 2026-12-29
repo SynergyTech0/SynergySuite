@@ -18,7 +18,8 @@ import {
 } from './bank-ai';
 import { CATEGORIES, accountFor, isSureCategory, refundedCategory, suggestCategory } from './bank-categories';
 import { payoutSplits, payoutsAreIncome, type PayoutSplit } from './stripe-payouts';
-import { holdReason, isPayout, vendorKey, type Direction, type HoldReason } from './bank-text';
+import { PICKS_KEPT, groupAfter, groupLines, type Pick } from './bank-groups';
+import { holdReason, isPayout, processorOf, vendorKey, type Direction, type HoldReason } from './bank-text';
 
 export type Suggestion = {
   by: 'you' | 'vendor' | 'ai' | 'none';
@@ -40,14 +41,37 @@ type Line = {
   accountName: string | null;
   metadata: Record<string, unknown>;
 };
-type Verdict = { account?: Account; suggestion: Suggestion; payout?: PayoutSplit };
+type Verdict = { account?: Account; suggestion: Suggestion; payout?: PayoutSplit; vendor?: string };
+type History = { after: number; past: Map<string, (string | null)[]>; picks: Pick[] };
 
 const DONE: Prisma.BankTransactionWhereInput = { status: { in: ['CLEARED', 'MATCHED', 'RECONCILED', 'EXCLUDED'] } };
-const HISTORY = 3;
 const PAYOUT_WINDOW = 14 * 86_400_000;
 
 const coveredBy = (line: Line, recorded: Date[]) =>
   recorded.some((d) => d.getTime() <= line.date.getTime() + 86_400_000 && line.date.getTime() - d.getTime() <= PAYOUT_WINDOW);
+
+const historyKey = (line: { description: string; direction: Direction; key?: string | null }) => {
+  const name = processorOf(line.description) ?? line.key ?? vendorKey(line.description);
+  return name ? `${line.direction}|${name}` : null;
+};
+
+const textOf = (metadata: unknown, field: string) => {
+  const value = metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>)[field] : undefined;
+  return typeof value === 'string' ? value : null;
+};
+
+const groupLine = (l: Line, recorded: Date[], inLedger = false) => ({
+  id: l.id,
+  description: l.description,
+  direction: l.direction,
+  accountId: l.accountId,
+  hint: textOf(l.metadata, 'vendor'),
+  why: (l.metadata.suggestion as Suggestion | undefined)?.why,
+  inLedger,
+  recorded: coveredBy(l, recorded),
+});
+
+const ownerAccounts = (chart: { id: string; accountType: string }[]) => new Set(chart.filter((a) => a.accountType === 'EQUITY').map((a) => a.id));
 
 const sameSuggestion = (a: Suggestion | undefined, b: Suggestion) =>
   !!a && a.by === b.by && a.sure === b.sure && a.why === b.why && !!a.asked === !!b.asked;
@@ -61,11 +85,12 @@ export class BankAutoCategorizeService {
 
   async run(organizationId: string, useAi = false) {
     const chart = await this.chart(organizationId);
-    const lines = (await this.reviewLines(organizationId)).filter((l) => !l.accountId || isPayout(l.description, l.direction));
-    const history = await this.history(organizationId, lines);
+    const lines = (await this.reviewLines(organizationId)).filter((l) => !l.accountId || !l.metadata.suggestion || isPayout(l.description, l.direction));
+    const history = await this.history(organizationId);
     const verdicts = new Map<string, Verdict>();
     const recorded = await this.recordedPayments(organizationId, lines);
-    for (const line of lines) verdicts.set(line.id, this.settle(line, chart, history, recorded));
+    const similar = this.similar(lines, chart, history, recorded);
+    for (const line of lines) verdicts.set(line.id, similar.get(line.id) ?? this.settle(line, chart, history, recorded));
     const unsplit = lines.filter((l) => verdicts.get(l.id)?.account && verdicts.get(l.id)?.suggestion.why === 'payout' && !l.metadata.payout);
     for (const [id, split] of await payoutSplits(unsplit)) verdicts.get(id)!.payout = split;
     await this.save(lines, verdicts);
@@ -101,18 +126,23 @@ export class BankAutoCategorizeService {
   async relearn(organizationId: string, keys: (string | null)[]) {
     const wanted = new Set(keys.filter((k): k is string => !!k));
     if (!wanted.size) return 0;
-    const lines = (await this.reviewLines(organizationId)).filter((l) => l.key && wanted.has(l.key));
-    if (!lines.length) return 0;
+    const processors = new Set([...wanted].map(processorOf).filter((p): p is string => !!p));
+    const waiting = await this.reviewLines(organizationId);
+    if (!waiting.length) return 0;
+    const lines = waiting.filter((l) => (l.key && wanted.has(l.key)) || processors.has(processorOf(l.description) ?? ''));
     const chart = await this.chart(organizationId);
-    const history = await this.history(organizationId, lines);
-    const recorded = await this.recordedPayments(organizationId, lines);
-    const verdicts = new Map<string, Verdict>();
+    const history = await this.history(organizationId);
+    const recorded = await this.recordedPayments(organizationId, waiting);
+    const verdicts = this.similar(waiting, chart, history, recorded);
     for (const line of lines) {
-      if (isPayout(line.description, line.direction) && (!payoutsAreIncome() || coveredBy(line, recorded))) continue;
+      if (verdicts.has(line.id)) continue;
+      const payout = isPayout(line.description, line.direction);
+      if (payout && coveredBy(line, recorded)) continue;
       const learned = this.fromHistory(line, chart, history);
+      if (payout && !payoutsAreIncome() && learned?.suggestion.sure !== 'high') continue;
       if (learned) verdicts.set(line.id, learned);
     }
-    await this.save(lines, verdicts);
+    await this.save(waiting, verdicts);
     return verdicts.size;
   }
 
@@ -190,17 +220,18 @@ export class BankAutoCategorizeService {
       verdicts.set(line.id, {
         account,
         suggestion: { by: 'ai', sure: account ? answer.sure : 'low', asked: true, ...(why && { why }) },
+        vendor: answer.vendor,
       });
     }
     await this.save(lines, verdicts);
     return categorized;
   }
 
-  private settle(line: Line, chart: Account[], history: Map<string, (string | null)[]>, recorded: Date[]): Verdict {
+  private settle(line: Line, chart: Account[], history: History, recorded: Date[]): Verdict {
     const payout = isPayout(line.description, line.direction);
     if (payout && coveredBy(line, recorded)) return { suggestion: { by: 'none', sure: 'low', why: 'payout-recorded' } };
-    if (payout && !payoutsAreIncome()) return { suggestion: { by: 'none', sure: 'low', why: 'payout' } };
     const learned = this.fromHistory(line, chart, history);
+    if (payout && !payoutsAreIncome() && learned?.suggestion.sure !== 'high') return { suggestion: { by: 'none', sure: 'low', why: 'payout' } };
     if (learned) return learned;
     if (payout) {
       const income = accountFor(CATEGORIES.find((c) => c.key === 'service-revenue')!, chart);
@@ -222,15 +253,30 @@ export class BankAutoCategorizeService {
     return { suggestion: { by: 'none', sure: 'low' } };
   }
 
-  private fromHistory(line: Line, chart: Account[], history: Map<string, (string | null)[]>): Verdict | null {
-    const past = line.key ? history.get(`${line.direction}|${line.key}`) : undefined;
+  private similar(lines: Line[], chart: Account[], history: History, recorded: Date[]): Map<string, Verdict> {
+    const { groups } = groupLines(history.picks, lines.map((l) => groupLine(l, recorded)), history.after, ownerAccounts(chart));
+    const verdicts = new Map<string, Verdict>();
+    for (const group of groups) {
+      const account = chart.find((a) => a.id === group.accountId);
+      if (account) for (const id of group.lines) verdicts.set(id, { account, suggestion: { by: 'you', sure: 'high' } });
+    }
+    return verdicts;
+  }
+
+  private fromHistory(line: Line, chart: Account[], history: History): Verdict | null {
+    const past = history.past.get(historyKey(line) ?? '');
     if (!past?.length) return null;
     if (past[0] === null) return { suggestion: { by: 'you', sure: 'low', why: 'left-out' } };
     const account = chart.find((a) => a.id === past[0]);
     if (!account) return null;
-    if (isPayout(line.description, line.direction)) return { account, suggestion: { by: 'you', sure: 'medium', why: 'payout' } };
     const mixed = past.some((id) => id !== past[0]);
-    return { account, suggestion: { by: 'you', sure: mixed ? 'medium' : 'high', ...(mixed && { why: 'mixed' as const }) } };
+    const known = CATEGORIES.find((c) => c.key === suggestCategory(line.description, line.direction));
+    const agrees = !!known && isSureCategory(known.key) && accountFor(known, chart)?.id === account.id;
+    const hold = holdReason(line.description, line.direction);
+    const check = hold === 'health' || (hold === 'personal' && account.accountType !== 'EQUITY');
+    const sure = !mixed && !check && (agrees || past.length >= history.after) ? 'high' : 'medium';
+    const why = mixed ? 'mixed' : isPayout(line.description, line.direction) ? 'payout' : undefined;
+    return { account, suggestion: { by: 'you', sure, ...(why && { why: why as Suggestion['why'] }) } };
   }
 
   private async recordedPayments(organizationId: string, lines: Line[]): Promise<Date[]> {
@@ -277,23 +323,97 @@ export class BankAutoCategorizeService {
     }));
   }
 
-  private async history(organizationId: string, lines: Line[]): Promise<Map<string, (string | null)[]>> {
-    const keys = [...new Set(lines.map((l) => l.key).filter((k): k is string => !!k))];
-    const found = new Map<string, (string | null)[]>();
-    if (!keys.length) return found;
-    const rows = await this.prisma.bankTransaction.findMany({
-      where: { bankAccount: { organizationId }, merchantName: { in: keys }, ...DONE },
-      select: { merchantName: true, transactionType: true, status: true, categoryAccountId: true, matchMethod: true },
-      orderBy: { updatedAt: 'desc' },
+  async groups(organizationId: string, inLedger: Set<string>) {
+    const [settings, chart, picks, lines] = await Promise.all([
+      this.settings(organizationId),
+      this.prisma.account.findMany({ where: { organizationId }, select: { id: true, accountNumber: true, name: true, accountType: true, isActive: true } }),
+      this.picks(organizationId),
+      this.reviewLines(organizationId),
+    ]);
+    const recorded = await this.recordedPayments(organizationId, lines);
+    const accounts = new Map(chart.map((a) => [a.id, a]));
+    const after = groupAfter(settings);
+    const { groups, mixed } = groupLines(picks, lines.map((l) => groupLine(l, recorded, inLedger.has(l.id))), after, ownerAccounts(chart));
+    const byId = new Map(lines.map((l) => [l.id, l]));
+    const view = (id: string) => {
+      const l = byId.get(id)!;
+      return { id, date: l.date, description: l.description, amount: l.cents / 100 };
+    };
+    const sum = (ids: string[]) => ids.reduce((total, id) => total + byId.get(id)!.cents, 0) / 100;
+    const accountView = (id: string | null) => {
+      const a = id ? accounts.get(id) : undefined;
+      return a ? { id: a.id, number: a.accountNumber, name: a.name } : null;
+    };
+    return {
+      after,
+      groups: groups
+        .filter((g) => accounts.get(g.accountId)?.isActive !== false)
+        .map((g) => ({
+          key: g.key,
+          name: g.name,
+          direction: g.direction,
+          account: accountView(g.accountId),
+          picks: g.picks,
+          count: g.lines.length,
+          total: sum(g.lines),
+          lines: g.lines.map(view),
+          aside: g.aside.map((a) => ({ ...view(a.id), why: a.why })),
+        })),
+      mixed: mixed.map((m) => ({
+        key: m.key,
+        name: m.name,
+        direction: m.direction,
+        choices: m.choices.map((c) => ({ account: accountView(c.accountId), count: c.count })),
+        count: m.lines.length,
+        total: sum(m.lines),
+        lines: m.lines.map(view),
+      })),
+    };
+  }
+
+  async setGroupAfter(organizationId: string, after: number) {
+    const settings = await this.settings(organizationId);
+    await this.prisma.organization.update({
+      where: { id: organizationId },
+      data: { settings: { ...settings, bankGroupAfter: after } as Prisma.InputJsonObject },
     });
-    for (const r of rows) {
-      if (r.status !== 'EXCLUDED' && (!r.categoryAccountId || r.matchMethod)) continue;
-      const at = `${r.transactionType === 'CREDIT' ? 'CREDIT' : 'DEBIT'}|${r.merchantName}`;
-      const past: (string | null)[] = found.get(at) ?? [];
-      if (past.length < HISTORY) past.push(r.status === 'EXCLUDED' ? null : r.categoryAccountId);
-      found.set(at, past);
+    return { after };
+  }
+
+  private async settings(organizationId: string): Promise<Record<string, unknown>> {
+    const org = await this.prisma.organization.findUnique({ where: { id: organizationId }, select: { settings: true } });
+    const settings = org?.settings;
+    return settings && typeof settings === 'object' && !Array.isArray(settings) ? (settings as Record<string, unknown>) : {};
+  }
+
+  private async picks(organizationId: string): Promise<Pick[]> {
+    const rows = await this.prisma.bankTransaction.findMany({
+      where: { bankAccount: { organizationId }, ...DONE },
+      select: { description: true, transactionType: true, status: true, categoryAccountId: true, matchMethod: true, metadata: true },
+      orderBy: { updatedAt: 'desc' },
+      take: 5000,
+    });
+    return rows
+      .filter((r) => r.status === 'EXCLUDED' || (r.categoryAccountId && !r.matchMethod))
+      .map((r) => ({
+        description: r.description ?? '',
+        direction: r.transactionType === 'CREDIT' ? 'CREDIT' : 'DEBIT',
+        accountId: r.status === 'EXCLUDED' ? null : r.categoryAccountId,
+        hint: textOf(r.metadata, 'vendor'),
+      }));
+  }
+
+  private async history(organizationId: string): Promise<History> {
+    const [settings, picks] = await Promise.all([this.settings(organizationId), this.picks(organizationId)]);
+    const past = new Map<string, (string | null)[]>();
+    for (const pick of picks) {
+      const at = historyKey(pick);
+      if (!at) continue;
+      const seen = past.get(at) ?? [];
+      if (seen.length < PICKS_KEPT) seen.push(pick.accountId);
+      past.set(at, seen);
     }
-    return found;
+    return { after: groupAfter(settings), past, picks };
   }
 
   private async save(lines: Line[], verdicts: Map<string, Verdict>) {
@@ -301,7 +421,7 @@ export class BankAutoCategorizeService {
     for (const line of lines) {
       const v = verdicts.get(line.id);
       if (!v) continue;
-      const metadata = { ...line.metadata, suggestion: v.suggestion, ...(v.payout && { payout: v.payout }) };
+      const metadata = { ...line.metadata, suggestion: v.suggestion, ...(v.payout && { payout: v.payout }), ...(v.vendor && { vendor: v.vendor }) };
       const same =
         line.accountId === (v.account?.id ?? null) &&
         !v.payout &&

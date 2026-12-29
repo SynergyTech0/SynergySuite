@@ -239,4 +239,57 @@ describe('Bank feed review', () => {
     await waitFor(() => expect(sent('POST', `${O}/bank-transactions/confirm`)?.body).toEqual({ lines: [{ id: 's1', accountId: 'office' }] }));
     expect(await screen.findByText(/Added 1 to the ledger/)).toBeInTheDocument();
   });
+
+  it('adds a group of similar charges together, leaves lines out, and undoes it', async () => {
+    const at = '2026-12-01T00:00:00.000Z';
+    serve({
+      [`${O}/accounts`]: accounts,
+      [`${O}/bank-accounts`]: [],
+      [`${O}/bank-transactions?status=UNMATCHED&take=200`]: { items: [{ ...line, id: 'g1', description: 'POWER CO' }], total: 4 },
+      [`${O}/bank-transactions/match-suggestions`]: {},
+      [`${O}/bank-transactions/groups`]: {
+        after: 3,
+        groups: [
+          {
+            key: 'k',
+            name: 'Power Co',
+            direction: 'DEBIT',
+            account: { id: 'office', number: '6400', name: 'Office Supplies' },
+            picks: 3,
+            count: 2,
+            total: 30,
+            lines: [
+              { id: 'g1', date: at, description: 'POWER CO', amount: 10 },
+              { id: 'g2', date: at, description: 'POWER-CO 22', amount: 20 },
+            ],
+            aside: [
+              { id: 'g3', date: at, description: 'POWER CO SNACKS', amount: 5, why: 'personal' },
+              { id: 'g4', date: at, description: 'POWER CO BILL', amount: 7, why: 'ledger' },
+            ],
+          },
+        ],
+        mixed: [{ key: 'm', name: 'Corner Cafe', count: 2, total: 9, choices: [{ account: { id: 'office', number: '6400', name: 'Office Supplies' }, count: 2 }, { account: null, count: 1 }] }],
+      },
+      [`${O}/bank-transactions/confirm`]: { added: 2, skipped: [] },
+      [`${O}/bank-transactions/undo`]: { undone: 2, skipped: [] },
+    });
+    renderWithProviders(<BankFeedReview />);
+    expect(await screen.findByText('2 lines, $30.00')).toBeInTheDocument();
+    expect(screen.getByText(/Your picks differ \(2 Office Supplies, 1 left out\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show the lines for Power Co' }));
+    expect(screen.getByLabelText(/Include POWER CO BILL/)).toBeDisabled();
+    expect(screen.getByLabelText(/Include POWER CO SNACKS/)).not.toBeChecked();
+    fireEvent.click(screen.getByLabelText(/Include POWER CO SNACKS/));
+    fireEvent.click(screen.getByLabelText(/Include POWER-CO 22/));
+    expect(screen.getByText('2 lines, $15.00')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2' }));
+    await waitFor(() =>
+      expect(sent('POST', `${O}/bank-transactions/confirm`)?.body).toEqual({ lines: [{ id: 'g1', accountId: 'office' }, { id: 'g3', accountId: 'office' }] }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(sent('POST', `${O}/bank-transactions/undo`)?.body).toEqual({ ids: ['g1', 'g3'] }));
+    expect(await screen.findByText(/Put 2 back in review and voided their entries/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Picks before similar charges are grouped'), { target: { value: '5' } });
+    await waitFor(() => expect(sent('PUT', `${O}/bank-transactions/groups/after`)?.body).toEqual({ after: 5 }));
+  });
 });
