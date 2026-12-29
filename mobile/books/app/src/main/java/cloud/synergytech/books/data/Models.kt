@@ -173,6 +173,12 @@ data class SkippedLine(val id: String, val reason: String)
 data class ConfirmResult(val added: Int, val skipped: List<SkippedLine> = emptyList())
 
 @Serializable
+data class UndoBody(val ids: List<String>)
+
+@Serializable
+data class UndoResult(val undone: Int, val skipped: List<SkippedLine> = emptyList())
+
+@Serializable
 data class SyncResult(val transactionsImported: Int = 0)
 
 @Serializable

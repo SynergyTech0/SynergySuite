@@ -63,6 +63,8 @@ class SampleBooks : Books {
         line("l6", 5, "DEPOSIT ACME CORP", "2400.00", true, "a4020", "you", "medium"),
     )
 
+    private val allLines = lines
+
     private var bills = listOf(
         Bill("b1", "BILL-1007", ago(6), "${today.plusDays(9)}T00:00:00.000Z", "PENDING_APPROVAL", BigDecimal("850.00"), BigDecimal("850.00"), BillVendor("Tideline Accounting"), listOf(BillLine("Monthly bookkeeping review", BigDecimal("850.00"), "a6600"))),
         Bill("b2", "BILL-1005", ago(40), ago(8), "APPROVED", BigDecimal("210.00"), BigDecimal("210.00"), BillVendor("Port City Power"), listOf(BillLine("Electric service", BigDecimal("210.00"), "a6300"))),
@@ -99,6 +101,11 @@ class SampleBooks : Books {
     override suspend fun matches() = if (lines.any { it.id == "l3" }) mapOf("l3" to LedgerMatch("j1", "JE-0031", expenses.last { it.where == "Blue Heron Grill" }.expenseNumber)) else emptyMap()
     override suspend fun addLine(id: String, accountId: String) = drop(listOf(id))
     override suspend fun addLines(lines: List<ConfirmLine>) = ConfirmResult(lines.size).also { drop(lines.map { it.id }) }
+    override suspend fun undoLines(ids: List<String>): UndoResult {
+        lines = allLines.filter { it.id in ids || it in lines }
+        return UndoResult(ids.size)
+    }
+
     override suspend fun matchLine(id: String, journalId: String) = drop(listOf(id))
     override suspend fun leaveOutLine(id: String) = drop(listOf(id))
 

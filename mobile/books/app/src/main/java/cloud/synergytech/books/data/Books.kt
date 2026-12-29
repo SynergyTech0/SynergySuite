@@ -21,6 +21,7 @@ interface Books {
     suspend fun matches(): Map<String, LedgerMatch>
     suspend fun addLine(id: String, accountId: String)
     suspend fun addLines(lines: List<ConfirmLine>): ConfirmResult
+    suspend fun undoLines(ids: List<String>): UndoResult
     suspend fun matchLine(id: String, journalId: String)
     suspend fun leaveOutLine(id: String)
     suspend fun updateFeed(): FeedUpdate

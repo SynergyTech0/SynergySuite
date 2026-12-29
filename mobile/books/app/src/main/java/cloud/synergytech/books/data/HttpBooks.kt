@@ -70,6 +70,9 @@ class HttpBooks(private val server: String, private val cookie: () -> String?) :
     override suspend fun addLines(lines: List<ConfirmLine>): ConfirmResult =
         json.decodeFromString(text("POST", "${org()}/bank-transactions/confirm", json.encodeToString(ConfirmLines(lines))))
 
+    override suspend fun undoLines(ids: List<String>): UndoResult =
+        json.decodeFromString(text("POST", "${org()}/bank-transactions/undo", json.encodeToString(UndoBody(ids))))
+
     override suspend fun matchLine(id: String, journalId: String) {
         call("POST", "${org()}/bank-transactions/${part(id)}/match", json.encodeToString(MatchBody(journalId)))
     }

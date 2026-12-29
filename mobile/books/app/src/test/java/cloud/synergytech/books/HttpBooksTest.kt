@@ -81,6 +81,15 @@ class HttpBooksTest {
     }
 
     @Test
+    fun addedLinesCanBeTakenBack() = runBlocking {
+        answers["/api/organizations/org%201/bank-transactions/undo"] = 201 to """{"undone":1,"skipped":[{"id":"2","reason":"It is not in the ledger"}]}"""
+        val result = books.undoLines(listOf("1", "2"))
+        assertEquals(1, result.undone)
+        assertEquals("It is not in the ledger", result.skipped.single().reason)
+        assertEquals("""{"ids":["1","2"]}""", seen.last().body)
+    }
+
+    @Test
     fun noConnectionIsSaidPlainly() {
         server.stop(0)
         assertThrows(Unreachable::class.java) { runBlocking { books.me() } }

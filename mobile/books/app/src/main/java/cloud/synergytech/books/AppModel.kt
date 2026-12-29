@@ -115,6 +115,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var problem by mutableStateOf<String?>(null)
         private set
     var notice by mutableStateOf<String?>(null)
+    var undoable: List<String> = emptyList()
     var updatingFeed by mutableStateOf(false)
         private set
     val picks = mutableStateMapOf<String, String>()
@@ -337,6 +338,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         act(line.id, "Added to the ledger") {
             books.addLine(line.id, account)
             dropLine(line.id)
+            undoable = listOf(line.id)
         }
     }
 
@@ -352,10 +354,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun addSure(chosen: List<BankLine>) = act("sure", null) {
         val result = books.addLines(chosen.mapNotNull { l -> l.categoryAccountId?.let { ConfirmLine(l.id, it) } })
-        notice = if (result.skipped.isEmpty()) "Added ${result.added} to the ledger"
+        val skipped = result.skipped.map { it.id }.toSet()
+        undoable = chosen.map { it.id } - skipped
+        notice = if (skipped.isEmpty()) "Added ${result.added} to the ledger"
         else "Added ${result.added}. ${result.skipped.size} stayed in review: ${result.skipped.first().reason}"
         loadLines()
         cash = books.cash()
+    }
+
+    fun undo(ids: List<String>) = act("undo", null) {
+        val result = books.undoLines(ids)
+        notice = result.skipped.firstOrNull()?.let { "Not undone: ${it.reason}" }
+            ?: if (result.undone == 1) "Back in review" else "${result.undone} are back in review"
+        loadLines()
     }
 
     private fun dropLine(id: String) {

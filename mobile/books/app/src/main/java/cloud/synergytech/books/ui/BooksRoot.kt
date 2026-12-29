@@ -35,8 +35,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -78,9 +80,17 @@ fun BooksRoot(model: AppModel, snapRequested: MutableState<Boolean>, onUnlock: (
     val scope = rememberCoroutineScope()
     LaunchedEffect(model.notice) {
         model.notice?.let {
+            val ids = model.undoable
             model.notice = null
+            model.undoable = emptyList()
             snackbar.currentSnackbarData?.dismiss()
-            scope.launch { snackbar.showSnackbar(it) }
+            scope.launch {
+                val answer = snackbar.showSnackbar(
+                    it, actionLabel = if (ids.isEmpty()) null else "Undo",
+                    duration = if (ids.isEmpty()) SnackbarDuration.Short else SnackbarDuration.Long,
+                )
+                if (answer == SnackbarResult.ActionPerformed) model.undo(ids)
+            }
         }
     }
     val snap = rememberSnap(model)
