@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Search, CheckCircle, Clock, AlertCircle, ArrowUpRight, ArrowDownRight, Sparkles, Link2, Ban, Loader2 } from 'lucide-react';
+import { Upload, Search, CheckCircle, Clock, AlertCircle, ArrowUpRight, ArrowDownRight, Sparkles, Link2, Ban, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
 import { useBankTransactions } from '../hooks/useBankTransactions';
 import { useAutoCategorize } from '../hooks/useBankAccounts';
 import { num } from '../hooks/useOrgList';
 import { formatDate } from '../lib/format';
+import { ImportStatementForm } from '../components/forms/ImportStatementForm';
 
 // Filter tabs → API statuses. "For review" is the bank feed's UNMATCHED queue; categorizing clears it.
 const FILTERS: { key: string; label: string }[] = [
@@ -19,6 +20,7 @@ const FILTERS: { key: string; label: string }[] = [
 export function BankTransactions() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
   const allQ = useBankTransactions(undefined, 1000);
   const autoCategorize = useAutoCategorize();
 
@@ -75,12 +77,18 @@ export function BankTransactions() {
           <p className="text-gray-500 mt-1">Review and categorize imported transactions</p>
         </div>
         <div className="flex gap-2">
+          <button className="btn-secondary" onClick={() => setImportOpen(true)}>
+            <Upload className="w-4 h-4 mr-2" />
+            Import statement
+          </button>
           <button className="btn-primary" onClick={() => autoCategorize.mutate(true)} disabled={autoCategorize.isPending}>
             {autoCategorize.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
             Auto-Categorize All
           </button>
         </div>
       </div>
+
+      {importOpen && <ImportStatementForm onClose={() => setImportOpen(false)} />}
 
       {autoCategorize.data && (
         <p className="text-sm text-gray-700">
@@ -174,7 +182,7 @@ export function BankTransactions() {
                 <tr>
                   <td colSpan={6} className="text-center text-gray-500 py-8">
                     {all.length === 0
-                      ? 'No bank transactions yet. Connect a bank account to import them.'
+                      ? 'No bank transactions yet. Import a statement or connect a bank account.'
                       : 'No transactions match this filter.'}
                   </td>
                 </tr>

@@ -92,7 +92,7 @@ export function toTable(id: ReportId, data: any): ReportTable {
         rows.push({ cells: [s.title, null], bold: true });
         if (s.netIncome != null) rows.push({ cells: ['Net income', n(s.netIncome)], level: 2 });
         for (const l of [...(s.adjustments ?? []), ...(s.items ?? [])]) rows.push({ cells: [l.description, n(l.amount)], level: 2 });
-        rows.push({ cells: [`Net cash from ${s.title.toLowerCase().replace(/ activities$/, '')}`, n(s.total)], bold: true, rule: true });
+        rows.push({ cells: [`Net cash from ${s.title.replace(/^cash flows? from /i, '').toLowerCase()}`, n(s.total)], bold: true, rule: true });
       }
       rows.push({ cells: ['Net change in cash', n(d.totals?.netChangeInCash)], bold: true, rule: true });
       return { columns: ['', 'Amount'], numeric: [false, true], rows };

@@ -8,8 +8,10 @@ import {
   CreateBankTransactionDto,
   CategorizeTransactionDto,
   TransactionStatus,
+  ImportStatementDto,
 } from './dto/banking.dto';
 import { v4 as uuidv4 } from 'uuid';
+import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { JournalSource, JournalType } from '../journal/dto/journal.dto';
 
@@ -62,6 +64,65 @@ export class BankTransactionService {
     });
 
     return transaction;
+  }
+
+  async importStatement(organizationId: string, dto: ImportStatementDto) {
+    await this.bankAccountService.findById(organizationId, dto.bankAccountId);
+
+    const seen = new Map<string, number>();
+    const prepared = dto.rows.map((row) => {
+      const date = new Date(row.date);
+      if (Number.isNaN(date.getTime())) throw new BadRequestException(`Bad date: ${row.date}`);
+      const cents = Math.round(row.amount * 100);
+      const description = row.description.trim() || '(no description)';
+      let externalId = row.externalId?.trim();
+      if (!externalId) {
+        const key = [date.toISOString().slice(0, 10), cents, description.toLowerCase(), row.reference?.trim() ?? ''].join('|');
+        const n = (seen.get(key) ?? 0) + 1;
+        seen.set(key, n);
+        externalId = `import:${createHash('sha1').update(`${key}|${n}`).digest('hex')}`;
+      }
+      return { date, cents, description, reference: row.reference?.trim() || undefined, externalId };
+    });
+
+    const existing = await this.prisma.bankTransaction.findMany({
+      where: { bankAccountId: dto.bankAccountId, externalId: { in: prepared.map((p) => p.externalId) } },
+      select: { externalId: true },
+    });
+    const have = new Set(existing.map((e) => e.externalId));
+    const fresh = prepared.filter((p) => !have.has(p.externalId) && p.cents !== 0);
+
+    const created: string[] = [];
+    for (const p of fresh) {
+      const id = uuidv4();
+      await this.prisma.bankTransaction.create({
+        data: {
+          id,
+          bankAccountId: dto.bankAccountId,
+          externalId: p.externalId,
+          transactionDate: p.date,
+          description: p.description,
+          originalDescription: p.description,
+          reference: p.reference,
+          amount: Math.abs(p.cents) / 100,
+          transactionType: p.cents > 0 ? 'CREDIT' : 'DEBIT',
+          status: TransactionStatus.PENDING,
+          metadata: dto.source ? { importedFrom: dto.source } : undefined,
+        },
+      });
+      created.push(id);
+    }
+
+    if (created.length) await this.bankAccountService.updateBalance(dto.bankAccountId);
+    for (const transactionId of created) {
+      await this.classificationQueue.add('classify-transaction', { transactionId, organizationId }).catch(() => undefined);
+    }
+
+    return {
+      imported: created.length,
+      duplicates: prepared.filter((p) => have.has(p.externalId)).length,
+      skippedZero: prepared.filter((p) => p.cents === 0).length,
+    };
   }
 
   async findAll(

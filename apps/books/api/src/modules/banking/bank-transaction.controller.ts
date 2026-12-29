@@ -13,6 +13,7 @@ import {
   CategorizeTransactionDto,
   MatchTransactionDto,
   TransactionStatus,
+  ImportStatementDto,
 } from './dto/banking.dto';
 
 @ApiTags('bank-transactions')
@@ -29,6 +30,16 @@ export class BankTransactionController {
     @Body() dto: CreateBankTransactionDto,
   ) {
     return this.bankTransactionService.create(organizationId, dto);
+  }
+
+  @Post('import')
+  @ApiOperation({ summary: 'Import a bank or card statement; rows already imported are skipped' })
+  @ApiParam({ name: 'organizationId', description: 'Organization ID' })
+  async importStatement(
+    @Param('organizationId') organizationId: string,
+    @Body() dto: ImportStatementDto,
+  ) {
+    return this.bankTransactionService.importStatement(organizationId, dto);
   }
 
   @Get()

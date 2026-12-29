@@ -9,6 +9,8 @@ import { useOrganization } from '../hooks/useOrganization';
 import { formatDate, formatMoney } from '../lib/format';
 import { REPORTS, RANGES, rangeDates, reportPath, toCsv, toTable, type RangeKey, type ReportId } from '../lib/reports';
 
+const day = (iso: string) => formatDate(`${iso}T00:00:00`);
+
 function ReportView({ id, onBack }: { id: ReportId; onBack: () => void }) {
   const meta = REPORTS.find((r) => r.id === id)!;
   const orgId = useAuth((s) => s.user?.organizationId);
@@ -27,7 +29,7 @@ function ReportView({ id, onBack }: { id: ReportId; onBack: () => void }) {
   const table = useMemo(() => (q.data ? toTable(id, q.data) : null), [id, q.data]);
 
   const subtitle =
-    meta.range === 'period' ? `${formatDate(start)} to ${formatDate(end)}` : meta.range === 'asOf' ? `As of ${formatDate(end)}` : `As of ${formatDate(new Date())}`;
+    meta.range === 'period' ? `${day(start)} to ${day(end)}` : meta.range === 'asOf' ? `As of ${day(end)}` : `As of ${formatDate(new Date())}`;
 
   const download = () => {
     if (!table) return;
@@ -53,7 +55,7 @@ function ReportView({ id, onBack }: { id: ReportId; onBack: () => void }) {
             <select className="input w-auto" value={rangeKey} onChange={(e) => setRangeKey(e.target.value as RangeKey)} aria-label="Dates">
               {RANGES.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {meta.range === 'asOf' && r.id !== 'custom' ? `End of ${r.name.toLowerCase().replace(' to date', '')}` : r.name}
+                  {meta.range === 'asOf' && r.id !== 'custom' ? (r.id === 'this-year' ? 'Today' : `End of ${r.name.toLowerCase()}`) : r.name}
                 </option>
               ))}
             </select>
