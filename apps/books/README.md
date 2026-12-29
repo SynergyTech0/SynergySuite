@@ -21,8 +21,8 @@ transaction posts a balanced journal entry, and the reports read those entries.
 - **Banking**: bank accounts, statement import, reconciliation, card transactions.
   Lines wait in For review, where Books suggests a category or an entry already in the
   ledger; nothing posts until a person adds or matches the line.
-- **Payroll and time**: timesheets and EFTPS deposit files. Payroll itself is run in the HR
-  app, which works out the taxes and posts each pay run to the journal here.
+- **Payroll**: pay runs for the people HR lists, posted to the ledger when paid. See below.
+- **Time**: timesheets and EFTPS deposit files.
 - **Inventory**: items, bundles, stock on hand.
 - **Fixed assets**: depreciation schedules.
 - **Sales tax**: rates, liabilities and filing.
@@ -89,6 +89,8 @@ npm run dev -w @synergy/books-web       # web on Vite, proxying /api to :3055
 | `REDIS_HOST`, `REDIS_PORT` | Redis for background jobs (default localhost:6379) |
 | `ENCRYPTION_KEY` | 64 hex characters; encrypts stored bank and EFTPS credentials and tax numbers (`BOOKS_ENCRYPTION_KEY` in `deploy/.env`) |
 | `BOOKS_EFILE_PRODUCTION` | `on` lets an admin take the approved file for a real filing; otherwise only practice filings |
+| `BOOKS_SVC_TOKEN` | Shared secret for `/api/svc/*`, and for reading people from HR |
+| `HR_INTERNAL_URL` | Where Books reaches HR (default `http://hr:3145`) |
 | `BOOKS_COMPANY_NAME` | Name of the company created for the first user |
 | `EMAIL_FROM` | Sender for invoices and statements (`BOOKS_EMAIL_FROM` in `deploy/.env`) |
 | `PLAID_*`, `YODLEE_*` | Bank linking through Plaid or Yodlee, if you use them |
@@ -148,6 +150,27 @@ Receipts get in two ways:
 Payment reminders and failed payments are left out. PDFs and photos up to 5 MB are kept, other files are
 named in a note. Amounts are read from the text of the mail, not from the PDF, so a mail that only says
 "see attached" shows "Not read" until someone fills it in.
+
+## Payroll
+
+People, their dates, approved time off and holidays come from HR (`HR_INTERNAL_URL`, with the
+shared `BOOKS_SVC_TOKEN`); someone who isn't in HR can be added by hand. Pay, W-4 answers, state
+forms, deductions and bank accounts are kept here, with bank and Social Security numbers encrypted.
+Admins change those and approve runs. Accountants can prepare a run and read everything else.
+
+A run goes draft, approved, paid. Paying it posts one journal entry and shows people their pay stub
+in HR. It moves no money: **Direct deposit file** is a NACHA PPD file to upload to your bank, refused
+while anyone paid by deposit has no bank account. Paid runs also feed the W-2, 941 and 940 figures
+under Tax filings.
+
+It works out salary, hourly pay and overtime, federal withholding by the Publication 15-T percentage
+method, Social Security and Medicare, FUTA, state unemployment, and state withholding for all 50
+states and DC. Federal and North Carolina figures are in for 2026 and 2027; other states still use
+2026 figures on 2027 paychecks, and the paycheck says so. The state figures and the publication each
+comes from are in `api/src/modules/payroll/lib/state-tables.ts`, with the known gaps.
+
+Not covered: city and county taxes, tips, third-party sick pay, and FUTA credit reduction states.
+Check a run against a payroll provider or Publication 15-T before paying real people from it.
 
 ## Not done yet
 

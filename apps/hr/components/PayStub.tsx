@@ -8,8 +8,8 @@ type Stub = {
   companyName: string;
   run: { number: number; periodStart: string; periodEnd: string; payDate: string; status: string };
   check: {
-    employeeName: string; employeeEmail: string;
-    profile: { title?: string; department?: string; paymentMethod?: string; accountLast4?: string; filingStatus?: string };
+    name: string; email: string;
+    profile: { title?: string; department?: string; paymentMethod?: string; accountLast4?: string };
     result: { earnings: Line[]; deductions: Line[]; taxes: Line[]; grossCents: number; deductionsCents: number; taxesCents: number; netCents: number; taxYear: number };
   };
   ytd: { grossCents: number; deductions: Record<string, number>; taxes: Record<string, number>; netCents: number };
@@ -42,9 +42,9 @@ export function PayStub({ id }: { id: string }) {
           <dt>Take-home pay</dt><dd><b>{money(r.netCents)}</b></dd>
         </dl>
         <div>
-          <b>{s.check.employeeName}</b>
+          <b>{s.check.name}</b>
           <div className="muted">{[p.title, p.department].filter(Boolean).join(", ")}</div>
-          <div className="muted">{s.check.employeeEmail}</div>
+          <div className="muted">{s.check.email}</div>
         </div>
         <div className="muted small">
           {p.paymentMethod === "check" ? "Paid by check" : `Direct deposit${p.accountLast4 ? ` to account ending ${p.accountLast4}` : ""}`}
@@ -58,7 +58,7 @@ export function PayStub({ id }: { id: string }) {
       <table className="list" style={{ marginTop: 16 }}>
         <tbody><tr><td><b>Take-home pay</b></td><td className="num"><b>{money(r.netCents)}</b></td><td className="num muted">{money(s.ytd.netCents)} this year</td></tr></tbody>
       </table>
-      <p className="small muted" style={{ marginTop: 20 }}>Federal withholding uses {r.taxYear} IRS figures. Questions about your pay? Ask HR.</p>
+      <p className="small muted" style={{ marginTop: 20 }}>Federal withholding uses {r.taxYear} IRS figures. Questions about your pay? Ask whoever runs payroll.</p>
     </div>
   );
 }

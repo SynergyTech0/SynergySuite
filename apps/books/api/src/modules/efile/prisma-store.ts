@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { Prisma, type EfileFiling } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { vendorKey } from '../banking/bank-text';
+import { toStatement } from '../payroll/lib/statement';
+import { PrismaPayrollStore } from '../payroll/payroll.store';
 import { toCents } from './lib/figure';
 import type { FilingRecord, FilingState, FilingSystem } from './lib/filing-steps';
 import type { LedgerAccount, LedgerEntry } from './lib/ledger';
@@ -31,7 +33,11 @@ const toFiling = (f: EfileFiling): StoredFiling => ({
 
 @Injectable()
 export class PrismaEfileStore implements EfileStore {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly payroll: PrismaPayrollStore;
+
+  constructor(private readonly prisma: PrismaService) {
+    this.payroll = new PrismaPayrollStore(prisma);
+  }
 
   async organization(org: string): Promise<{ name: string; fiscalYearEnd: number }> {
     return this.prisma.organization.findUniqueOrThrow({ where: { id: org }, select: { name: true, fiscalYearEnd: true } });
@@ -156,8 +162,11 @@ export class PrismaEfileStore implements EfileStore {
   }
 
   async pay(org: string, year: number): Promise<ImportedPay[]> {
-    const rows = await this.prisma.efilePaycheck.findMany({ where: { organizationId: org, payDate: { gte: `${year}-01-01`, lte: `${year}-12-31` } }, orderBy: [{ payDate: 'asc' }, { id: 'asc' }] });
-    return rows.map((r) => r.data as unknown as ImportedPay);
+    const [imported, run] = await Promise.all([
+      this.prisma.efilePaycheck.findMany({ where: { organizationId: org, payDate: { gte: `${year}-01-01`, lte: `${year}-12-31` } }, orderBy: [{ payDate: 'asc' }, { id: 'asc' }] }),
+      this.payroll.checksInYear(org, year, ['paid']),
+    ]);
+    return [...imported.map((r) => r.data as unknown as ImportedPay), ...run.map(toStatement)].sort((a, b) => a.payDate.localeCompare(b.payDate));
   }
 
   async replacePay(org: string, dates: string[], statements: ImportedPay[], by: string): Promise<void> {

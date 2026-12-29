@@ -32,6 +32,7 @@ export function buildForm941(input: Form941Input, quarter: 1 | 2 | 3 | 4, rules:
   const problems: string[] = [];
 
   const add = (pick: (p: PayStatement) => number | null, label: string): Figure => {
+    if (!mine.length) return missing(`There are no paychecks in quarter ${quarter} of ${rules.year}.`);
     const gaps = mine.filter((p) => pick(p) === null);
     if (gaps.length) return missing(...gaps.map((p) => `${label} is missing on the paycheck dated ${p.payDate}.`));
     return fromSources(mine.map((p) => pay(p, pick(p) as number)).filter((s) => s.cents !== 0));

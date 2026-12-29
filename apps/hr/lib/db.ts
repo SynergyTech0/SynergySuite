@@ -2,8 +2,8 @@ import { createDb } from "@synergy/db";
 
 /**
  * HR keeps the People add-on's database and tables (employees, pto_requests) and adds to them, so
- * an existing install upgrades in place on first start. Pay data sits in tables of its own that
- * only payroll admins can read. Money is in whole cents.
+ * an existing install upgrades in place on first start. The payroll tables hold runs from before
+ * payroll moved to Books; only the compliance export reads them.
  */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS employees (
@@ -197,7 +197,7 @@ ALTER TABLE pay_profiles ADD COLUMN IF NOT EXISTS state_extra_withholding_cents 
 ALTER TABLE pay_profiles ADD COLUMN IF NOT EXISTS state_exempt BOOLEAN NOT NULL DEFAULT false;
 
 -- What W-2s and direct deposit need in full. Social Security and bank account numbers are sealed
--- with HR_DATA_KEY (lib/secret.ts); only their last four digits are readable here.
+-- with HR_DATA_KEY; only their last four digits are readable here.
 CREATE TABLE IF NOT EXISTS pay_private (
   employee_id     BIGINT PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE,
   legal_first     TEXT NOT NULL DEFAULT '',

@@ -19,6 +19,8 @@ import { Expenses } from './pages/Expenses';
 import { Receipts } from './pages/Receipts';
 import { Projects } from './pages/Projects';
 import { Payroll } from './pages/Payroll';
+import { PayStub } from './pages/PayStub';
+import { W2Copies } from './pages/W2Copies';
 import { BankAccounts } from './pages/BankAccounts';
 import { BankTransactions } from './pages/BankTransactions';
 import { BankFeedReview } from './pages/BankFeedReview';
@@ -103,6 +105,8 @@ function App() {
         <Route path="banking/direct-deposit" element={<DirectDeposit />} />
         <Route path="inventory/bundles" element={<InventoryBundles />} />
         <Route path="payroll" element={<Payroll />} />
+        <Route path="payroll/stubs/:id" element={<PayStub />} />
+        <Route path="payroll/w2/:year/:employeeId" element={<W2Copies />} />
         <Route path="payroll/tax-filing" element={<TaxFiling />} />
       </Route>
     </Routes>

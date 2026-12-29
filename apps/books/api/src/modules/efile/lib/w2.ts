@@ -19,6 +19,8 @@ export interface PayStatement {
   stateTax: number;
   retirement401k: number;
   healthCoverageCost: number | null;
+  futaExempt?: number;
+  rothRetirement?: number;
 }
 
 export interface W2 {
@@ -83,6 +85,8 @@ export function buildW2s(statements: PayStatement[], rules: YearRules): W2[] {
       medicareTax: sum(add(mine, (p) => p.medicareTax, 'Medicare tax'), add(mine, (p) => p.additionalMedicareTax, 'Additional Medicare tax')),
       retirement401k: add(mine, (p) => p.retirement401k, '401(k)'),
     };
+
+    if (mine.some((p) => p.rothRetirement)) problems.push('Roth 401(k) pay goes in box 12 with code AA, which Books does not fill in yet.');
 
     const tolerance = mine.length;
     const ssWages = boxes.socialSecurityWages.cents;

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { identify, optionsFromEnv } from "@synergy/identity";
+import { svcAuthorized } from "./books";
 import { UserError } from "./util";
 import { type Viewer, viewer } from "./hr";
 
@@ -75,4 +76,15 @@ export type Params<K extends string> = { params: Promise<Record<K, string>> };
 /** Like `route`, with the signed-in person's HR roles and team worked out. */
 export function vroute<A extends unknown[]>(fn: (v: Viewer, req: Request, ...rest: A) => Promise<Response | unknown>) {
   return route<A>(async (me, req, ...rest) => fn(await viewer(me), req, ...rest));
+}
+
+export function svcRoute(fn: (req: Request) => Promise<unknown>) {
+  return async (req: Request): Promise<Response> => {
+    try {
+      if (!svcAuthorized(req.headers.get("authorization"))) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+      return NextResponse.json(await fn(req));
+    } catch (err) {
+      return fail(err);
+    }
+  };
 }

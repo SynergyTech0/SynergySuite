@@ -660,8 +660,9 @@ services:
       BOOKS_COMPANY_NAME: ${BOOKS_COMPANY_NAME:-}
       EMAIL_FROM: ${BOOKS_EMAIL_FROM:-}
       # Lets the Portal add-on list a client's invoices (/api/svc/invoices) and Ops send fixed
-      # assets (/api/svc/fixed-assets). Empty turns these off.
+      # assets (/api/svc/fixed-assets). Also how payroll reads people from HR. Empty turns these off.
       BOOKS_SVC_TOKEN: ${BOOKS_SVC_TOKEN:-}
+      HR_INTERNAL_URL: ${HR_INTERNAL_URL:-http://hr:3145}
       # The shared Stripe service (Synergy-private apps/payments, compose service "payments", port 9090).
       PAYMENTS_URL: ${PAYMENTS_URL:-http://payments:9090}
       # The mailbox Books reads receipts from (apps/books/README.md). Off until all five are set.
@@ -1149,8 +1150,8 @@ services:
       HIRE_AI_API_KEY: ${HIRE_AI_API_KEY:-}
       HIRE_AI_MODEL: ${HIRE_AI_MODEL:-}
 
-  # Dynamics 365 Human Resources and payroll equivalent: people, org chart, time off, onboarding,
-  # pay runs and pay stubs. It took over the People add-on's database, so its records carry over.
+  # Dynamics 365 Human Resources equivalent: people, org chart, time off, onboarding, and people's
+  # own pay stubs from Books. It took over the People add-on's database, so its records carry over.
   hr:
     image: ${SYNERGY_REGISTRY:-ghcr.io/synergytech0}/synergysuite-hr:${SYNERGY_IMAGE_TAG:-latest}
     <<: *next
@@ -1159,9 +1160,7 @@ services:
       <<: *app-env
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/people
       HR_ADMIN_EMAILS: ${HR_ADMIN_EMAILS:-${PEOPLE_ADMIN_EMAILS:-}}
-      PAYROLL_ADMIN_EMAILS: ${PAYROLL_ADMIN_EMAILS:-}
-      HR_DATA_KEY: ${HR_DATA_KEY:-}
-      # Paid pay runs post a journal to Books when the Books service token is set.
+      # Books runs payroll: it reads people from here, and people's pay stubs come from there.
       BOOKS_INTERNAL_URL: ${BOOKS_INTERNAL_URL:-http://books:3055}
       BOOKS_SVC_TOKEN: ${BOOKS_SVC_TOKEN:-}
 

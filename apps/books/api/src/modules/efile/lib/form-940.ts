@@ -26,20 +26,26 @@ export function buildForm940(
   const creditReductionStates = states.filter((s) => rules.futaCreditReductionStates.includes(s));
   if (mine.some((p) => !p.state)) problems.push('A paycheck has no work state.');
 
-  const line3 = fromSources(mine.map((p) => ({ kind: p.imported ? 'imported-pay' : 'paycheck', id: p.id, cents: p.gross, label: p.payDate })));
-  const line4 = fromSources(input.exempt);
+  const line3 = mine.length
+    ? fromSources(mine.map((p) => ({ kind: p.imported ? 'imported-pay' : 'paycheck', id: p.id, cents: p.gross, label: p.payDate })))
+    : missing(`There are no ${rules.year} paychecks in Books.`);
+  const benefits = mine
+    .filter((p) => p.futaExempt)
+    .map((p): Source => ({ kind: p.imported ? 'imported-pay' : 'paycheck', id: p.id, cents: p.futaExempt as number, label: `${p.payDate} exempt benefits` }));
+  const line4 = fromSources([...benefits, ...input.exempt]);
 
   const paid = new Map<string, number>();
   const taxableByQuarter: [number, number, number, number] = [0, 0, 0, 0];
   let over = 0;
   for (const p of mine) {
     const before = paid.get(p.employeeId) ?? 0;
-    const taxable = Math.max(0, Math.min(p.gross, rules.futaWageBase - before));
-    paid.set(p.employeeId, before + p.gross);
-    over += p.gross - taxable;
+    const wages = p.gross - (p.futaExempt ?? 0);
+    const taxable = Math.max(0, Math.min(wages, rules.futaWageBase - before));
+    paid.set(p.employeeId, before + wages);
+    over += wages - taxable;
     taxableByQuarter[Math.ceil(Number(p.payDate.slice(5, 7)) / 3) - 1] += taxable;
   }
-  const exempt = line4.cents as number;
+  const exempt = input.exempt.reduce((t, s) => t + s.cents, 0);
   if (exempt > 0) problems.push('Exempt payments were entered. Check with an accountant how they fall per employee before filing.');
 
   const line5 = known(over);

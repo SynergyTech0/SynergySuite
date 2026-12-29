@@ -90,7 +90,6 @@ fill FLOW_JWT_SECRET "$(hex 32)"
 fill DEVICES_MDM_API_KEY "$(hex 32)"
 fill DEVICES_MDM_WEBHOOK_KEY "$(hex 32)"
 fill DEVICES_SCEP_CHALLENGE "$(hex 32)"
-fill HR_DATA_KEY "$(hex 32)"
 # Meet and Phone's media server (the livekit service).
 fill LIVEKIT_API_KEY "API$(hex 6)"
 fill LIVEKIT_API_SECRET "$(hex 32)"
