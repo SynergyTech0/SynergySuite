@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Plus, Search, Mail, Phone, MoreVertical, Loader2 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { PartyForm } from '../components/forms/PartyForm';
+import { Plus, Search, Mail, Phone, Loader2 } from 'lucide-react';
 import { useCustomers } from '../hooks/useParties';
 import { useOrgList, num } from '../hooks/useOrgList';
 import type { ApiInvoice } from '../hooks/useInvoices';
@@ -7,6 +9,8 @@ import { formatMoney, initials } from '../lib/format';
 
 export function Customers() {
   const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [adding, setAdding] = useState(searchParams.get('new') === '1');
   const customersQ = useCustomers(search.trim() || undefined);
   const invoicesQ = useOrgList<ApiInvoice>('invoices', { take: 1000 });
   const customers = customersQ.data?.items ?? [];
@@ -25,11 +29,12 @@ export function Customers() {
           <h1 className="text-2xl font-bold text-gray-900">Customers</h1>
           <p className="text-gray-500 mt-1">Manage your customer accounts</p>
         </div>
-        <button className="btn-primary">
+        <button className="btn-primary" onClick={() => setAdding(true)}>
           <Plus className="w-4 h-4 mr-2" />
           Add Customer
         </button>
       </div>
+      {adding && <PartyForm kind="customer" onClose={() => setAdding(false)} />}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="stat-card">
@@ -129,9 +134,9 @@ export function Customers() {
                     </span>
                   </td>
                   <td>
-                    <button className="p-1.5 hover:bg-gray-100 rounded-lg">
-                      <MoreVertical className="w-4 h-4 text-gray-400" />
-                    </button>
+                    <Link to={`/invoices/new?customer=${customer.id}`} className="btn-secondary text-xs py-1 px-2 whitespace-nowrap">
+                      New invoice
+                    </Link>
                   </td>
                 </tr>
               ))}

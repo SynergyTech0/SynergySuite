@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Building2, CreditCard, Users, Bell, Shield, Database, Sparkles, Save, Loader2 } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Building2, Users, Save, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
 import { useOrganization, useUpdateOrganization } from '../hooks/useOrganization';
 import { useCompanies, useMembers } from '../hooks/usePlanning';
@@ -191,16 +191,12 @@ function TeamMembers() {
 
 const tabs = [
   { id: 'company', name: 'Company', icon: Building2 },
-  { id: 'billing', name: 'Billing', icon: CreditCard },
   { id: 'users', name: 'Users', icon: Users },
-  { id: 'notifications', name: 'Notifications', icon: Bell },
-  { id: 'security', name: 'Security', icon: Shield },
-  { id: 'integrations', name: 'Integrations', icon: Database },
-  { id: 'ai', name: 'AI Settings', icon: Sparkles },
 ];
 
 export function Settings() {
-  const [activeTab, setActiveTab] = useState('company');
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'users' ? 'users' : 'company');
 
   return (
     <div className="space-y-6">
@@ -243,77 +239,8 @@ export function Settings() {
             </div>
           )}
 
-          {activeTab === 'ai' && (
-            <div className="space-y-6">
-              <div className="card">
-                <div className="card-header">
-                  <h2 className="text-lg font-semibold">AI Tax Classification Settings</h2>
-                </div>
-                <div className="card-body space-y-6">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Classification Confidence Threshold</label>
-                    <p className="text-sm text-gray-500 mb-2">Transactions below this threshold will be flagged for manual review</p>
-                    <select className="input max-w-xs">
-                      <option value="0.9">90% (Strict)</option>
-                      <option value="0.8">80% (Balanced)</option>
-                      <option value="0.7">70% (Permissive)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Auto-Classification</label>
-                    <p className="text-sm text-gray-500 mb-2">Automatically classify new transactions as they're imported</p>
-                    <div className="flex items-center gap-2">
-                      <input type="checkbox" id="auto-classify" className="rounded border-gray-300 text-primary-600" defaultChecked />
-                      <label htmlFor="auto-classify" className="text-sm text-gray-700">Enable auto-classification</label>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">IRC Citation Style</label>
-                    <select className="input max-w-xs">
-                      <option>Full Citation (IRC §XXX(a)(1))</option>
-                      <option>Short Citation (§XXX)</option>
-                      <option>Descriptive (Section Name)</option>
-                    </select>
-                  </div>
-                  <div className="flex justify-end">
-                    <button className="btn-primary">
-                      <Save className="w-4 h-4 mr-2" />
-                      Save Changes
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="card bg-gradient-to-r from-accent-50 to-purple-50">
-                <div className="card-body">
-                  <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center shadow-sm">
-                      <Sparkles className="w-6 h-6 text-accent-600" />
-                    </div>
-                    <div className="flex-1">
-                      <h3 className="font-semibold text-gray-900">AI Model Training</h3>
-                      <p className="text-sm text-gray-600 mt-1">
-                        Train the AI model on your confirmed classifications to improve accuracy for your specific business.
-                      </p>
-                    </div>
-                    <button className="btn-secondary">
-                      Start Training
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
           {activeTab === 'users' && <TeamMembers />}
 
-          {activeTab !== 'company' && activeTab !== 'ai' && activeTab !== 'users' && (
-            <div className="card">
-              <div className="card-body text-center py-12">
-                <p className="text-gray-500">Settings for {tabs.find(t => t.id === activeTab)?.name} coming soon...</p>
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>

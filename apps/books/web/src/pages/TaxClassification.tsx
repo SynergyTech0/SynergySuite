@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, Sparkles, CheckCircle, AlertCircle, Clock, BookOpen, ThumbsUp, ThumbsDown, RefreshCw, Loader2 } from 'lucide-react';
+import { Search, Sparkles, CheckCircle, AlertCircle, Clock, BookOpen, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
 import { useTaxClassifications, categoryLabel } from '../hooks/useTaxClassification';
 import type { TaxClassificationRecord } from '../hooks/useTaxClassification';
@@ -70,16 +70,6 @@ export function TaxClassification() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Tax Classification</h1>
           <p className="text-gray-500 mt-1">AI-powered tax categorization with IRC citations</p>
-        </div>
-        <div className="flex gap-2">
-          <button className="btn-secondary">
-            <RefreshCw className="w-4 h-4 mr-2" />
-            Reclassify All
-          </button>
-          <button className="btn-primary">
-            <Sparkles className="w-4 h-4 mr-2" />
-            Auto-Classify New
-          </button>
         </div>
       </div>
 
@@ -224,14 +214,6 @@ export function TaxClassification() {
                     {item.notes && (
                       <p className="text-sm text-accent-600 mt-2 italic">{item.notes}</p>
                     )}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button className="p-1.5 hover:bg-accent-200 rounded-lg transition-colors" title="Confirm">
-                      <ThumbsUp className="w-4 h-4 text-accent-600" />
-                    </button>
-                    <button className="p-1.5 hover:bg-accent-200 rounded-lg transition-colors" title="Reject">
-                      <ThumbsDown className="w-4 h-4 text-accent-600" />
-                    </button>
                   </div>
                 </div>
               </div>

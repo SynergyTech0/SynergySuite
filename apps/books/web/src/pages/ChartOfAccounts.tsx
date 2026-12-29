@@ -1,9 +1,14 @@
 import { useState, type ReactElement } from 'react';
-import { Plus, Search, ChevronRight, ChevronDown, Edit, Trash2, Loader2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Plus, Search, ChevronRight, ChevronDown, Edit, Trash2, Loader2, RotateCcw } from 'lucide-react';
 import clsx from 'clsx';
 import { useAccounts } from '../hooks/useAccounts';
 import type { Account } from '../hooks/useAccounts';
 import { useTrialBalance } from '../hooks/useIncomeStatement';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AccountForm } from '../components/forms/AccountForm';
+import { apiFetch } from '../lib/api';
+import { useAuth } from '../stores/authStore';
 
 const accountTypes = ['All', 'Asset', 'Liability', 'Equity', 'Revenue', 'Expense'];
 
@@ -14,6 +19,8 @@ type AccountRow = {
   type: string;
   subType: string;
   balance: number;
+  active: boolean;
+  source: Account;
   children?: AccountRow[];
 };
 
@@ -30,6 +37,8 @@ function buildTree(accounts: Account[], balances: Map<string, number>): AccountR
       type: titleCase(a.accountType),
       subType: a.accountSubtype ? titleCase(a.accountSubtype) : '',
       balance: balances.get(a.id) ?? 0,
+      active: a.isActive !== false,
+      source: a,
     });
   }
   const roots: AccountRow[] = [];
@@ -48,6 +57,16 @@ export function ChartOfAccounts() {
   const [searchQuery, setSearchQuery] = useState('');
   const accountsQ = useAccounts();
   const trialBalance = useTrialBalance();
+  const [searchParams] = useSearchParams();
+  const [editing, setEditing] = useState<Account | 'new' | null>(searchParams.get('new') === '1' ? 'new' : null);
+  const orgId = useAuth((s) => s.user?.organizationId);
+  const qc = useQueryClient();
+  const setActive = useMutation({
+    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
+      apiFetch(`/organizations/${orgId}/accounts/${id}`, { method: 'PUT', body: JSON.stringify({ isActive }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['accounts', orgId] }),
+    onError: (e) => window.alert((e as Error).message),
+  });
 
   const balances = new Map<string, number>();
   for (const row of trialBalance.data?.accounts ?? []) {
@@ -102,7 +121,8 @@ export function ChartOfAccounts() {
             <div className="w-5" />
           )}
           <span className="font-mono text-sm text-gray-500 w-16">{account.code}</span>
-          <span className="font-medium text-gray-900">{account.name}</span>
+          <span className={clsx('font-medium', account.active ? 'text-gray-900' : 'text-gray-400 line-through')}>{account.name}</span>
+          {!account.active && <span className="text-xs text-gray-400">Inactive</span>}
         </div>
         <div className="flex items-center gap-6">
           <span className="text-xs text-gray-500 w-24">{account.subType}</span>
@@ -113,12 +133,28 @@ export function ChartOfAccounts() {
             {formatCurrency(account.balance)}
           </span>
           <div className="flex items-center gap-1">
-            <button className="p-1.5 hover:bg-gray-200 rounded-lg transition-colors">
+            <button className="p-1.5 hover:bg-gray-200 rounded-lg transition-colors" title="Edit" onClick={() => setEditing(account.source)}>
               <Edit className="w-4 h-4 text-gray-400" />
             </button>
-            <button className="p-1.5 hover:bg-gray-200 rounded-lg transition-colors">
-              <Trash2 className="w-4 h-4 text-gray-400" />
-            </button>
+            {account.active ? (
+              <button
+                className="p-1.5 hover:bg-gray-200 rounded-lg transition-colors"
+                title="Make inactive"
+                disabled={setActive.isPending}
+                onClick={() => window.confirm(`Make ${account.code} ${account.name} inactive? Its history stays on the books.`) && setActive.mutate({ id: account.id, isActive: false })}
+              >
+                <Trash2 className="w-4 h-4 text-gray-400" />
+              </button>
+            ) : (
+              <button
+                className="p-1.5 hover:bg-gray-200 rounded-lg transition-colors"
+                title="Make active"
+                disabled={setActive.isPending}
+                onClick={() => setActive.mutate({ id: account.id, isActive: true })}
+              >
+                <RotateCcw className="w-4 h-4 text-gray-400" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -137,11 +173,12 @@ export function ChartOfAccounts() {
           <h1 className="text-2xl font-bold text-gray-900">Chart of Accounts</h1>
           <p className="text-gray-500 mt-1">Manage your general ledger accounts</p>
         </div>
-        <button className="btn-primary">
+        <button className="btn-primary" onClick={() => setEditing('new')}>
           <Plus className="w-4 h-4 mr-2" />
           Add Account
         </button>
       </div>
+      {editing && <AccountForm account={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
 
       <div className="card">
         <div className="card-header">

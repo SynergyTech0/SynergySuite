@@ -6,13 +6,12 @@ import { useClickOutside } from '../hooks/useClickOutside';
 type Item = { name: string; href: string };
 type Column = { heading: string; items: Item[] };
 
-// Mirrors QuickBooks' gear menu: Your Company / Lists / Tools / Profile.
 const COLUMNS: Column[] = [
   {
     heading: 'Your Company',
     items: [
       { name: 'Account and settings', href: '/settings' },
-      { name: 'Manage users', href: '/settings' },
+      { name: 'Manage users', href: '/settings?tab=users' },
       { name: 'Chart of accounts', href: '/accounts' },
     ],
   },
@@ -20,15 +19,7 @@ const COLUMNS: Column[] = [
     heading: 'Lists',
     items: [
       { name: 'Products and services', href: '/inventory/bundles' },
-      { name: 'Recurring transactions', href: '/journals' },
       { name: 'Tax classification', href: '/tax-classification' },
-    ],
-  },
-  {
-    heading: 'Tools',
-    items: [
-      { name: 'Reconcile', href: '/banking' },
-      { name: 'Import data', href: '/settings' },
     ],
   },
   {

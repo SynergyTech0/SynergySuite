@@ -75,10 +75,6 @@ export function BankTransactions() {
           <p className="text-gray-500 mt-1">Review and categorize imported transactions</p>
         </div>
         <div className="flex gap-2">
-          <button className="btn-secondary">
-            <Link2 className="w-4 h-4 mr-2" />
-            Reconcile
-          </button>
           <button className="btn-primary" onClick={() => autoCategorize.mutate(true)} disabled={autoCategorize.isPending}>
             {autoCategorize.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
             Auto-Categorize All

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Save, Loader2 } from 'lucide-react';
 import { LineItemGrid, blankLine, lineAmount } from '../components/ui';
 import type { LineItem } from '../components/ui';
@@ -26,7 +26,8 @@ export function NewBill() {
   const { data: accounts } = useAccounts();
   const itemOptions = (accounts ?? []).filter((a) => a.accountType === 'EXPENSE' && a.isActive !== false).map((a) => a.name);
 
-  const [vendorId, setVendorId] = useState('');
+  const [searchParams] = useSearchParams();
+  const [vendorId, setVendorId] = useState(searchParams.get('vendor') ?? '');
   const [billDate, setBillDate] = useState(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState('');
   const [vendorInvoiceNumber, setVendorInvoiceNumber] = useState('');

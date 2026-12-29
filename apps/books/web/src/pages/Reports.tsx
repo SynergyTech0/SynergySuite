@@ -1,126 +1,185 @@
-import { useState } from 'react';
-import { FileText, Download, Calendar, TrendingUp, DollarSign, Scale, BookOpen, PieChart } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import clsx from 'clsx';
+import { ArrowLeft, BarChart3, Download, Loader2, Printer, Target, Calculator } from 'lucide-react';
+import { apiFetch } from '../lib/api';
+import { useAuth } from '../stores/authStore';
+import { useOrganization } from '../hooks/useOrganization';
+import { formatDate, formatMoney } from '../lib/format';
+import { REPORTS, RANGES, rangeDates, reportPath, toCsv, toTable, type RangeKey, type ReportId } from '../lib/reports';
 
-const reportCategories = [
-  {
-    name: 'Financial Statements',
-    reports: [
-      { id: 'balance-sheet', name: 'Balance Sheet', description: 'Assets, liabilities, and equity at a point in time', icon: Scale },
-      { id: 'income-statement', name: 'Income Statement', description: 'Revenue and expenses over a period', icon: TrendingUp },
-      { id: 'cash-flow', name: 'Cash Flow Statement', description: 'Cash inflows and outflows', icon: DollarSign },
-    ],
-  },
-  {
-    name: 'General Ledger',
-    reports: [
-      { id: 'trial-balance', name: 'Trial Balance', description: 'Summary of all account balances', icon: Scale },
-      { id: 'general-ledger', name: 'General Ledger', description: 'Detailed transaction history by account', icon: BookOpen },
-      { id: 'journal-report', name: 'Journal Report', description: 'All journal entries for a period', icon: FileText },
-    ],
-  },
-  {
-    name: 'Receivables & Payables',
-    reports: [
-      { id: 'ar-aging', name: 'A/R Aging Summary', description: 'Outstanding customer invoices by age', icon: Calendar },
-      { id: 'ap-aging', name: 'A/P Aging Summary', description: 'Outstanding vendor bills by age', icon: Calendar },
-      { id: 'customer-balance', name: 'Customer Balance Detail', description: 'Detailed receivables by customer', icon: FileText },
-    ],
-  },
-  {
-    name: 'Tax Reports',
-    reports: [
-      { id: 'tax-classification', name: 'Tax Classification Report', description: 'AI-generated tax categorizations with IRC citations', icon: PieChart },
-      { id: '1099-summary', name: '1099 Summary', description: 'Payments to 1099 vendors', icon: FileText },
-      { id: 'deduction-summary', name: 'Deduction Summary', description: 'Tax-deductible expenses by category', icon: DollarSign },
-    ],
-  },
-];
+function ReportView({ id, onBack }: { id: ReportId; onBack: () => void }) {
+  const meta = REPORTS.find((r) => r.id === id)!;
+  const orgId = useAuth((s) => s.user?.organizationId);
+  const org = useOrganization();
+  const orgName = org.data?.name;
+  const [rangeKey, setRangeKey] = useState<RangeKey>(meta.range === 'asOf' ? 'this-year' : 'this-month');
+  const preset = rangeDates(rangeKey);
+  const [custom, setCustom] = useState(preset);
+  const { start, end } = rangeKey === 'custom' ? custom : preset;
 
-export function Reports() {
-  const [selectedPeriod, setSelectedPeriod] = useState('this-month');
+  const q = useQuery({
+    queryKey: ['report', orgId, id, start, end],
+    queryFn: () => apiFetch<unknown>(reportPath(orgId!, id, start, end)),
+    enabled: !!orgId && !!start && !!end,
+  });
+  const table = useMemo(() => (q.data ? toTable(id, q.data) : null), [id, q.data]);
 
-  const periods = [
-    { id: 'this-month', name: 'This Month' },
-    { id: 'last-month', name: 'Last Month' },
-    { id: 'this-quarter', name: 'This Quarter' },
-    { id: 'this-year', name: 'This Year' },
-    { id: 'custom', name: 'Custom' },
-  ];
+  const subtitle =
+    meta.range === 'period' ? `${formatDate(start)} to ${formatDate(end)}` : meta.range === 'asOf' ? `As of ${formatDate(end)}` : `As of ${formatDate(new Date())}`;
+
+  const download = () => {
+    if (!table) return;
+    const blob = new Blob([toCsv(table, `${orgName ?? ''} ${meta.name}`.trim(), subtitle)], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${meta.id}-${end}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const cell = (v: string | number | null, numeric: boolean) => (v == null ? '' : numeric && typeof v === 'number' ? formatMoney(v) : v);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Reports</h1>
-          <p className="text-gray-500 mt-1">Financial reports and tax documentation</p>
-        </div>
-        <div className="flex items-center gap-4">
-          <select
-            value={selectedPeriod}
-            onChange={(e) => setSelectedPeriod(e.target.value)}
-            className="input"
-          >
-            {periods.map((period) => (
-              <option key={period.id} value={period.id}>
-                {period.name}
-              </option>
-            ))}
-          </select>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <button className="btn-secondary" onClick={onBack}>
+          <ArrowLeft className="w-4 h-4 mr-2" />
+          All reports
+        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {meta.range !== 'none' && (
+            <select className="input w-auto" value={rangeKey} onChange={(e) => setRangeKey(e.target.value as RangeKey)} aria-label="Dates">
+              {RANGES.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {meta.range === 'asOf' && r.id !== 'custom' ? `End of ${r.name.toLowerCase().replace(' to date', '')}` : r.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {rangeKey === 'custom' && meta.range !== 'none' && (
+            <>
+              {meta.range === 'period' && (
+                <input type="date" className="input w-auto" value={custom.start} onChange={(e) => setCustom({ ...custom, start: e.target.value })} aria-label="From" />
+              )}
+              <input type="date" className="input w-auto" value={custom.end} onChange={(e) => setCustom({ ...custom, end: e.target.value })} aria-label={meta.range === 'period' ? 'To' : 'As of'} />
+            </>
+          )}
+          <button className="btn-secondary" onClick={download} disabled={!table}>
+            <Download className="w-4 h-4 mr-2" />
+            CSV
+          </button>
+          <button className="btn-secondary" onClick={() => window.print()} disabled={!table}>
+            <Printer className="w-4 h-4 mr-2" />
+            Print or PDF
+          </button>
         </div>
       </div>
 
-      <div className="space-y-8">
-        {reportCategories.map((category) => (
-          <div key={category.name}>
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">{category.name}</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {category.reports.map((report) => {
-                const Icon = report.icon;
-                return (
-                  <div
-                    key={report.id}
-                    className="card hover:shadow-md transition-shadow cursor-pointer group"
-                  >
-                    <div className="card-body">
-                      <div className="flex items-start justify-between">
-                        <div className="w-10 h-10 bg-primary-100 rounded-lg flex items-center justify-center">
-                          <Icon className="w-5 h-5 text-primary-600" />
-                        </div>
-                        <button className="opacity-0 group-hover:opacity-100 transition-opacity btn-secondary text-xs py-1 px-2">
-                          <Download className="w-3 h-3 mr-1" />
-                          Export
-                        </button>
-                      </div>
-                      <div className="mt-4">
-                        <h3 className="font-semibold text-gray-900">{report.name}</h3>
-                        <p className="text-sm text-gray-500 mt-1">{report.description}</p>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="card bg-gradient-to-r from-accent-50 to-primary-50">
+      <div className="card">
         <div className="card-body">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center shadow-sm">
-              <PieChart className="w-6 h-6 text-accent-600" />
-            </div>
-            <div className="flex-1">
-              <h3 className="font-semibold text-gray-900">AI Tax Classification Report</h3>
-              <p className="text-sm text-gray-600 mt-1">
-                Generate a comprehensive report of all transactions with AI-powered tax classifications,
-                IRC citations, and confidence scores.
-              </p>
-            </div>
-            <button className="btn-primary">
-              Generate Report
-            </button>
+          <div className="text-center mb-6">
+            {orgName && <p className="text-sm text-gray-500">{orgName}</p>}
+            <h1 className="text-xl font-bold text-gray-900">{meta.name}</h1>
+            <p className="text-sm text-gray-500">{subtitle}</p>
           </div>
+          {q.isLoading && (
+            <div className="py-8 text-center text-gray-400">
+              <Loader2 className="w-5 h-5 animate-spin inline mr-2" />
+              Loading…
+            </div>
+          )}
+          {q.isError && <p className="py-8 text-center text-red-600">{(q.error as Error).message || 'The report could not be loaded.'}</p>}
+          {table && table.rows.length === 0 && <p className="py-8 text-center text-gray-500">Nothing to show for these dates yet.</p>}
+          {table && table.rows.length > 0 && (
+            <div className="table-container">
+              <table className="table">
+                {table.columns.some(Boolean) && (
+                  <thead>
+                    <tr>
+                      {table.columns.map((c, i) => (
+                        <th key={i} className={table.numeric[i] ? 'text-right' : ''}>
+                          {c}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                )}
+                <tbody>
+                  {table.rows.map((r, k) => (
+                    <tr key={k} className={clsx(r.bold && 'font-semibold', r.rule && 'border-t-2 border-gray-300')}>
+                      {r.cells.map((c, i) => (
+                        <td
+                          key={i}
+                          className={clsx(table.numeric[i] && 'text-right font-mono tabular-nums')}
+                          style={i === 0 && r.level ? { paddingLeft: `${16 + r.level * 20}px` } : undefined}
+                        >
+                          {cell(c, table.numeric[i])}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Reports() {
+  const [open, setOpen] = useState<ReportId>();
+  if (open) return <ReportView id={open} onBack={() => setOpen(undefined)} />;
+
+  const groups = [...new Set(REPORTS.map((r) => r.group))];
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900">Reports</h1>
+        <p className="text-gray-500 mt-1">Pick a report, choose the dates, then download it or print it to PDF</p>
+      </div>
+      {groups.map((g) => (
+        <div key={g}>
+          <h2 className="text-lg font-semibold text-gray-900 mb-4">{g}</h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {REPORTS.filter((r) => r.group === g).map((r) => (
+              <button key={r.id} className="card text-left hover:shadow-md transition-shadow" onClick={() => setOpen(r.id)}>
+                <div className="card-body">
+                  <div className="w-10 h-10 bg-primary-100 rounded-lg flex items-center justify-center">
+                    <BarChart3 className="w-5 h-5 text-primary-600" />
+                  </div>
+                  <h3 className="mt-4 font-semibold text-gray-900">{r.name}</h3>
+                  <p className="text-sm text-gray-500 mt-1">{r.description}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div>
+        <h2 className="text-lg font-semibold text-gray-900 mb-4">Planning and tax</h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Link to="/budgets" className="card hover:shadow-md transition-shadow">
+            <div className="card-body">
+              <div className="w-10 h-10 bg-primary-100 rounded-lg flex items-center justify-center">
+                <Target className="w-5 h-5 text-primary-600" />
+              </div>
+              <h3 className="mt-4 font-semibold text-gray-900">Budget vs Actual</h3>
+              <p className="text-sm text-gray-500 mt-1">Each budget line against what was actually spent</p>
+            </div>
+          </Link>
+          <Link to="/tax-classification" className="card hover:shadow-md transition-shadow">
+            <div className="card-body">
+              <div className="w-10 h-10 bg-primary-100 rounded-lg flex items-center justify-center">
+                <Calculator className="w-5 h-5 text-primary-600" />
+              </div>
+              <h3 className="mt-4 font-semibold text-gray-900">Tax Classification</h3>
+              <p className="text-sm text-gray-500 mt-1">How each transaction is treated for tax</p>
+            </div>
+          </Link>
         </div>
       </div>
     </div>
