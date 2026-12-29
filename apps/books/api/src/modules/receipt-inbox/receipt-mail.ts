@@ -74,13 +74,15 @@ export function docNumber(text: string): string | null {
   return null;
 }
 
+const SUBJECT_NUMBER = /\b(?:receipt|invoice|order)\b[^#\n]{0,80}#\s?((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,39})\b/i;
+
 const CARD =
   /\b(visa|mastercard|amex|american express|discover|debit card|credit card|card|bank account|payment method)\b[^\n\d]{0,24}?(?:ending(?: in| with the last two digits)?|[-#*x•.]+)\s*[:#]?\s*\*?(\d{4}|\d{2}(?=\D))\b/gi;
 
 export function paidWith(text: string): string | null {
   const labelled = /\b(?:payment method|(?:instead )?charged (?:to )?your|paid with|charged to)\s*:?\s*([^\n]{3,80})/gi;
-  const parts = [...text.matchAll(labelled)].map((m) => `card ${m[1].split(/[;]/)[0]}`).reverse();
-  for (const part of [...parts, text]) {
+  const parts = [...text.matchAll(labelled)].map((m) => m[1].split(';')[0]).reverse();
+  for (const part of [...parts.flatMap((p) => [p, `card ${p}`]), text]) {
     const card = [...part.matchAll(CARD)].pop();
     if (!card) continue;
     const name = /^payment/i.test(card[1]) ? 'Card' : card[1][0].toUpperCase() + card[1].slice(1).toLowerCase();
@@ -154,7 +156,7 @@ export function readMail(mail: IncomingMail): ReadMail {
   return {
     kind,
     vendor: vendorFrom({ from, fromName, subject, text }),
-    docNumber: docNumber(subject) ?? docNumber(text.slice(0, 4000)) ?? docNumber(files.replace(/_/g, ' ')),
+    docNumber: docNumber(subject) ?? SUBJECT_NUMBER.exec(subject)?.[1] ?? docNumber(text.slice(0, 4000)) ?? docNumber(files.replace(/_/g, ' ')),
     cents: found?.cents ?? null,
     currency: found?.currency ?? 'USD',
     paidWith: paidWith(text),

@@ -63,7 +63,7 @@ describe('vendor and number', () => {
 
   it('takes the card that was charged, not the one that failed', () => {
     expect(paidWith("We weren't able to use the Visa-7777; we instead charged your Mastercard-1234.\nPayment method: Mastercard-1234")).toBe('Mastercard ending 1234');
-    expect(paidWith('We have billed your MASTERCARD card ending with the last two digits: 18 for the amount')).toBe('Card ending 18');
+    expect(paidWith('We have billed your MASTERCARD card ending with the last two digits: 18 for the amount')).toBe('Mastercard ending 18');
     expect(paidWith('Thank you')).toBe(null);
   });
 

@@ -83,12 +83,12 @@ export class ReceiptMailbox {
     });
     let next: string | undefined = `${this.box()}/mailFolders/inbox/messages?${query}`;
     for (let read = 0; next && read < MAX_MESSAGES; ) {
-      const page: { value?: GraphMessage[]; '@odata.nextLink'?: string } = await (await this.get(next)).json();
+      const page = (await (await this.get(next)).json()) as { value?: GraphMessage[]; '@odata.nextLink'?: string };
       for (const m of page.value ?? []) {
         read++;
         const from = (m.from?.emailAddress?.address ?? '').toLowerCase();
         if (!wanted({ from, subject: m.subject ?? '' })) continue;
-        const full: GraphMessage = await (await this.get(`${this.box()}/messages/${encodeURIComponent(m.id)}?$select=body`)).json();
+        const full = (await (await this.get(`${this.box()}/messages/${encodeURIComponent(m.id)}?$select=body`)).json()) as GraphMessage;
         const { files, skipped } = m.hasAttachments ? await this.files(m.id) : { files: [], skipped: [] };
         yield {
           id: m.id,
@@ -108,7 +108,7 @@ export class ReceiptMailbox {
 
   private async files(messageId: string) {
     const base = `${this.box()}/messages/${encodeURIComponent(messageId)}/attachments`;
-    const list: { value?: GraphAttachment[] } = await (await this.get(`${base}?$select=id,name,contentType,size,isInline`)).json();
+    const list = (await (await this.get(`${base}?$select=id,name,contentType,size,isInline`)).json()) as { value?: GraphAttachment[] };
     const files: MailFile[] = [];
     const skipped: string[] = [];
     for (const a of list.value ?? []) {
