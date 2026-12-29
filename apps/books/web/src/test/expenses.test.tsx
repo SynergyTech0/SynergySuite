@@ -191,7 +191,7 @@ describe('Bank feed review', () => {
     serve({
       [`${O}/accounts`]: accounts,
       [`${O}/bank-accounts`]: [],
-      [`${O}/bank-transactions?status=UNMATCHED`]: {
+      [`${O}/bank-transactions?status=UNMATCHED&take=200`]: {
         items: [
           { ...line, id: 't1', description: 'PAPER SHOP' },
           { ...line, id: 't2', description: 'STAPLES', categoryAccountId: 'office' },
@@ -209,5 +209,34 @@ describe('Bank feed review', () => {
     expect(within(mystery.closest('tr')!).getByRole('button', { name: /Add/ })).toBeDisabled();
     fireEvent.click(await screen.findByRole('button', { name: /Match/ }));
     await waitFor(() => expect(sent('POST', `${O}/bank-transactions/t1/match`)?.body).toEqual({ journalEntryId: 'j1' }));
+  });
+
+  it('shows how sure each suggestion is and adds only the sure ones together', async () => {
+    const suggested = (sure: string, by: string, why?: string) => ({ suggestion: { sure, by, why } });
+    serve({
+      [`${O}/accounts`]: accounts,
+      [`${O}/bank-accounts`]: [],
+      [`${O}/bank-transactions?status=UNMATCHED&take=200`]: {
+        items: [
+          { ...line, id: 's1', description: 'STAPLES', categoryAccountId: 'office', metadata: suggested('high', 'you') },
+          { ...line, id: 's2', description: 'CORNER CAFE', categoryAccountId: 'office', metadata: suggested('medium', 'ai') },
+          { ...line, id: 's3', description: 'ALREADY IN', categoryAccountId: 'office', metadata: suggested('high', 'vendor') },
+          { ...line, id: 's4', description: 'GROCER', metadata: suggested('low', 'none', 'personal') },
+          { ...line, id: 's5', description: 'STRIPE', transactionType: 'CREDIT', categoryAccountId: 'rev', metadata: { ...suggested('medium', 'vendor', 'payout'), payout: { gross: 10000, fees: 320 } } },
+        ],
+        total: 5,
+      },
+      [`${O}/bank-transactions/match-suggestions`]: { s3: { journalId: 'j1', entryNumber: 'GJ-1', date: '2026-12-28' } },
+      [`${O}/bank-transactions/confirm`]: { added: 1, skipped: [] },
+    });
+    renderWithProviders(<BankFeedReview />);
+    expect(await screen.findByText('Sure, your last choice')).toBeInTheDocument();
+    expect(screen.getByText('Likely, AI suggestion')).toBeInTheDocument();
+    expect(screen.getByText('Looks personal')).toBeInTheDocument();
+    expect(screen.getByText('Card payout: $100.00 in sales less $3.20 in fees')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Select 1 sure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected' }));
+    await waitFor(() => expect(sent('POST', `${O}/bank-transactions/confirm`)?.body).toEqual({ lines: [{ id: 's1', accountId: 'office' }] }));
+    expect(await screen.findByText(/Added 1 to the ledger/)).toBeInTheDocument();
   });
 });

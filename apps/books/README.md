@@ -82,8 +82,33 @@ npm run dev -w @synergy/books-web       # web on Vite, proxying /api to :3055
 | `BOOKS_COMPANY_NAME` | Name of the company created for the first user |
 | `EMAIL_FROM` | Sender for invoices and statements (`BOOKS_EMAIL_FROM` in `deploy/.env`) |
 | `PLAID_*`, `YODLEE_*` | Bank linking through Plaid or Yodlee, if you use them |
+| `BOOKS_BANK_AI` | AI suggestions for bank lines: `off` (default), `key` or `worker` |
+| `BOOKS_BANK_AI_COMPANY` | Id of the one company whose bank lines may go to the AI |
+| `BOOKS_AI_PROVIDER`, `BOOKS_AI_API_KEY`, `BOOKS_AI_MODEL`, `BOOKS_AI_BASE_URL` | Model for `key`; the suite's shared AI settings are never used for bank lines |
+| `BOOKS_BANK_AI_TOKEN` | Shared secret between Books and the `books-bank-ai` worker |
+| `BOOKS_PAYOUTS_ARE_INCOME` | `yes` suggests service revenue for card payouts; otherwise they wait in review |
+| `BOOKS_STRIPE_PAYOUTS_KEY` | Restricted Stripe key (Payouts read, Balance read) used to split card payouts into sales and fees |
 
 Stripe and Square keys for invoice payments are entered per company in the app's settings.
+
+## Bank line suggestions
+
+Every line in review gets a suggested account and how sure it is. Past choices for the same vendor
+decide first, then the vendor rules in `bank-categories.ts`, then the AI for what is left. Nothing
+posts until someone adds it. Payments to people, health care, transfers, returned items, card
+payouts and stores that look personal stay in review and are not sent to the AI.
+
+The AI gets the vendor text with card digits, references, dates and addresses removed, whether money
+went in or out, and the account list. It never gets amounts, balances or account numbers.
+
+- `key` calls a model with `BOOKS_AI_API_KEY`. Use this for any company other than the plan's owner.
+- `worker` lets the `books-bank-ai` container (`COMPOSE_PROFILES=bank-ai`) fetch the questions and run
+  the command line program with no tools, servers or files, signed in with the owner's own plan. The
+  sign-in is `CLAUDE_CODE_OAUTH_TOKEN` in `BOOKS_BANK_AI_ENV` (default `/opt/books-bank-ai/.env`).
+  When it is signed out or at its limit, lines wait in review.
+
+`node apps/books/api/scripts/score-bank-lines.mjs [dev|test|all] [model] [effort]` scores the rules, and
+the AI when a model is given, against the made-up lines in `api/test/bank-lines`.
 
 ## Not done yet
 

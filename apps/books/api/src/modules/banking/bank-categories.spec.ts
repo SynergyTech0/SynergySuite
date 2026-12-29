@@ -1,4 +1,4 @@
-import { CATEGORIES, accountFor, freeNumber, suggestCategory } from './bank-categories';
+import { CATEGORIES, accountFor, refundedCategory, suggestCategory } from './bank-categories';
 
 const acct = (accountNumber: string, name: string, accountType = 'EXPENSE') => ({ id: accountNumber, accountNumber, name, accountType, isActive: true });
 const category = (key: string) => CATEGORIES.find((c) => c.key === key)!;
@@ -7,7 +7,7 @@ describe('category suggestions', () => {
   it('reads direction from the line, not from the text or the sign', () => {
     expect(suggestCategory('GITHUB INC', 'DEBIT')).toBe('software');
     expect(suggestCategory('GITHUB INC', 'CREDIT')).toBeUndefined();
-    expect(suggestCategory('STRIPE PAYOUT', 'CREDIT')).toBe('service-revenue');
+    expect(suggestCategory('STRIPE PAYOUT', 'CREDIT')).toBeUndefined();
     expect(suggestCategory('STRIPE PAYOUT', 'DEBIT')).toBeUndefined();
   });
 
@@ -26,8 +26,9 @@ describe('category suggestions', () => {
     expect(accountFor(category('insurance'), [acct('4000', 'Insurance', 'REVENUE')])).toBeUndefined();
   });
 
-  it('never reuses a taken number', () => {
-    expect(freeNumber('6410', [{ accountNumber: '6410' }, { accountNumber: '6411' }])).toBe('6412');
+  it('treats money in from a vendor as a refund only when the line says so', () => {
+    expect(refundedCategory('GITHUB INC REFUND')).toBe('software');
+    expect(refundedCategory('MICROSOFT MARKETPLACE PAYMENT')).toBeUndefined();
   });
 
   it('uses distinct keys and starting numbers', () => {

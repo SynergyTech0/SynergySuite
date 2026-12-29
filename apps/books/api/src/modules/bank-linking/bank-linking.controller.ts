@@ -2,6 +2,7 @@ import { Controller, Post, Body, Param, Req, UseGuards } from '@nestjs/common';
 import { IsString } from 'class-validator';
 import type { Request } from 'express';
 import { SuiteAuthGuard } from '../auth/guards/suite-auth.guard';
+import { BankAutoCategorizeService } from '../banking/bank-autocat.service';
 import { BankLinkingService } from './bank-linking.service';
 
 /** The request after SuiteAuthGuard has attached the signed-in Books user. */
@@ -16,7 +17,10 @@ class CompleteLinkDto {
 @Controller('organizations/:organizationId/bank-link')
 @UseGuards(SuiteAuthGuard)
 export class BankLinkingController {
-  constructor(private readonly service: BankLinkingService) {}
+  constructor(
+    private readonly service: BankLinkingService,
+    private readonly suggestions: BankAutoCategorizeService,
+  ) {}
 
   @Post('session')
   async session(@Param('organizationId') organizationId: string, @Req() req: AuthenticatedRequest) {
@@ -31,6 +35,8 @@ export class BankLinkingController {
 
   @Post(':bankAccountId/sync')
   async sync(@Param('organizationId') organizationId: string, @Param('bankAccountId') bankAccountId: string) {
-    return this.service.sync(organizationId, bankAccountId);
+    const result = await this.service.sync(organizationId, bankAccountId);
+    if (result.transactionsImported) void this.suggestions.runQuietly(organizationId);
+    return result;
   }
 }
