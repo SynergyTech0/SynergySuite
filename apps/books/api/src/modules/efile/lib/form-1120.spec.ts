@@ -96,6 +96,22 @@ describe('Form 1120 from the ledger', () => {
     expect(f.lines['31'].cents).toBe(0);
   });
 
+  it('matches the IRS test return, scenario 1 for 2026', () => {
+    const f = buildForm1120(
+      input([flowAccount('4000', 'REVENUE', '10', 39_557_000_000), flowAccount('6000', 'EXPENSE', '26', 25_663_114_100)], {
+        creditsAndOtherTaxes: known(-1_635_600),
+        payments: [{ kind: 'deposit', id: 'est', cents: 3_000_000_000 }],
+      }),
+      rules,
+    );
+    expect(f.lines['11'].cents).toBe(39_557_000_000);
+    expect(f.lines['28'].cents).toBe(13_893_885_900);
+    expect(f.lines['30'].cents).toBe(13_893_885_900);
+    expect(f.lines['31'].cents).toBe(2_916_080_400);
+    expect(f.lines['36'].cents).toBe(83_919_600);
+    expect(f.balanceSheetRequired).toBe(true);
+  });
+
   it('says when the balance sheet does not balance', () => {
     const f = buildForm1120(input([balance('1000', 'ASSET', 'L1', 0, 1_000_000)]), rules);
     expect(f.problems.some((p) => p.includes('does not balance'))).toBe(true);
