@@ -15,7 +15,7 @@ object AccountGuess {
             listOf("meal", "entertainment"),
         "aws|amazon web|azure|google cloud|digitalocean|ovh|cloudflare|godaddy|namecheap|hosting|hetzner|linode" to
             listOf("hosting", "software", "computer", "internet"),
-        "adobe|microsoft|github|openai|anthropic|slack|zoom|atlassian|dropbox|figma|notion|software|jetbrains" to
+        "adobe|microsoft|github|openai|slack|zoom|atlassian|dropbox|figma|notion|software|jetbrains" to
             listOf("software", "subscription", "computer"),
         "staples|office depot|officemax|best buy|walmart|target|costco|sam's|amazon" to
             listOf("office supplies", "supplies"),
