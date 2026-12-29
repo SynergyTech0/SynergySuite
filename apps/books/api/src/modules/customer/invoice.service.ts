@@ -586,11 +586,10 @@ export class InvoiceService {
     // Debit: Cash/Bank
     // Credit: Accounts Receivable
 
-    const cashAccount = await this.prisma.account.findFirst({
-      where: { organizationId, id: payment.depositAccountId || undefined },
-    }) || await this.prisma.account.findFirst({
-      where: { organizationId, accountNumber: '1010' },
-    });
+    const cashAccount =
+      (payment.depositAccountId &&
+        (await this.prisma.account.findFirst({ where: { organizationId, id: payment.depositAccountId } }))) ||
+      (await this.prisma.account.findFirst({ where: { organizationId, accountNumber: '1010' } }));
 
     const arAccount = await this.prisma.account.findFirst({
       where: { organizationId, accountNumber: '1100' },

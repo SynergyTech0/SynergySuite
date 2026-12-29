@@ -151,3 +151,8 @@ export function planFor(n: number, input: { budgetAmount?: number; periodAmounts
   }
   return spread(round2(Number(input.budgetAmount) || 0), n);
 }
+
+export function decimalArray(amounts: number[]): string {
+  if (!amounts.every(Number.isFinite)) throw new Error('Budget amounts must be numbers');
+  return `'{${amounts.map((x) => x.toFixed(4)).join(',')}}'`;
+}

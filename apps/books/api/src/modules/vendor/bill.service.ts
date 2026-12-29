@@ -151,6 +151,9 @@ export class BillService {
     if (bill.status !== BillStatus.DRAFT && bill.status !== BillStatus.PENDING_APPROVAL) {
       throw new BadRequestException('Can only approve draft or pending bills');
     }
+    if (bill.lines.some((l) => !l.accountId)) {
+      throw new BadRequestException('Pick an account for every line before approving this bill');
+    }
 
     await this.createBillJournalEntry(organizationId, bill);
 
@@ -169,6 +172,10 @@ export class BillService {
     if (bill.status === BillStatus.VOID) {
       throw new BadRequestException('Cannot record payment on voided bill');
     }
+    if (bill.status === BillStatus.DRAFT || bill.status === BillStatus.PENDING_APPROVAL) {
+      throw new BadRequestException('Approve this bill before recording a payment');
+    }
+    const accounts = await this.paymentAccounts(organizationId, dto.payFromAccountId);
 
     const paymentAmount = new Decimal(dto.amount);
     const currentBalance = new Decimal(bill.balance.toString());
@@ -206,7 +213,7 @@ export class BillService {
       });
     });
 
-    await this.createPaymentJournalEntry(organizationId, bill, dto);
+    await this.createPaymentJournalEntry(organizationId, bill, dto, accounts);
     await this.vendorService.updateBalance(bill.vendorId);
 
     return this.findById(organizationId, billId);
@@ -319,7 +326,7 @@ export class BillService {
       where: { organizationId, accountNumber: '2000' },
     });
 
-    if (!apAccount) return;
+    if (!apAccount) throw new BadRequestException('Add an Accounts Payable account (2000) first');
 
     const lines: any[] = [];
 
@@ -360,23 +367,24 @@ export class BillService {
     await this.journalService.post(organizationId, journal.id);
   }
 
+  private async paymentAccounts(organizationId: string, payFromAccountId?: string) {
+    const [cash, payable] = await Promise.all([
+      this.prisma.account.findFirst({
+        where: payFromAccountId ? { organizationId, id: payFromAccountId } : { organizationId, accountNumber: '1010' },
+      }),
+      this.prisma.account.findFirst({ where: { organizationId, accountNumber: '2000' } }),
+    ]);
+    if (!cash) throw new BadRequestException('Pick the account this bill was paid from');
+    if (!payable) throw new BadRequestException('Add an Accounts Payable account (2000) first');
+    return { cash, payable };
+  }
+
   private async createPaymentJournalEntry(
     organizationId: string,
     bill: any,
     payment: RecordBillPaymentDto,
+    accounts: { cash: { id: string }; payable: { id: string } },
   ) {
-    const cashAccount = await this.prisma.account.findFirst({
-      where: { organizationId, id: payment.payFromAccountId || undefined },
-    }) || await this.prisma.account.findFirst({
-      where: { organizationId, accountNumber: '1010' },
-    });
-
-    const apAccount = await this.prisma.account.findFirst({
-      where: { organizationId, accountNumber: '2000' },
-    });
-
-    if (!cashAccount || !apAccount) return;
-
     const journal = await this.journalService.create(organizationId, {
       date: payment.paymentDate,
       type: 'GENERAL' as any,
@@ -385,12 +393,12 @@ export class BillService {
       description: `Payment for Bill #${bill.billNumber}`,
       lines: [
         {
-          accountId: apAccount.id,
+          accountId: accounts.payable.id,
           debit: payment.amount,
           description: `Payment - Bill #${bill.billNumber}`,
         },
         {
-          accountId: cashAccount.id,
+          accountId: accounts.cash.id,
           credit: payment.amount,
           description: `Payment - Bill #${bill.billNumber}`,
           referenceType: 'BILL',

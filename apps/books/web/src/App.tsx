@@ -9,9 +9,13 @@ import { JournalEntries } from './pages/JournalEntries';
 import { Customers } from './pages/Customers';
 import { Invoices } from './pages/Invoices';
 import { NewInvoice } from './pages/NewInvoice';
+import { Quotes } from './pages/Quotes';
+import { NewQuote } from './pages/NewQuote';
+import { QuotePrint } from './pages/QuotePrint';
 import { Vendors } from './pages/Vendors';
 import { Bills } from './pages/Bills';
 import { NewBill } from './pages/NewBill';
+import { Expenses } from './pages/Expenses';
 import { Projects } from './pages/Projects';
 import { Payroll } from './pages/Payroll';
 import { BankAccounts } from './pages/BankAccounts';
@@ -72,9 +76,13 @@ function App() {
         <Route path="customers" element={<Customers />} />
         <Route path="invoices" element={<Invoices />} />
         <Route path="invoices/new" element={<NewInvoice />} />
+        <Route path="quotes" element={<Quotes />} />
+        <Route path="quotes/new" element={<NewQuote />} />
+        <Route path="quotes/:id/print" element={<QuotePrint />} />
         <Route path="vendors" element={<Vendors />} />
         <Route path="bills" element={<Bills />} />
         <Route path="bills/new" element={<NewBill />} />
+        <Route path="expenses" element={<Expenses />} />
         <Route path="banking" element={<BankAccounts />} />
         <Route path="banking/review" element={<BankFeedReview />} />
         <Route path="cards" element={<SpendCards />} />

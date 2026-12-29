@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, Loader2, Plus, X } from 'lucide-react';
 import { PageHeader, Card, StatusPill, TabBar } from '../components/ui';
-import { formatAmount } from '../lib/format';
+import { formatAmount, today } from '../lib/format';
 import { useAuth } from '../stores/authStore';
 import {
   useCompanies,
@@ -21,7 +21,6 @@ import {
   type Group,
 } from '../hooks/usePlanning';
 
-const today = () => new Date().toISOString().slice(0, 10);
 const yearStart = () => `${new Date().getFullYear()}-01-01`;
 
 export function Consolidation() {

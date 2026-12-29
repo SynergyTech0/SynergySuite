@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, CreditCard, Building2, RefreshCw, CheckCircle, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
+import { Plus, Upload, CreditCard, Building2, RefreshCw, CheckCircle, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
 import { useBankAccounts, useConnectBank, useSyncBank } from '../hooks/useBankAccounts';
 import { useBankTransactions } from '../hooks/useBankTransactions';
 import { useAccounts } from '../hooks/useAccounts';
 import { num } from '../hooks/useOrgList';
+import { ImportStatementForm } from '../components/forms/ImportStatementForm';
 
 const DEBT_TYPES = ['CREDIT_CARD', 'LINE_OF_CREDIT'];
 
@@ -18,6 +19,7 @@ export function BankAccounts() {
   const sync = useSyncBank();
 
   const [connectOpen, setConnectOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [glAccountId, setGlAccountId] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectMsg, setConnectMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -84,11 +86,19 @@ export function BankAccounts() {
           <h1 className="text-2xl font-bold text-gray-900">Bank Accounts</h1>
           <p className="text-gray-500 mt-1">Connect and manage your financial accounts</p>
         </div>
-        <button className="btn-primary" onClick={() => setConnectOpen((o) => !o)}>
-          <Plus className="w-4 h-4 mr-2" />
-          Connect Account
-        </button>
+        <div className="flex gap-2">
+          <button className="btn-secondary" onClick={() => setImportOpen(true)}>
+            <Upload className="w-4 h-4 mr-2" />
+            Import statement
+          </button>
+          <button className="btn-primary" onClick={() => setConnectOpen((o) => !o)}>
+            <Plus className="w-4 h-4 mr-2" />
+            Connect Account
+          </button>
+        </div>
       </div>
+
+      {importOpen && <ImportStatementForm onClose={() => setImportOpen(false)} />}
 
       {connectOpen && (
         <div className="card">

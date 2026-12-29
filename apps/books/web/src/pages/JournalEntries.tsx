@@ -1,14 +1,35 @@
 import { useState } from 'react';
-import { Plus, Search, Eye, Edit, CheckCircle, XCircle, RotateCcw, Loader2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Plus, Search, Eye, Send, CheckCircle, XCircle, RotateCcw, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useJournals, journalKind } from '../hooks/useJournals';
-import { formatMoney, formatDate } from '../lib/format';
+import { JournalForm } from '../components/forms/JournalForm';
+import { JournalView } from '../components/forms/JournalView';
+import { apiFetch } from '../lib/api';
+import { useAuth } from '../stores/authStore';
+import { formatMoney, formatDate, today } from '../lib/format';
 
 export function JournalEntries() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const journalsQ = useJournals({ search: searchQuery.trim() || undefined, status: statusFilter, take: 200 });
   const journalEntries = journalsQ.data?.items ?? [];
+  const [searchParams] = useSearchParams();
+  const [creating, setCreating] = useState(searchParams.get('new') === '1');
+  const [viewing, setViewing] = useState<string>();
+  const orgId = useAuth((s) => s.user?.organizationId);
+  const qc = useQueryClient();
+  const act = useMutation({
+    mutationFn: ({ id, action, body }: { id: string; action: 'post' | 'reverse'; body: object }) =>
+      apiFetch(`/organizations/${orgId}/journals/${id}/${action}`, { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['journals', orgId] }),
+    onError: (e) => window.alert((e as Error).message),
+  });
+  const reverse = (id: string, number: string) => {
+    const date = window.prompt(`Reverse ${number} on which date? (YYYY-MM-DD)`, today());
+    if (date) act.mutate({ id, action: 'reverse', body: { reversalDate: date } });
+  };
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -46,11 +67,13 @@ export function JournalEntries() {
           <h1 className="text-2xl font-bold text-gray-900">Journal Entries</h1>
           <p className="text-gray-500 mt-1">Record and manage general ledger entries</p>
         </div>
-        <button className="btn-primary">
+        <button className="btn-primary" onClick={() => setCreating(true)}>
           <Plus className="w-4 h-4 mr-2" />
           New Entry
         </button>
       </div>
+      {creating && <JournalForm onClose={() => setCreating(false)} />}
+      {viewing && <JournalView id={viewing} onClose={() => setViewing(undefined)} />}
 
       <div className="card">
         <div className="card-header">
@@ -131,16 +154,26 @@ export function JournalEntries() {
                   <td>{getStatusBadge(entry.status)}</td>
                   <td>
                     <div className="flex items-center gap-1">
-                      <button className="p-1.5 hover:bg-gray-100 rounded-lg" title="View">
+                      <button className="p-1.5 hover:bg-gray-100 rounded-lg" title="View" onClick={() => setViewing(entry.id)}>
                         <Eye className="w-4 h-4 text-gray-400" />
                       </button>
                       {entry.status === 'DRAFT' && (
-                        <button className="p-1.5 hover:bg-gray-100 rounded-lg" title="Edit">
-                          <Edit className="w-4 h-4 text-gray-400" />
+                        <button
+                          className="p-1.5 hover:bg-gray-100 rounded-lg"
+                          title="Post to the ledger"
+                          disabled={act.isPending}
+                          onClick={() => act.mutate({ id: entry.id, action: 'post', body: {} })}
+                        >
+                          <Send className="w-4 h-4 text-gray-400" />
                         </button>
                       )}
                       {entry.status === 'POSTED' && (
-                        <button className="p-1.5 hover:bg-gray-100 rounded-lg" title="Reverse">
+                        <button
+                          className="p-1.5 hover:bg-gray-100 rounded-lg"
+                          title="Reverse"
+                          disabled={act.isPending}
+                          onClick={() => reverse(entry.id, entry.entryNumber ?? entry.journalNumber)}
+                        >
                           <RotateCcw className="w-4 h-4 text-gray-400" />
                         </button>
                       )}

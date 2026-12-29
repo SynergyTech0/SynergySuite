@@ -7,6 +7,7 @@ export type Account = {
   id: string;
   accountNumber: string;
   name: string;
+  description?: string | null;
   accountType: string;
   accountSubtype?: string | null;
   normalBalance: string;
@@ -23,3 +24,11 @@ export function useAccounts() {
     enabled: !!orgId,
   });
 }
+
+export const isSpendAccount = (a: Account) =>
+  a.accountType === 'EXPENSE' || a.accountSubtype === 'FIXED_ASSET' || a.name === 'Prepaid Expenses';
+
+export const isMoneyAccount = (a: Account) =>
+  !!a.isBankAccount ||
+  (a.accountType === 'ASSET' && /cash|checking|savings|bank|undeposited/i.test(a.name)) ||
+  (a.accountType === 'LIABILITY' && /card|line of credit/i.test(a.name));

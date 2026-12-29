@@ -12,6 +12,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   // The web app and the API share one origin behind the suite gateway: the API lives under /api.
   app.setGlobalPrefix('api');
+  app.useBodyParser('json', { limit: '8mb' });
 
   app.useGlobalPipes(
     new ValidationPipe({

@@ -8,8 +8,10 @@ import {
   CreateBankTransactionDto,
   CategorizeTransactionDto,
   TransactionStatus,
+  ImportStatementDto,
 } from './dto/banking.dto';
 import { v4 as uuidv4 } from 'uuid';
+import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { JournalSource, JournalType } from '../journal/dto/journal.dto';
 
@@ -20,6 +22,8 @@ type MatchableTransaction = {
   transactionDate: Date;
   description: string | null;
 };
+
+const MATCH_WINDOW = 10 * 86_400_000;
 
 @Injectable()
 export class BankTransactionService {
@@ -45,7 +49,7 @@ export class BankTransactionService {
         amount: dto.amount,
         description: dto.description,
         reference: dto.reference,
-        status: TransactionStatus.PENDING,
+        status: 'UNMATCHED',
         categoryAccountId: dto.categoryAccountId,
         vendorId: dto.vendorId,
         customerId: dto.customerId,
@@ -62,6 +66,65 @@ export class BankTransactionService {
     });
 
     return transaction;
+  }
+
+  async importStatement(organizationId: string, dto: ImportStatementDto) {
+    await this.bankAccountService.findById(organizationId, dto.bankAccountId);
+
+    const seen = new Map<string, number>();
+    const prepared = dto.rows.map((row) => {
+      const date = new Date(row.date);
+      if (Number.isNaN(date.getTime())) throw new BadRequestException(`Bad date: ${row.date}`);
+      const cents = Math.round(row.amount * 100);
+      const description = row.description.trim() || '(no description)';
+      let externalId = row.externalId?.trim();
+      if (!externalId) {
+        const key = [date.toISOString().slice(0, 10), cents, description.toLowerCase(), row.reference?.trim() ?? ''].join('|');
+        const n = (seen.get(key) ?? 0) + 1;
+        seen.set(key, n);
+        externalId = `import:${createHash('sha1').update(`${key}|${n}`).digest('hex')}`;
+      }
+      return { date, cents, description, reference: row.reference?.trim() || undefined, externalId };
+    });
+
+    const existing = await this.prisma.bankTransaction.findMany({
+      where: { bankAccountId: dto.bankAccountId, externalId: { in: prepared.map((p) => p.externalId) } },
+      select: { externalId: true },
+    });
+    const have = new Set(existing.map((e) => e.externalId));
+    const fresh = prepared.filter((p) => !have.has(p.externalId) && p.cents !== 0);
+
+    const created: string[] = [];
+    for (const p of fresh) {
+      const id = uuidv4();
+      await this.prisma.bankTransaction.create({
+        data: {
+          id,
+          bankAccountId: dto.bankAccountId,
+          externalId: p.externalId,
+          transactionDate: p.date,
+          description: p.description,
+          originalDescription: p.description,
+          reference: p.reference,
+          amount: Math.abs(p.cents) / 100,
+          transactionType: p.cents > 0 ? 'CREDIT' : 'DEBIT',
+          status: 'UNMATCHED',
+          metadata: dto.source ? { importedFrom: dto.source } : undefined,
+        },
+      });
+      created.push(id);
+    }
+
+    if (created.length) await this.bankAccountService.updateBalance(dto.bankAccountId);
+    for (const transactionId of created) {
+      await this.classificationQueue.add('classify-transaction', { transactionId, organizationId }).catch(() => undefined);
+    }
+
+    return {
+      imported: created.length,
+      duplicates: prepared.filter((p) => have.has(p.externalId)).length,
+      skippedZero: prepared.filter((p) => p.cents === 0).length,
+    };
   }
 
   async findAll(
@@ -160,16 +223,17 @@ export class BankTransactionService {
 
   async matchToJournal(organizationId: string, id: string, journalId: string) {
     const transaction = await this.findById(organizationId, id);
-    const journal = await this.journalService.findById(organizationId, journalId);
+    if (transaction.matchedJournalId) throw new BadRequestException('This line is already in the ledger');
+    const candidate = (await this.candidates(organizationId, [transaction])).get(id)?.find((j) => j.id === journalId);
+    if (!candidate) {
+      throw new BadRequestException('That entry does not have the same amount on this bank account, or it is already matched');
+    }
 
-    await this.prisma.bankTransaction.update({
-      where: { id },
-      data: {
-        matchedJournalId: journalId,
-        status: TransactionStatus.CLEARED,
-      },
+    const { count } = await this.prisma.bankTransaction.updateMany({
+      where: { id, matchedJournalId: null },
+      data: { matchedJournalId: journalId, status: TransactionStatus.CLEARED, matchMethod: 'MANUAL' },
     });
-
+    if (!count) throw new BadRequestException('This line is already in the ledger');
     return this.findById(organizationId, id);
   }
 
@@ -188,46 +252,77 @@ export class BankTransactionService {
 
   async findPotentialMatches(organizationId: string, transactionId: string) {
     const transaction = await this.findById(organizationId, transactionId);
-    const amount = parseFloat(transaction.amount.toString());
-    const dateRange = 7; // days
+    const found = (await this.candidates(organizationId, [transaction])).get(transactionId) ?? [];
+    return found.map((j) => this.matchView(transaction, j));
+  }
 
-    const startDate = new Date(transaction.transactionDate);
-    startDate.setDate(startDate.getDate() - dateRange);
-    const endDate = new Date(transaction.transactionDate);
-    endDate.setDate(endDate.getDate() + dateRange);
+  async matchSuggestions(organizationId: string) {
+    const transactions = await this.prisma.bankTransaction.findMany({
+      where: { bankAccount: { organizationId }, status: 'UNMATCHED', matchedJournalId: null },
+      include: { bankAccount: { select: { accountId: true } } },
+      orderBy: { transactionDate: 'desc' },
+      take: 200,
+    });
+    const found = await this.candidates(organizationId, transactions);
+    const taken = new Set<string>();
+    const suggestions: Record<string, ReturnType<typeof this.matchView>> = {};
+    for (const t of transactions) {
+      const best = (found.get(t.id) ?? [])
+        .filter((j) => !taken.has(j.id))
+        .map((j) => this.matchView(t, j))
+        .sort((x, y) => y.matchScore - x.matchScore)[0];
+      if (best) {
+        taken.add(best.journalId);
+        suggestions[t.id] = best;
+      }
+    }
+    return suggestions;
+  }
 
-    // Find unmatched journal entries with similar amounts
-    const potentialMatches = await this.prisma.journal.findMany({
+  private async candidates(
+    organizationId: string,
+    transactions: (MatchableTransaction & { id: string; transactionType: string; bankAccount: { accountId: string } })[],
+  ) {
+    const result = new Map<string, MatchCandidateJournal[]>();
+    if (!transactions.length) return result;
+    const times = transactions.map((t) => t.transactionDate.getTime());
+    const journals = await this.prisma.journal.findMany({
       where: {
         organizationId,
         status: 'POSTED',
-        journalDate: { gte: startDate, lte: endDate },
-        lines: {
-          some: {
-            accountId: transaction.bankAccount.accountId,
-            OR: [
-              { debit: { gte: amount * 0.99, lte: amount * 1.01 } },
-              { credit: { gte: amount * 0.99, lte: amount * 1.01 } },
-            ],
-          },
-        },
+        isReversing: false,
+        reversedByJournalId: null,
+        matchedBankTransactions: { none: {} },
+        journalDate: { gte: new Date(Math.min(...times) - MATCH_WINDOW), lte: new Date(Math.max(...times) + MATCH_WINDOW) },
+        lines: { some: { accountId: { in: [...new Set(transactions.map((t) => t.bankAccount.accountId))] } } },
       },
-      include: {
-        lines: {
-          include: { account: { select: { id: true, accountNumber: true, name: true } } },
-        },
-      },
-      take: 10,
+      include: { lines: true },
     });
+    const cents = (v: Prisma.Decimal | number) => Math.round(Math.abs(Number(v)) * 100);
+    for (const t of transactions) {
+      const side = t.transactionType === 'CREDIT' ? 'debit' : 'credit';
+      result.set(
+        t.id,
+        journals.filter(
+          (j) =>
+            Math.abs(j.journalDate.getTime() - t.transactionDate.getTime()) <= MATCH_WINDOW &&
+            j.lines.some((l) => l.accountId === t.bankAccount.accountId && cents(l[side]) === cents(t.amount)),
+        ),
+      );
+    }
+    return result;
+  }
 
-    return potentialMatches.map((j) => ({
+  private matchView(transaction: MatchableTransaction, j: MatchCandidateJournal) {
+    return {
       journalId: j.id,
       entryNumber: j.journalNumber,
       date: j.journalDate,
+      reference: j.reference,
       description: j.description,
       amount: this.journalAmount(j),
       matchScore: this.calculateMatchScore(transaction, j),
-    }));
+    };
   }
 
   async getUncategorizedCount(organizationId: string, bankAccountId?: string) {

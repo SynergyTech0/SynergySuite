@@ -12,10 +12,8 @@ import {
   Settings,
   X,
   ChevronDown,
-  Package,
   Briefcase,
   Target,
-  Network,
 } from 'lucide-react';
 import { useState } from 'react';
 import clsx from 'clsx';
@@ -33,6 +31,7 @@ const navigation = [
     icon: Users,
     children: [
       { name: 'Customers', href: '/customers' },
+      { name: 'Quotes', href: '/quotes' },
       { name: 'Invoices', href: '/invoices' },
     ],
   },
@@ -42,6 +41,7 @@ const navigation = [
     children: [
       { name: 'Vendors', href: '/vendors' },
       { name: 'Bills', href: '/bills' },
+      { name: 'Expenses', href: '/expenses' },
     ],
   },
   {
@@ -52,20 +52,11 @@ const navigation = [
       { name: 'Spend Cards', href: '/cards' },
       { name: 'For Review', href: '/banking/review' },
       { name: 'Transactions', href: '/banking/transactions' },
-      { name: 'Print Checks', href: '/banking/print-checks' },
-      { name: 'Mobile Deposit', href: '/banking/mobile-deposit' },
-      { name: 'Direct Deposit', href: '/banking/direct-deposit' },
     ],
-  },
-  {
-    name: 'Inventory',
-    icon: Package,
-    children: [{ name: 'Bundles & Kits', href: '/inventory/bundles' }],
   },
   { name: 'Projects', href: '/projects', icon: Briefcase },
   { name: 'Reports', href: '/reports', icon: BarChart3 },
   { name: 'Budgets', href: '/budgets', icon: Target },
-  { name: 'Consolidation', href: '/consolidation', icon: Network },
   { name: 'Tax Classification', href: '/tax-classification', icon: Calculator },
   { name: 'Tax AI', href: '/tax-ai', icon: Sparkles },
   { name: 'Settings', href: '/settings', icon: Settings },
@@ -78,7 +69,6 @@ export function Layout() {
     'Receivables',
     'Payables',
     'Banking',
-    'Inventory',
   ]);
 
   const toggleExpanded = (name: string) => {

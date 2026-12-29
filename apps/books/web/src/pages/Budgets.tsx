@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { Loader2, Plus, Target, TrendingUp, Wallet, X, Trash2 } from 'lucide-react';
 import { PageHeader, StatGrid, StatCard, Card, StatusPill, TabBar } from '../components/ui';
-import { formatMoney } from '../lib/format';
+import { formatMoney, today } from '../lib/format';
 import { useAccounts } from '../hooks/useAccounts';
 import {
   useBudgetAction,
@@ -12,7 +12,6 @@ import {
   type Budget,
 } from '../hooks/usePlanning';
 
-const today = () => new Date().toISOString().slice(0, 10);
 const money = (n: number) => <span className="tabular-nums">{formatMoney(n)}</span>;
 /** Remounts the plan editor when the saved plan or status changes. */
 const planKey = (b: Budget) => `${b.id}:${b.status}:${JSON.stringify(b.lineItems.map((l) => [l.accountId, l.periodAmounts]))}`;

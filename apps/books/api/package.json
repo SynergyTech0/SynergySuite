@@ -53,6 +53,11 @@
     "typescript": "^5.3.3"
   },
   "description": "Synergy Books API: double-entry accounting (NestJS + Prisma)",
+  "jest": {
+    "preset": "ts-jest",
+    "rootDir": "src",
+    "testEnvironment": "node"
+  },
   "prisma": {
     "schema": "prisma/schema.prisma",
     "seed": "ts-node prisma/seed.ts"

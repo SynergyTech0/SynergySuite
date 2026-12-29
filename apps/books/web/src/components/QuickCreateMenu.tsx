@@ -7,36 +7,29 @@ import { useClickOutside } from '../hooks/useClickOutside';
 type Item = { name: string; href: string };
 type Column = { heading: string; items: Item[] };
 
-// QuickBooks' "+ New" is grouped by who/what the transaction is about.
-// Each item routes to the relevant workspace (create flows land here once pages are data-wired).
 const COLUMNS: Column[] = [
   {
     heading: 'Customers',
     items: [
-      { name: 'Invoice', href: '/invoices' },
+      { name: 'Invoice', href: '/invoices/new' },
       { name: 'Receive payment', href: '/invoices' },
-      { name: 'Estimate', href: '/customers' },
-      { name: 'Sales receipt', href: '/invoices' },
-      { name: 'Customer', href: '/customers' },
+      { name: 'Quote', href: '/quotes/new' },
+      { name: 'Customer', href: '/customers?new=1' },
     ],
   },
   {
     heading: 'Vendors',
     items: [
-      { name: 'Bill', href: '/bills' },
-      { name: 'Expense', href: '/bills' },
-      { name: 'Check', href: '/banking/print-checks' },
-      { name: 'Purchase order', href: '/bills' },
-      { name: 'Vendor', href: '/vendors' },
+      { name: 'Expense', href: '/expenses?new=1' },
+      { name: 'Bill', href: '/bills/new' },
+      { name: 'Vendor', href: '/vendors?new=1' },
     ],
   },
   {
     heading: 'Other',
     items: [
-      { name: 'Bank deposit', href: '/banking/mobile-deposit' },
-      { name: 'Transfer', href: '/banking/transactions' },
-      { name: 'Journal entry', href: '/journals' },
-      { name: 'Inventory bundle', href: '/inventory/bundles' },
+      { name: 'Journal entry', href: '/journals?new=1' },
+      { name: 'Account', href: '/accounts?new=1' },
     ],
   },
 ];

@@ -1,16 +1,54 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
-import { PrismaService } from '../../prisma/prisma.service';
-import { CreateEstimateDto } from './dto/create-estimate.dto';
+import { Prisma } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { v4 as uuidv4 } from 'uuid';
+import { addDays } from 'date-fns';
+import { PrismaService } from '../../prisma/prisma.service';
+import { InvoiceService } from '../customer/invoice.service';
+import { ConvertEstimateDto, CreateEstimateDto, QuoteDefaultsDto, UpdateEstimateStatusDto } from './dto/create-estimate.dto';
+import { mergeQuoteDefaults, QuoteDefaults } from './quote-defaults';
 
 @Injectable()
 export class EstimateService {
   private readonly logger = new Logger(EstimateService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly invoices: InvoiceService,
+  ) {}
 
-  async createEstimate(organizationId: string, dto: CreateEstimateDto) {
+  async getDefaults(organizationId: string): Promise<QuoteDefaults> {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { settings: true },
+    });
+    if (!org) throw new NotFoundException('Organization not found');
+    return mergeQuoteDefaults(org.settings);
+  }
+
+  async updateDefaults(organizationId: string, dto: QuoteDefaultsDto): Promise<QuoteDefaults> {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { settings: true },
+    });
+    if (!org) throw new NotFoundException('Organization not found');
+    const settings =
+      org.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? (org.settings as Record<string, unknown>)
+        : {};
+    const current = mergeQuoteDefaults(settings);
+    const next: QuoteDefaults = { ...current };
+    for (const [key, value] of Object.entries(dto)) {
+      if (value !== undefined && key in current) (next as Record<string, unknown>)[key] = value;
+    }
+    await this.prisma.organization.update({
+      where: { id: organizationId },
+      data: { settings: { ...settings, quoteDefaults: next } as Prisma.InputJsonObject },
+    });
+    return next;
+  }
+
+  async createEstimate(organizationId: string, dto: CreateEstimateDto, createdBy?: string) {
     const customer = await this.prisma.customer.findUnique({
       where: { id: dto.customerId },
     });
@@ -19,25 +57,28 @@ export class EstimateService {
       throw new NotFoundException(`Customer not found`);
     }
 
-    // Generate estimate number
-    const estimateCount = await this.prisma.estimate.count({
-      where: { organizationId },
-    });
-    const estimateNumber = `EST-${new Date().getFullYear()}-${String(estimateCount + 1).padStart(5, '0')}`;
+    const expiry = new Date(dto.expiryDate);
+    const issued = new Date(dto.estimateDate);
+    if (expiry < issued) throw new BadRequestException('Valid-through date is before the quote date.');
 
-    // Calculate totals
+    const estimateNumber = await this.nextEstimateNumber(organizationId, issued);
+
     let subtotal = new Decimal(0);
     const lineItems = dto.lineItems.map((item, index) => {
       const amount = new Decimal(item.quantity).times(new Decimal(item.unitPrice));
       subtotal = subtotal.plus(amount);
       return {
-        ...item,
+        description: item.description,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
         amount: amount.toNumber(),
         lineNumber: index + 1,
       };
     });
 
-    const tax = subtotal.times(new Decimal(0.1)); // 10% tax
+    if (subtotal.isNegative()) throw new BadRequestException('A quote total cannot be below zero.');
+
+    const tax = subtotal.times(new Decimal(dto.taxRate ?? 0).dividedBy(100)).toDecimalPlaces(2);
     const total = subtotal.plus(tax);
 
     const estimate = await this.prisma.estimate.create({
@@ -46,16 +87,17 @@ export class EstimateService {
         organizationId,
         customerId: dto.customerId,
         estimateNumber,
-        estimateDate: new Date(dto.estimateDate),
-        expiryDate: new Date(dto.expiryDate),
+        estimateDate: issued,
+        expiryDate: expiry,
         subject: dto.subject || '',
         description: dto.description,
         notes: dto.notes,
+        terms: dto.terms,
         currency: dto.currency || 'USD',
         subtotal: subtotal.toNumber(),
         tax: tax.toNumber(),
         total: total.toNumber(),
-        createdBy: 'system',
+        createdBy: createdBy || 'system',
         lineItems: {
           createMany: {
             data: lineItems,
@@ -63,7 +105,8 @@ export class EstimateService {
         },
       },
       include: {
-        lineItems: true,
+        lineItems: { orderBy: { lineNumber: 'asc' } },
+        customer: true,
       },
     });
 
@@ -75,7 +118,7 @@ export class EstimateService {
     const estimate = await this.prisma.estimate.findUnique({
       where: { id: estimateId },
       include: {
-        lineItems: true,
+        lineItems: { orderBy: { lineNumber: 'asc' } },
         customer: true,
       },
     });
@@ -95,86 +138,85 @@ export class EstimateService {
         ...(filters?.status && { status: filters.status as any }),
       },
       include: {
-        lineItems: true,
+        lineItems: { orderBy: { lineNumber: 'asc' } },
         customer: true,
       },
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  async convertToInvoice(organizationId: string, estimateId: string, invoiceDate?: Date) {
+  async convertToInvoice(organizationId: string, estimateId: string, dto: ConvertEstimateDto = {}) {
     const estimate = await this.getEstimate(organizationId, estimateId);
 
     if (estimate.status === 'CONVERTED') {
       throw new BadRequestException('Estimate already converted to invoice');
     }
+    if (estimate.status === 'REJECTED' || estimate.status === 'EXPIRED') {
+      throw new BadRequestException(`A ${estimate.status.toLowerCase()} quote cannot become an invoice.`);
+    }
 
-    // Create invoice
-    const invoiceCount = await this.prisma.invoice.count({
-      where: { organizationId },
+    const claimed = await this.prisma.estimate.updateMany({
+      where: { id: estimateId, organizationId, status: estimate.status },
+      data: { status: 'CONVERTED', convertedAt: new Date() },
     });
-    const invoiceNumber = `INV-${new Date().getFullYear()}-${String(invoiceCount + 1).padStart(5, '0')}`;
+    if (claimed.count !== 1) throw new BadRequestException('The quote changed while converting. Try again.');
 
-    const dueDate = new Date(invoiceDate || new Date());
-    dueDate.setDate(dueDate.getDate() + 30); // Net 30
+    const defaults = mergeQuoteDefaults(
+      (await this.prisma.organization.findUnique({ where: { id: organizationId }, select: { settings: true } }))?.settings,
+    );
+    const netDays = dto.netDays ?? defaults.netDays;
+    const invoiceDate = dto.invoiceDate ? new Date(dto.invoiceDate) : new Date();
+    const subtotal = new Decimal(estimate.subtotal);
+    const taxRate = subtotal.isZero() ? 0 : new Decimal(estimate.tax).dividedBy(subtotal).times(100).toDecimalPlaces(4).toNumber();
 
-    const invoice = await this.prisma.invoice.create({
-      data: {
-        organizationId,
+    try {
+      const invoice = await this.invoices.create(organizationId, {
         customerId: estimate.customerId,
-        invoiceNumber,
-        invoiceDate: invoiceDate || new Date(),
-        dueDate,
-        subtotal: estimate.subtotal,
-        taxAmount: estimate.tax,
-        totalAmount: estimate.total,
-        amountDue: estimate.total,
-        lineItems: {
-          createMany: {
-            data: estimate.lineItems.map((item) => ({
-              lineNumber: item.lineNumber,
-              description: item.description,
-              quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              amount: item.amount,
-              taxable: item.taxable,
-            })),
-          },
-        },
-      },
-      include: {
-        lineItems: true,
-      },
-    });
+        invoiceDate: invoiceDate.toISOString(),
+        dueDate: addDays(invoiceDate, netDays).toISOString(),
+        terms: netDays === 0 ? 'Due on receipt' : `Net ${netDays}`,
+        memo: `From quote ${estimate.estimateNumber}`,
+        lines: estimate.lineItems.map((item) => ({
+          description: item.description,
+          quantity: Number(item.quantity),
+          unitPrice: Number(item.unitPrice),
+          taxRate,
+        })),
+      });
 
-    // Update estimate as converted
-    await this.prisma.estimate.update({
-      where: { id: estimateId },
-      data: {
-        status: 'CONVERTED',
-        convertedToInvoiceId: invoice.id,
-        convertedAt: new Date(),
-      },
-    });
+      await this.prisma.estimate.update({
+        where: { id: estimateId },
+        data: { convertedToInvoiceId: invoice.id },
+      });
 
-    this.logger.log(`Estimate ${estimate.estimateNumber} converted to invoice ${invoiceNumber}`);
-    return invoice;
+      this.logger.log(`Estimate ${estimate.estimateNumber} converted to invoice ${invoice.invoiceNumber}`);
+      return invoice;
+    } catch (err) {
+      await this.prisma.estimate.update({
+        where: { id: estimateId },
+        data: { status: estimate.status, convertedAt: null },
+      });
+      throw err;
+    }
   }
 
-  async updateEstimateStatus(organizationId: string, estimateId: string, status: string) {
+  async updateEstimateStatus(organizationId: string, estimateId: string, dto: UpdateEstimateStatusDto) {
     const estimate = await this.getEstimate(organizationId, estimateId);
+    if (estimate.status === 'CONVERTED') {
+      throw new BadRequestException('This quote is already an invoice.');
+    }
+    const status = dto.status;
 
-    const updated = await this.prisma.estimate.update({
-      where: { id: estimateId },
+    return this.prisma.estimate.update({
+      where: { id: estimate.id },
       data: {
         status: status as any,
-        ...(status === 'SENT' && { sentAt: new Date() }),
+        ...(status === 'SENT' && !estimate.sentAt && { sentAt: new Date() }),
         ...(status === 'VIEWED' && { viewedAt: new Date() }),
+        ...(status === 'ACCEPTED' && { acceptedAt: new Date(), acceptedBy: dto.acceptedBy || null }),
       },
-      include: { lineItems: true, customer: true },
+      include: { lineItems: { orderBy: { lineNumber: 'asc' } }, customer: true },
     });
-
-    return updated;
   }
 
   async deleteEstimate(organizationId: string, estimateId: string) {
@@ -189,5 +231,16 @@ export class EstimateService {
     });
 
     this.logger.log(`Estimate ${estimate.estimateNumber} deleted`);
+  }
+
+  private async nextEstimateNumber(organizationId: string, issued: Date): Promise<string> {
+    const prefix = `Q-${issued.getFullYear()}-`;
+    const last = await this.prisma.estimate.findFirst({
+      where: { organizationId, estimateNumber: { startsWith: prefix } },
+      orderBy: { estimateNumber: 'desc' },
+      select: { estimateNumber: true },
+    });
+    const sequence = last ? parseInt(last.estimateNumber.slice(prefix.length), 10) + 1 : 1;
+    return `${prefix}${String(Number.isFinite(sequence) ? sequence : 1).padStart(5, '0')}`;
   }
 }

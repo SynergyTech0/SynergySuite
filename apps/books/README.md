@@ -13,9 +13,14 @@ transaction posts a balanced journal entry, and the reports read those entries.
   statements, a customer portal (`/api/portal/*`, signed links, no suite sign-in
   needed) and online payments through Stripe or Square.
 - **Purchases**: vendors, bills, vendor credits, purchase orders with receiving,
-  expenses, 1099 tracking, check printing.
-- **Banking**: bank accounts, statement import, reconciliation, rules and
-  AI-assisted categorization, card transactions.
+  1099 tracking, check printing.
+- **Expenses**: anyone can submit one with a photo or PDF receipt (up to 3 MB, kept in
+  the database). An admin or accountant approves it, which posts it to the ledger:
+  against the account that paid, or against 2150 Employee Reimbursements Payable when a
+  person paid. Paying people back is recorded in batches and posts one entry.
+- **Banking**: bank accounts, statement import, reconciliation, card transactions.
+  Lines wait in For review, where Books suggests a category or an entry already in the
+  ledger; nothing posts until a person adds or matches the line.
 - **Payroll and time**: employees, pay runs, timesheets, EFTPS deposit files.
 - **Inventory**: items, bundles, stock on hand.
 - **Fixed assets**: depreciation schedules.

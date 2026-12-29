@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Plus, Search, Mail, Phone, MoreVertical, FileText, Loader2 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { PartyForm } from '../components/forms/PartyForm';
+import { Plus, Search, Mail, Phone, FileText, Loader2 } from 'lucide-react';
 import { useVendors } from '../hooks/useParties';
 import { useBills } from '../hooks/useBills';
 import { num } from '../hooks/useOrgList';
@@ -7,6 +9,8 @@ import { formatMoney, initials } from '../lib/format';
 
 export function Vendors() {
   const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [adding, setAdding] = useState(searchParams.get('new') === '1');
   const vendorsQ = useVendors(search.trim() || undefined);
   const billsQ = useBills();
   const vendors = vendorsQ.data?.items ?? [];
@@ -25,11 +29,12 @@ export function Vendors() {
           <h1 className="text-2xl font-bold text-gray-900">Vendors</h1>
           <p className="text-gray-500 mt-1">Manage your vendor accounts and payments</p>
         </div>
-        <button className="btn-primary">
+        <button className="btn-primary" onClick={() => setAdding(true)}>
           <Plus className="w-4 h-4 mr-2" />
           Add Vendor
         </button>
       </div>
+      {adding && <PartyForm kind="vendor" onClose={() => setAdding(false)} />}
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="stat-card">
@@ -144,9 +149,9 @@ export function Vendors() {
                     </span>
                   </td>
                   <td>
-                    <button className="p-1.5 hover:bg-gray-100 rounded-lg">
-                      <MoreVertical className="w-4 h-4 text-gray-400" />
-                    </button>
+                    <Link to={`/bills/new?vendor=${vendor.id}`} className="btn-secondary text-xs py-1 px-2 whitespace-nowrap">
+                      New bill
+                    </Link>
                   </td>
                 </tr>
               ))}

@@ -1,10 +1,14 @@
 import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Search, DollarSign, Clock, CheckCircle, AlertCircle, FileCheck, Loader2 } from 'lucide-react';
 import { useBills } from '../hooks/useBills';
 import type { Bill } from '../hooks/useBills';
 import { num } from '../hooks/useOrgList';
 import { formatMoney, formatDate } from '../lib/format';
+import { apiFetch } from '../lib/api';
+import { useAuth } from '../stores/authStore';
+import { PayBillForm } from '../components/forms/PayBillForm';
 
 /** The status to show: an unpaid bill past its due date reads as overdue. */
 function displayStatus(bill: Bill, today: Date): string {
@@ -17,6 +21,16 @@ export function Bills() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const billsQ = useBills();
+  const [paying, setPaying] = useState<Bill | null>(null);
+  const orgId = useAuth((s) => s.user?.organizationId);
+  const qc = useQueryClient();
+  const approve = useMutation({
+    mutationFn: (id: string) => apiFetch(`/organizations/${orgId}/bills/${id}/approve`, { method: 'POST', body: '{}' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['bills', orgId] });
+      qc.invalidateQueries({ queryKey: ['journals', orgId] });
+    },
+  });
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const allBills = billsQ.data?.items ?? [];
@@ -121,6 +135,9 @@ export function Bills() {
         </div>
       </div>
 
+      {approve.isError && <p className="text-sm text-red-600">{(approve.error as Error).message}</p>}
+      {paying && <PayBillForm bill={paying} onClose={() => setPaying(null)} />}
+
       <div className="card">
         <div className="card-header">
           <div className="relative max-w-xs">
@@ -181,10 +198,22 @@ export function Bills() {
                   <td className="text-right font-mono">{formatMoney(num(bill.amountDue))}</td>
                   <td>{getStatusBadge(displayStatus(bill, today))}</td>
                   <td>
-                    <button className="btn-secondary text-xs py-1 px-2">
-                      <DollarSign className="w-3 h-3 mr-1" />
-                      Pay
-                    </button>
+                    {['DRAFT', 'PENDING_APPROVAL'].includes(bill.status) && (
+                      <button
+                        className="btn-secondary text-xs py-1 px-2"
+                        disabled={approve.isPending}
+                        onClick={() => approve.mutate(bill.id)}
+                      >
+                        <FileCheck className="w-3 h-3 mr-1" />
+                        Approve
+                      </button>
+                    )}
+                    {['APPROVED', 'PARTIAL', 'OVERDUE'].includes(bill.status) && num(bill.amountDue) > 0 && (
+                      <button className="btn-secondary text-xs py-1 px-2" onClick={() => setPaying(bill)}>
+                        <DollarSign className="w-3 h-3 mr-1" />
+                        Record payment
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
