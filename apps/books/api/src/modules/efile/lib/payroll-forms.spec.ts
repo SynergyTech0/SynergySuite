@@ -1,0 +1,195 @@
+import { checkEfw2, writeEfw2, type Efw2Employee, type Efw2Employer } from './efw2';
+import { buildForm940 } from './form-940';
+import { buildForm941 } from './form-941';
+import { nc3Record } from './nc3';
+import { rulesFor } from './rules';
+import { buildW2s, type PayStatement } from './w2';
+
+const rules = rulesFor(2026);
+const stub = (id: string, payDate: string, gross: number, over: Partial<PayStatement> = {}): PayStatement => ({
+  id,
+  imported: false,
+  employeeId: 'e1',
+  payDate,
+  gross,
+  federalWages: gross,
+  socialSecurityWages: gross,
+  medicareWages: gross,
+  federalTax: Math.round(gross * 0.1),
+  socialSecurityTax: Math.round(gross * 0.062),
+  medicareTax: Math.round(gross * 0.0145),
+  additionalMedicareTax: 0,
+  state: 'NC',
+  stateWages: gross,
+  stateTax: Math.round(gross * 0.04),
+  retirement401k: 0,
+  healthCoverageCost: null,
+  ...over,
+});
+
+const employer: Efw2Employer = {
+  ein: '12-3456789',
+  name: 'Sample Co',
+  address: { line1: '1 Main St', city: 'Raleigh', state: 'NC', zip: '27601' },
+  contact: { name: 'Pat Doe', phone: '919-555-0100', email: 'pat@example.com' },
+  closedThisYear: false,
+  bsoUserId: 'ABCD1234',
+  ncWithholdingAccount: '600000000',
+};
+const person = (statements: PayStatement[], over: Partial<Efw2Employee> = {}): Efw2Employee => ({
+  ssn: '123-45-6789',
+  firstName: 'Ana',
+  lastName: 'Lee',
+  address: { line1: '2 Elm St', city: 'Durham', state: 'NC', zip: '27701-1234' },
+  retirementPlan: false,
+  w2: buildW2s(statements, rules)[0],
+  ...over,
+});
+
+describe('W-2 and the Social Security file', () => {
+  it('stops Social Security wages at $184,500', () => {
+    const [w2] = buildW2s([stub('a', '2026-03-01', 15_000_000), stub('b', '2026-06-01', 5_000_000, { socialSecurityTax: 213_900 })], rules);
+    expect(w2.boxes.socialSecurityWages.cents).toBe(18_450_000);
+    expect(w2.boxes.socialSecurityTax.cents).toBe(1_143_900);
+    expect(w2.boxes.medicareWages.cents).toBe(20_000_000);
+    expect(w2.problems).toEqual([]);
+  });
+
+  it('flags withholding that does not match the wages', () => {
+    const [w2] = buildW2s([stub('a', '2026-03-01', 100_000, { socialSecurityTax: 1 })], rules);
+    expect(w2.problems[0]).toContain('6.2%');
+  });
+
+  it('leaves a box empty when a paycheck lacks the figure', () => {
+    const [w2] = buildW2s([stub('a', '2026-03-01', 100_000, { federalWages: null })], rules);
+    expect(w2.boxes.wages.cents).toBeNull();
+    expect(checkEfw2(employer, [person([stub('a', '2026-03-01', 100_000, { federalWages: null })])])[0]).toContain('Federal wages is missing');
+  });
+
+  it('writes 512-character records at the published positions', () => {
+    const file = writeEfw2(employer, [person([stub('a', '2026-03-27', 400_000), stub('b', '2026-04-10', 400_000)])], { withStates: true });
+    const lines = file.split('\r\n');
+    expect(lines.pop()).toBe('');
+    expect(lines.map((l) => l.slice(0, 2))).toEqual(['RA', 'RE', 'RW', 'RS', 'RT', 'RF']);
+    expect(lines.every((l) => l.length === 512)).toBe(true);
+    const at = (line: number, from: number, to: number): string => lines[line].slice(from - 1, to);
+    expect(at(0, 3, 11)).toBe('123456789');
+    expect(at(0, 12, 19)).toBe('ABCD1234');
+    expect(at(0, 36, 37)).toBe('98');
+    expect(at(0, 446, 485).trim()).toBe('pat@example.com');
+    expect(at(0, 500, 500)).toBe('L');
+    expect(at(1, 3, 6)).toBe('2026');
+    expect(at(1, 219, 219)).toBe('R');
+    expect(at(2, 3, 11)).toBe('123456789');
+    expect(at(2, 188, 198)).toBe('00000800000');
+    expect(at(2, 199, 209)).toBe('00000080000');
+    expect(at(2, 221, 231)).toBe('00000049600');
+    expect(at(2, 243, 253)).toBe('00000011600');
+    expect(at(2, 265, 275)).toBe(' '.repeat(11));
+    expect(at(3, 3, 4)).toBe('37');
+    expect(at(3, 248, 267)).toBe('600000000           ');
+    expect(at(3, 276, 286)).toBe('00000800000');
+    expect(at(3, 287, 297)).toBe('00000032000');
+    expect(at(4, 3, 9)).toBe('0000001');
+    expect(at(4, 10, 24)).toBe('000000000800000');
+    expect(at(4, 85, 99)).toBe('000000000011600');
+    expect(at(5, 8, 16)).toBe('000000001');
+  });
+
+  it('will not write the file with a bad or repeated Social Security number', () => {
+    const p = person([stub('a', '2026-03-27', 400_000)]);
+    expect(() => writeEfw2(employer, [{ ...p, ssn: '900-12-3456' }], { withStates: false })).toThrow('starts with those digits');
+    expect(() => writeEfw2(employer, [p, p], { withStates: false })).toThrow('same Social Security number');
+  });
+});
+
+describe('Form 941', () => {
+  const statements = [stub('a', '2026-04-10', 1_000_033), stub('b', '2026-04-24', 1_000_033), stub('c', '2026-05-08', 1_000_033), stub('q1', '2026-03-27', 9_999)];
+  const base = { statements, deposits: [], lookbackTax: 0, priorQuarterTax: 500_000, activeOnThe12th: 1 };
+
+  it('works the lines and ties the payday liabilities to line 12', () => {
+    const f = buildForm941(base, 2, rules);
+    expect(f.lines['2'].cents).toBe(3_000_099);
+    expect(f.lines['5a-tax'].cents).toBe(372_012);
+    expect(f.lines['5c-tax'].cents).toBe(87_003);
+    expect(f.lines['5e'].cents).toBe(459_015);
+    expect(f.lines['3'].cents).toBe(300_009);
+    expect(f.lines['7'].cents).toBe(3 * (62_002 + 14_500) - (186_006 + 43_502));
+    expect(f.lines['12'].cents).toBe(759_024 + (f.lines['7'].cents as number));
+    expect(f.liabilities.reduce((t, l) => t + l.cents, 0)).toBe(f.lines['12'].cents);
+    expect(f.months.reduce((a, b) => a + b, 0)).toBe(f.lines['12'].cents);
+    expect(f.months[2]).toBe(0);
+    expect(f.schedule).toBe('monthly');
+    expect(f.lines['14'].cents).toBe(f.lines['12'].cents);
+    expect(f.dueDate).toBe('2026-07-31');
+  });
+
+  it('does not say what is owed when the deposits are unknown', () => {
+    const f = buildForm941({ ...base, deposits: null }, 2, rules);
+    expect(f.lines['12'].cents).not.toBeNull();
+    expect(f.lines['14'].cents).toBeNull();
+    expect(f.lines['14'].missing[0]).toContain('deposits');
+  });
+
+  it('adds the extra Medicare tax above $200,000 only', () => {
+    const f = buildForm941({ ...base, statements: [stub('x', '2026-04-10', 19_000_000), stub('y', '2026-05-10', 2_000_000)] }, 2, rules);
+    expect(f.lines['5d'].cents).toBe(1_000_000);
+    expect(f.lines['5d-tax'].cents).toBe(9_000);
+  });
+});
+
+describe('Form 940', () => {
+  const statements = [stub('a', '2026-03-27', 500_000), stub('b', '2026-04-10', 500_000), stub('c', '2026-04-10', 300_000, { employeeId: 'e2' })];
+
+  it('taxes the first $7,000 per person at 0.6%', () => {
+    const f = buildForm940({ statements, exempt: [], deposits: [], stateUnemployment: 'paid-in-full-on-time' }, rules);
+    expect(f.lines['3'].cents).toBe(1_300_000);
+    expect(f.lines['5'].cents).toBe(300_000);
+    expect(f.lines['7'].cents).toBe(1_000_000);
+    expect(f.lines['12'].cents).toBe(6_000);
+    expect(f.quarters).toBeNull();
+  });
+
+  it('stays open until the state unemployment question is answered', () => {
+    const f = buildForm940({ statements, exempt: [], deposits: [], stateUnemployment: 'unknown' }, rules);
+    expect(f.lines['8'].cents).toBe(6_000);
+    expect(f.lines['12'].cents).toBeNull();
+  });
+
+  it('splits by quarter when the tax is over $500', () => {
+    const many = Array.from({ length: 13 }, (_, i) => stub(`m${i}`, i < 6 ? '2026-02-01' : '2026-08-01', 700_000, { employeeId: `m${i}` }));
+    const f = buildForm940({ statements: many, exempt: [], deposits: [], stateUnemployment: 'paid-in-full-on-time' }, rules);
+    expect(f.lines['12'].cents).toBe(54_600);
+    expect(f.quarters).toEqual([25_200, 0, 29_400, 0]);
+  });
+
+  it('leaves California credit reduction open', () => {
+    const f = buildForm940({ statements: [stub('a', '2026-03-27', 500_000, { state: 'CA' })], exempt: [], deposits: [], stateUnemployment: 'paid-in-full-on-time' }, rules);
+    expect(f.lines['11'].cents).toBeNull();
+  });
+});
+
+describe('NC-3', () => {
+  const base = {
+    year: 2026,
+    account: '600000000',
+    ein: '12-3456789',
+    name: 'Sample Co',
+    address: { line1: '1 Main St', city: 'Raleigh', state: 'NC', zip: '27601' },
+    months: [0, 0, 16_000, 16_000, 0, 0, 0, 0, 0, 0, 0, 0],
+    reportedPayments: 32_000,
+    withheldOnW2s: 32_000,
+    withheldOn1099s: 0,
+  };
+  it('fits the state layout', () => {
+    const r = nc3Record(base);
+    expect(r).toHaveLength(512);
+    expect(r.slice(0, 26)).toBe('NC32026600000000123456789F');
+    expect(r.slice(221, 243)).toBe('0000001600000000016000');
+    expect(r.slice(342, 353)).toBe('00000032000');
+    expect(r.slice(502)).toBe(' '.repeat(10));
+  });
+  it('stops when the months and W-2s disagree', () => {
+    expect(() => nc3Record({ ...base, withheldOnW2s: 31_999 })).toThrow('do not add up');
+  });
+});
