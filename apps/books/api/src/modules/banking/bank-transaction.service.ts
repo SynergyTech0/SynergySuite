@@ -16,6 +16,7 @@ import { Prisma } from '@prisma/client';
 import { JournalSource, JournalType } from '../journal/dto/journal.dto';
 import { CATEGORIES, accountFor } from './bank-categories';
 import { vendorKey } from './bank-text';
+import { isHomeShare, partText, readHomeOffice, readSplit, totalCents, withSplit, type LineSplit } from './bank-split';
 
 type MatchCandidateJournal = Prisma.JournalGetPayload<{ include: { lines: true } }>;
 
@@ -26,6 +27,8 @@ type MatchableTransaction = {
 };
 
 const MATCH_WINDOW = 10 * 86_400_000;
+
+type Choice = Pick<CategorizeTransactionDto, 'accountId' | 'parts' | 'whole'>;
 
 @Injectable()
 export class BankTransactionService {
@@ -206,18 +209,23 @@ export class BankTransactionService {
       throw new BadRequestException('This line was just added by someone else');
     }
 
-    const account = await this.prisma.account.findFirst({ where: { id: dto.accountId, organizationId, isActive: true } });
-    if (!account) throw new BadRequestException('Pick an active account');
-    if (dto.accountId === transaction.bankAccount.accountId) {
+    const split = await this.splitFor(organizationId, transaction, dto);
+    const wanted = split ? split.parts.map((p) => p.accountId) : [dto.accountId];
+    const accounts = await this.prisma.account.findMany({ where: { id: { in: wanted }, organizationId, isActive: true } });
+    const chosen = wanted.map((accountId) => accounts.find((a) => a.id === accountId));
+    if (chosen.some((a) => !a)) throw new BadRequestException(split ? 'Pick an active account for each part' : 'Pick an active account');
+    if (wanted.includes(transaction.bankAccount.accountId)) {
       throw new BadRequestException('That is this bank account itself, so the entry would cancel out. Pick where the money went or came from');
     }
+    const main = chosen.find((a) => a!.accountType === 'EXPENSE' || a!.accountType === 'REVENUE') ?? chosen[0]!;
 
     const { count } = await this.prisma.bankTransaction.updateMany({
       where: { id, matchedJournalId: transaction.matchedJournalId, status: transaction.status },
       data: {
         ...(!transaction.matchedJournalId && { status: TransactionStatus.CLEARED }),
-        categoryAccountId: dto.accountId,
-        category: account.name,
+        categoryAccountId: main.id,
+        category: main.name,
+        ...((split || readSplit(transaction.metadata)) && { metadata: withSplit(transaction.metadata, split) as Prisma.InputJsonObject }),
         merchantName: transaction.merchantName ?? vendorKey(transaction.description ?? ''),
         vendorId: dto.vendorId,
         customerId: dto.customerId,
@@ -232,7 +240,12 @@ export class BankTransactionService {
       } catch (e) {
         await this.prisma.bankTransaction.update({
           where: { id },
-          data: { status: transaction.status, categoryAccountId: transaction.categoryAccountId, category: transaction.category },
+          data: {
+            status: transaction.status,
+            categoryAccountId: transaction.categoryAccountId,
+            category: transaction.category,
+            metadata: transaction.metadata ?? Prisma.DbNull,
+          },
         });
         throw e;
       }
@@ -246,7 +259,29 @@ export class BankTransactionService {
     return this.findById(organizationId, id);
   }
 
-  async confirm(organizationId: string, items: { id: string; accountId: string }[]) {
+  private async splitFor(
+    organizationId: string,
+    line: { amount: Prisma.Decimal; matchedJournalId: string | null; categoryAccountId: string | null; metadata: unknown },
+    choice: Choice,
+  ): Promise<LineSplit | null> {
+    const cents = Math.round(Number(line.amount) * 100);
+    const stored = readSplit(line.metadata);
+    if (line.matchedJournalId && (choice.parts || stored)) throw new BadRequestException('This line is already in the ledger, so undo it first');
+    if (!choice.parts) {
+      if (!stored || choice.whole || choice.accountId !== line.categoryAccountId) return null;
+      if (totalCents(stored.parts) !== cents) throw new BadRequestException('The amount of this line has changed, so press Update and check it again');
+      return stored;
+    }
+    const parts = choice.parts.map((p) => ({ accountId: p.accountId, cents: Math.round(p.amount * 100), ...(p.note?.trim() && { note: p.note.trim() }) }));
+    if (new Set(parts.map((p) => p.accountId)).size !== parts.length) throw new BadRequestException('Use each account once');
+    const off = cents - totalCents(parts);
+    if (off) throw new BadRequestException(`The parts are $${(Math.abs(off) / 100).toFixed(2)} ${off > 0 ? 'less' : 'more'} than the line`);
+    const org = await this.prisma.organization.findUnique({ where: { id: organizationId }, select: { settings: true } });
+    const office = readHomeOffice(org?.settings);
+    return { parts, ...(isHomeShare(parts, office) && { homeOffice: { officeSqFt: office!.officeSqFt, homeSqFt: office!.homeSqFt } }) };
+  }
+
+  async confirm(organizationId: string, items: (Choice & { id: string })[]) {
     const lines = await this.prisma.bankTransaction.findMany({
       where: { id: { in: items.map((i) => i.id) }, bankAccount: { organizationId } },
       include: { bankAccount: { select: { accountId: true } } },
@@ -255,13 +290,13 @@ export class BankTransactionService {
     const byId = new Map(lines.map((l) => [l.id, l]));
     const skipped: { id: string; reason: string }[] = [];
     let added = 0;
-    for (const { id, accountId } of items) {
+    for (const { id, ...choice } of items) {
       const line = byId.get(id);
       if (!line || line.status !== 'UNMATCHED' || line.matchedJournalId) skipped.push({ id, reason: 'No longer in review' });
       else if (inLedger.get(id)?.length) skipped.push({ id, reason: 'It may already be in the ledger, so match it or add it by itself' });
       else {
         try {
-          await this.categorize(organizationId, id, { accountId }, true);
+          await this.categorize(organizationId, id, choice, true);
           added++;
         } catch (e) {
           skipped.push({ id, reason: e instanceof HttpException ? e.message : 'It could not be added, so try it again' });
@@ -302,7 +337,7 @@ export class BankTransactionService {
     if (line.matchMethod || entry.sourceType !== 'BANK_FEED' || entry._count.matchedBankTransactions !== 1) return 'It was matched to an entry made elsewhere';
     if (entry.status !== 'POSTED' || entry.reversedByJournalId) return 'Its entry was already reversed or voided';
 
-    const metadata = line.metadata && typeof line.metadata === 'object' && !Array.isArray(line.metadata) ? { ...(line.metadata as Prisma.JsonObject) } : {};
+    const metadata = withSplit(line.metadata, null) as Prisma.JsonObject;
     delete metadata.suggestion;
     const { count } = await this.prisma.bankTransaction.updateMany({
       where: { id, status: line.status, matchedJournalId: entry.id },
@@ -345,7 +380,12 @@ export class BankTransactionService {
 
     const { count } = await this.prisma.bankTransaction.updateMany({
       where: { id, matchedJournalId: null },
-      data: { matchedJournalId: journalId, status: TransactionStatus.CLEARED, matchMethod: 'MANUAL' },
+      data: {
+        matchedJournalId: journalId,
+        status: TransactionStatus.CLEARED,
+        matchMethod: 'MANUAL',
+        ...(readSplit(transaction.metadata) && { metadata: withSplit(transaction.metadata, null) as Prisma.InputJsonObject }),
+      },
     });
     if (!count) throw new BadRequestException('This line is already in the ledger');
     return this.findById(organizationId, id);
@@ -358,6 +398,7 @@ export class BankTransactionService {
       where: { id },
       data: {
         status: TransactionStatus.EXCLUDED,
+        ...(readSplit(transaction.metadata) && { metadata: withSplit(transaction.metadata, null) as Prisma.InputJsonObject }),
         merchantName: transaction.merchantName ?? vendorKey(transaction.description ?? ''),
       },
     });
@@ -467,16 +508,21 @@ export class BankTransactionService {
     const lineDescription = transaction.description ?? undefined;
     // Money out of the bank (DEBIT): debit the category account, credit the bank GL account.
     // Money into the bank: debit the bank GL account, credit the category account.
-    const split = await this.payoutFees(organizationId, transaction);
-    const lines = transaction.transactionType === 'DEBIT'
+    const split = readSplit(transaction.metadata);
+    const fees = split ? null : await this.payoutFees(organizationId, transaction);
+    const spent = transaction.transactionType === 'DEBIT';
+    const accounts = split
+      ? split.parts.map((p, i) => ({ accountId: p.accountId, amount: p.cents / 100, description: partText(transaction.description ?? 'Bank transaction', split, i) }))
+      : [{ accountId: transaction.categoryAccountId, amount: fees ? fees.gross : amount, description: lineDescription }];
+    const lines = spent
       ? [
-          { accountId: transaction.categoryAccountId, debit: amount, description: lineDescription },
+          ...accounts.map(({ amount: debit, ...line }) => ({ ...line, debit })),
           { accountId: bankAccount.accountId, credit: amount, description: lineDescription },
         ]
       : [
           { accountId: bankAccount.accountId, debit: amount, description: lineDescription },
-          ...(split ? [{ accountId: split.accountId, debit: split.fees, description: 'Card processing fees' }] : []),
-          { accountId: transaction.categoryAccountId, credit: split ? split.gross : amount, description: lineDescription },
+          ...(fees ? [{ accountId: fees.accountId, debit: fees.fees, description: 'Card processing fees' }] : []),
+          ...accounts.map(({ amount: credit, ...line }) => ({ ...line, credit })),
         ];
 
     const entry = {

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, type EfileFiling } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { readSplit } from '../banking/bank-split';
 import { vendorKey } from '../banking/bank-text';
 import { toStatement } from '../payroll/lib/statement';
 import { PrismaPayrollStore } from '../payroll/payroll.store';
@@ -71,6 +72,10 @@ export class PrismaEfileStore implements EfileStore {
       }),
     ]);
     const paidFrom = expenses.map((e) => e.detail?.paidFromAccountId).filter((id): id is string => !!id);
+    const splits = new Map(bankLines.map((t) => [t.id, readSplit(t.metadata)?.parts]));
+    const splitAccounts = [...splits.values()].flatMap((parts) => (parts ?? []).map((p) => p.accountId));
+    const expenseAccounts = new Set(splitAccounts.length ? (await this.prisma.account.findMany({ where: { organizationId: org, id: { in: splitAccounts }, accountType: 'EXPENSE' }, select: { id: true } })).map((a) => a.id) : []);
+    const companyPaid = (t: { id: string; amount: Prisma.Decimal }) => splits.get(t.id)?.filter((p) => expenseAccounts.has(p.accountId)).reduce((sum, p) => sum + p.cents, 0) ?? Math.abs(cents(t.amount));
     const cards = new Set((await this.prisma.account.findMany({ where: { organizationId: org, id: { in: paidFrom }, accountType: 'LIABILITY' }, select: { id: true } })).map((a) => a.id));
     return [
       ...bills.map((p): VendorPaymentRow => ({ kind: 'bill-payment', id: p.id, vendorId: p.bill.vendorId, merchant: '', date: day(p.paymentDate ?? p.createdAt), cents: cents(p.amount), method: p.paymentMethod, fromCardAccount: false, label: `Bill ${p.bill.billNumber}` })),
@@ -86,13 +91,13 @@ export class PrismaEfileStore implements EfileStore {
         fromCardAccount: cards.has(e.detail?.paidFromAccountId ?? ''),
         label: `${e.expenseNumber} ${e.description}`,
       })),
-      ...bankLines.map((t): VendorPaymentRow => ({
+      ...bankLines.filter((t) => companyPaid(t) > 0).map((t): VendorPaymentRow => ({
         kind: 'bank-line',
         id: t.id,
         vendorId: t.vendorId,
         merchant: t.merchantName ?? vendorKey(t.description ?? '') ?? t.description ?? 'No description',
         date: day(t.transactionDate),
-        cents: Math.abs(cents(t.amount)),
+        cents: companyPaid(t),
         method: t.originalDescription ?? t.description,
         fromCardAccount: t.bankAccount.accountType === 'CREDIT_CARD',
         label: t.description ?? '',
