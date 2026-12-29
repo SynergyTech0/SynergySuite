@@ -27,6 +27,7 @@ type MatchableTransaction = {
 };
 
 const MATCH_WINDOW = 10 * 86_400_000;
+const IMPORT_BATCH = 100;
 
 type Choice = Pick<CategorizeTransactionDto, 'accountId' | 'parts' | 'whole'>;
 
@@ -113,11 +114,15 @@ export class BankTransactionService {
       status: 'UNMATCHED' as const,
       metadata: dto.source ? { importedFrom: dto.source } : undefined,
     }));
-    if (lines.length) {
-      await this.prisma.$transaction(async (tx) => {
-        await tx.bankTransaction.createMany({ data: lines });
-        await this.bankAccountService.applyLines(tx, dto.bankAccountId, lines);
-      });
+    for (let at = 0; at < lines.length; at += IMPORT_BATCH) {
+      const batch = lines.slice(at, at + IMPORT_BATCH);
+      await this.prisma.$transaction(
+        async (tx) => {
+          await tx.bankTransaction.createMany({ data: batch });
+          await this.bankAccountService.applyLines(tx, dto.bankAccountId, batch);
+        },
+        { maxWait: 15_000, timeout: 60_000 },
+      );
     }
     const created = lines.map((l) => l.id);
 

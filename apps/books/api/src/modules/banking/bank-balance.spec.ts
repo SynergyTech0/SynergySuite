@@ -73,6 +73,14 @@ describe('bank balance', () => {
     expect(t.balance()).toBe(5799.6);
   });
 
+  it('counts every line of a long statement', async () => {
+    const t = setup({ currentBalance: 100 });
+    const long = Array.from({ length: 250 }, (_, i) => ({ date: '2026-07-01', amount: i % 2 ? -1.01 : 2.02, description: `Row ${i}` }));
+    expect((await t.service.importStatement('org1', { bankAccountId: 'b1', rows: long })).imported).toBe(250);
+    expect(t.lines).toHaveLength(250);
+    expect(t.balance()).toBe(226.25);
+  });
+
   it('keeps the balance the bank reported on a linked account', async () => {
     const t = setup({ currentBalance: 0.52, plaidAccessToken: 'fca_1' });
     await t.service.importStatement('org1', { bankAccountId: 'b1', rows });
