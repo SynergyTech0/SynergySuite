@@ -135,10 +135,15 @@ amount, day, vendor, order number and card; a match is "sure" or "likely", and n
 an admin or accountant says so. Attaching never changes the ledger. "No receipt" lists money that left
 the bank with nothing behind it. A company purchase paid some other way becomes an expense.
 
-Receipts get in two ways:
+Receipts get in three ways:
 
 - `POST /api/organizations/:id/receipts/import` takes ones gathered elsewhere. Sending the same one twice
   adds it once.
+- `POST /api/svc/receipts` with `BOOKS_SVC_TOKEN` takes mail that another program picked out of a mailbox, so
+  Books needs no key to it. Send `organizationId`, `mailbox` and up to 25 `items` (`messageId`, `from`,
+  `fromName`, `subject`, `text`, `receivedAt`, `files` with `fileName` and `base64`, and `skipped` names).
+  Books applies the same rules as below and keeps only receipts and bills. `"done": true` on the last call
+  shows on the page when the mailbox was last checked.
 - One Microsoft 365 mailbox, read every hour. It is off until `BOOKS_RECEIPTS_COMPANY`,
   `BOOKS_RECEIPTS_MAILBOX`, `BOOKS_RECEIPTS_TENANT_ID`, `BOOKS_RECEIPTS_CLIENT_ID` and
   `BOOKS_RECEIPTS_CLIENT_SECRET` are all set. Limit the app to that one mailbox with role based access control for applications in

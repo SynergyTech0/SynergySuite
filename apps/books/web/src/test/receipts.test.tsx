@@ -119,4 +119,14 @@ describe('Receipts', () => {
     expect(await screen.findByText('Zelle payment to Ana')).toBeInTheDocument();
     expect(screen.getByText('Paid to a person: add what it was for')).toBeInTheDocument();
   });
+
+  it('says where new receipts come from and when that last ran', async () => {
+    const feed = (checkedAt: string) => ({ [`${O}/receipts`]: { items: [], counts, mailbox: null, feed: { mailbox: 'books@acme.example', checkedAt } } });
+    serve(feed(new Date().toISOString()));
+    renderWithProviders(<Receipts />);
+    expect((await screen.findByText(/New receipts come from books@acme.example/)).className).toContain('text-gray-500');
+    serve(feed('2026-01-01T00:00:00Z'));
+    renderWithProviders(<Receipts />);
+    await waitFor(() => expect(screen.getAllByText(/Last checked/).some((e) => e.className.includes('text-amber-700'))).toBe(true));
+  });
 });
