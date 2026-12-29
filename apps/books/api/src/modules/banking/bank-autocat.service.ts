@@ -272,7 +272,9 @@ export class BankAutoCategorizeService {
     const mixed = past.some((id) => id !== past[0]);
     const known = CATEGORIES.find((c) => c.key === suggestCategory(line.description, line.direction));
     const agrees = !!known && isSureCategory(known.key) && accountFor(known, chart)?.id === account.id;
-    const sure = !mixed && (agrees || past.length >= history.after) ? 'high' : 'medium';
+    const hold = holdReason(line.description, line.direction);
+    const check = hold === 'health' || (hold === 'personal' && account.accountType !== 'EQUITY');
+    const sure = !mixed && !check && (agrees || past.length >= history.after) ? 'high' : 'medium';
     const why = mixed ? 'mixed' : isPayout(line.description, line.direction) ? 'payout' : undefined;
     return { account, suggestion: { by: 'you', sure, ...(why && { why: why as Suggestion['why'] }) } };
   }

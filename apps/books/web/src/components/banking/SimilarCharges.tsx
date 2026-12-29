@@ -124,8 +124,8 @@ export function SimilarCharges({
             <li key={m.key} className="px-4 py-3 border-b border-gray-100 last:border-0">
               <p className="text-sm font-medium text-gray-900">{m.name}</p>
               <p className="text-xs text-amber-700">
-                Your picks differ ({m.choices.map((c) => `${c.count} ${c.account ? c.account.name : 'left out'}`).join(', ')}), so pick each of
-                these {plural(m.count, 'line')} below
+                Your picks differ ({m.choices.map((c) => `${c.count} ${c.account ? c.account.name : 'left out'}`).join(', ')}), so pick{' '}
+                {m.count === 1 ? 'this line' : `each of these ${m.count} lines`} below
               </p>
             </li>
           ))}

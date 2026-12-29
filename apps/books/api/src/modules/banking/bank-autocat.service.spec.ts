@@ -17,18 +17,20 @@ const line = (id: string, description: string, transactionType: string, over: ob
 
 function service(lines: ReturnType<typeof line>[], done: ReturnType<typeof line>[] = []) {
   const updates: { ids: string[]; accountId: string | null }[] = [];
+  const sure: Record<string, string> = {};
   const prisma = {
     account: { findMany: async () => [account('6410', 'Software & Subscriptions'), account('4500', 'Other Income', 'REVENUE')] },
     organization: { findUnique: async () => ({ settings: null }) },
     customerPayment: { findMany: async () => [] },
     bankTransaction: {
       findMany: async ({ where }: { where: { status?: unknown } }) => (where.status === 'UNMATCHED' ? lines : done),
-      updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: { categoryAccountId: string | null } }) => {
+      updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: { categoryAccountId: string | null; metadata?: { suggestion?: { sure: string } } } }) => {
+        for (const id of where.id.in) sure[id] = data.metadata?.suggestion?.sure ?? '';
         updates.push({ ids: where.id.in, accountId: data.categoryAccountId });
       },
     },
   };
-  return { updates, run: () => new BankAutoCategorizeService(prisma as unknown as PrismaService).run('org') };
+  return { updates, sure, run: () => new BankAutoCategorizeService(prisma as unknown as PrismaService).run('org') };
 }
 
 describe('suggestions left by an older version', () => {
@@ -61,5 +63,24 @@ describe('card payouts', () => {
     const three = service(waiting, [picked('a'), picked('b'), picked('c')]);
     await three.run();
     expect(three.updates).toEqual([{ ids: ['p'], accountId: '4500' }]);
+  });
+});
+
+describe('past choices', () => {
+  const picked = (id: string, description: string) => line(id, description, 'DEBIT', { status: 'CLEARED', categoryAccountId: '6410' });
+  const learn = async (text: string, picks: number) => {
+    const { sure, run } = service([line('x', text, 'DEBIT')], Array.from({ length: picks }, (_, i) => picked(`p${i}`, text)));
+    await run();
+    return sure.x;
+  };
+
+  it('are sure after three, or after one that a known vendor agrees with', async () => {
+    expect(await learn('ZORBLAX WIDGETS', 2)).toBe('medium');
+    expect(await learn('ZORBLAX WIDGETS', 3)).toBe('high');
+    expect(await learn('GITHUB INC', 1)).toBe('high');
+  });
+
+  it('are never sure for lines that look personal', async () => {
+    expect(await learn('FOOD LION LELAND NC', 5)).toBe('medium');
   });
 });
