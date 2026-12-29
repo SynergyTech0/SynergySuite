@@ -33,6 +33,7 @@ const navigation = [
     icon: Users,
     children: [
       { name: 'Customers', href: '/customers' },
+      { name: 'Quotes', href: '/quotes' },
       { name: 'Invoices', href: '/invoices' },
     ],
   },

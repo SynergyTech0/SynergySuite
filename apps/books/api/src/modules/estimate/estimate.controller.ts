@@ -1,7 +1,7 @@
-import { Controller, Get, Post, Body, Param, Put, Delete, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Put, Delete, Query, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { EstimateService } from './estimate.service';
-import { CreateEstimateDto } from './dto/create-estimate.dto';
+import { ConvertEstimateDto, CreateEstimateDto, QuoteDefaultsDto, UpdateEstimateStatusDto } from './dto/create-estimate.dto';
 
 @ApiTags('estimates')
 @ApiBearerAuth()
@@ -9,13 +9,26 @@ import { CreateEstimateDto } from './dto/create-estimate.dto';
 export class EstimateController {
   constructor(private readonly estimateService: EstimateService) {}
 
+  @Get('defaults')
+  @ApiOperation({ summary: 'Default quote wording, validity and payment terms' })
+  async getDefaults(@Param('organizationId') organizationId: string) {
+    return this.estimateService.getDefaults(organizationId);
+  }
+
+  @Put('defaults')
+  @ApiOperation({ summary: 'Change the default quote wording, validity and payment terms' })
+  async updateDefaults(@Param('organizationId') organizationId: string, @Body() dto: QuoteDefaultsDto) {
+    return this.estimateService.updateDefaults(organizationId, dto);
+  }
+
   @Post()
   @ApiOperation({ summary: 'Create an estimate' })
   async createEstimate(
     @Param('organizationId') organizationId: string,
     @Body() dto: CreateEstimateDto,
+    @Req() req: { user?: { email?: string } },
   ) {
-    return this.estimateService.createEstimate(organizationId, dto);
+    return this.estimateService.createEstimate(organizationId, dto, req.user?.email);
   }
 
   @Get(':estimateId')
@@ -42,9 +55,9 @@ export class EstimateController {
   async convertToInvoice(
     @Param('organizationId') organizationId: string,
     @Param('estimateId') estimateId: string,
-    @Body('invoiceDate') invoiceDate?: string,
+    @Body() dto: ConvertEstimateDto,
   ) {
-    return this.estimateService.convertToInvoice(organizationId, estimateId, invoiceDate ? new Date(invoiceDate) : undefined);
+    return this.estimateService.convertToInvoice(organizationId, estimateId, dto);
   }
 
   @Put(':estimateId/status')
@@ -52,9 +65,9 @@ export class EstimateController {
   async updateStatus(
     @Param('organizationId') organizationId: string,
     @Param('estimateId') estimateId: string,
-    @Body('status') status: string,
+    @Body() dto: UpdateEstimateStatusDto,
   ) {
-    return this.estimateService.updateEstimateStatus(organizationId, estimateId, status);
+    return this.estimateService.updateEstimateStatus(organizationId, estimateId, dto);
   }
 
   @Delete(':estimateId')
