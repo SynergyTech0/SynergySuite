@@ -1,4 +1,4 @@
 import { vroute } from "@/lib/api";
-import { myStubs } from "@/lib/payroll/runs";
+import { fromBooks } from "@/lib/books";
 
-export const GET = vroute(async (v) => myStubs(v.email));
+export const GET = vroute(async (v) => (await fromBooks("stubs", v.email)) ?? { stubs: [], w2Years: [] });

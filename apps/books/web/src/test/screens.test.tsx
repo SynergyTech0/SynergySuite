@@ -3,7 +3,6 @@ import { renderWithProviders, screen, waitFor, fireEvent } from './utils';
 import { Reports } from '../pages/Reports';
 import { Customers } from '../pages/Customers';
 import { JournalEntries } from '../pages/JournalEntries';
-import { Payroll } from '../pages/Payroll';
 import { useAuth } from '../stores/authStore';
 import { rangeDates, toCsv, toTable } from '../lib/reports';
 
@@ -114,15 +113,5 @@ describe('screens that used to do nothing', () => {
       { accountId: 'a1', debit: 500, credit: undefined, description: undefined },
       { accountId: 'a2', debit: undefined, credit: 500, description: undefined },
     ]);
-  });
-});
-
-describe('payroll', () => {
-  it('sends people to HR to run payroll', async () => {
-    vi.stubGlobal('fetch', api({ '/payroll/runs': { runs: [], total: 0 } }));
-    useAuth.setState({ user, suiteDomain: 'suite.example' });
-    renderWithProviders(<Payroll />);
-    expect(await screen.findByText('No payroll runs yet.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Run payroll in HR' }).getAttribute('href')).toBe('https://hr.suite.example');
   });
 });

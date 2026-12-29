@@ -1,56 +1,11 @@
 import { useState } from 'react';
-import { useEfile, useEfileAction, type Address, type PayrollForm, type W2, type Worker } from '../../hooks/useEfile';
-import { FormModal } from '../ui';
+import { Link } from 'react-router-dom';
+import { useEfile, useEfileAction, type Filing, type PayrollForm, type W2, type Worker } from '../../hooks/useEfile';
 import { FilingPanel } from './FilingPanel';
 import { LINES_940, LINES_941, W2_BOXES } from './labels';
 import { AmountAnswer, PaymentsAnswer } from './PaymentsAnswer';
-import { AddressFields, blankAddress, due, FigureRow, Gaps, Loading, Pick, Problem, Section, Text, tidyAddress } from './parts';
-
-function WorkerForm({ worker, onClose }: { worker: Worker; onClose: () => void }) {
-  const save = useEfileAction();
-  const [last = '', first = ''] = worker.name.includes(',') ? worker.name.split(',').map((s) => s.trim()) : [worker.name.split(' ').slice(1).join(' '), worker.name.split(' ')[0]];
-  const [f, setF] = useState({ firstName: worker.details?.firstName ?? first, middleName: worker.details?.middleName ?? '', lastName: worker.details?.lastName ?? last, ssn: '' });
-  const [plan, setPlan] = useState(worker.details?.retirementPlan ?? false);
-  const [address, setAddress] = useState<Address>({ ...blankAddress, ...worker.details?.address });
-  const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
-  return (
-    <FormModal
-      title={`W-2 details for ${worker.name}`}
-      onClose={onClose}
-      onSubmit={() =>
-        save.mutate(
-          {
-            path: `workers/${encodeURIComponent(worker.employeeId)}`,
-            body: {
-              firstName: f.firstName.trim(),
-              ...(f.middleName.trim() ? { middleName: f.middleName.trim() } : {}),
-              lastName: f.lastName.trim(),
-              address: tidyAddress(address),
-              retirementPlan: plan,
-              ...(f.ssn.trim() ? { ssn: f.ssn.trim() } : {}),
-            },
-          },
-          { onSuccess: onClose },
-        )
-      }
-      submitLabel="Save"
-      pending={save.isPending}
-      error={save.error}
-    >
-      <div className="grid grid-cols-3 gap-3">
-        <Text label="First name" value={f.firstName} onChange={set('firstName')} />
-        <Text label="Middle" value={f.middleName} onChange={set('middleName')} />
-        <Text label="Last name" value={f.lastName} onChange={set('lastName')} />
-      </div>
-      <Text label="Social Security number" value={f.ssn} onChange={set('ssn')} placeholder={worker.ssn ?? '9 digits'} autoComplete="off" />
-      <AddressFields value={address} onChange={setAddress} />
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={plan} onChange={(e) => setPlan(e.target.checked)} />
-        Covered by a retirement plan at work
-      </label>
-    </FormModal>
-  );
-}
+import { due, FigureRow, Gaps, Loading, Pick, Problem, Section } from './parts';
+import { WorkerForm } from './WorkerForm';
 
 function Quarter({ year }: { year: number }) {
   const [quarter, setQuarter] = useState('1');
@@ -132,6 +87,8 @@ export function PayrollTab({ year }: { year: number }) {
   const workers = useEfile<Worker[]>(`${year}/workers`);
   const w2s = useEfile<W2[]>(`${year}/w2`);
   const load = useEfileAction<{ imported: number; problems: string[]; unusedColumns: string[] }>('POST');
+  const filings = useEfile<Filing[]>(`${year}/filings`);
+  const copies = filings.data?.some((f) => f.form === 'W-2' && f.system === 'production' && ['approved', 'sent', 'accepted'].includes(f.state));
   const [editing, setEditing] = useState<Worker | null>(null);
   if (workers.isLoading || w2s.isLoading) return <Loading />;
   const read = async (file?: File) => {
@@ -139,7 +96,7 @@ export function PayrollTab({ year }: { year: number }) {
   };
   return (
     <>
-      <Section title="Paychecks" note="Add a CSV export of every paycheck from your payroll provider. Loading the same pay dates again replaces them.">
+      <Section title="Paychecks" note="Paid pay runs in Books are here already. For paychecks from another payroll provider, add its CSV export of every paycheck. Loading the same pay dates again replaces them.">
         <Problem error={workers.error || w2s.error || load.error} />
         <input type="file" accept=".csv" aria-label="Paycheck export" onChange={(e) => read(e.target.files?.[0])} />
         {load.data && (
@@ -165,9 +122,16 @@ export function PayrollTab({ year }: { year: number }) {
               <div className="flex justify-between mb-2">
                 <span className="font-medium">{worker?.name ?? w.employeeId}</span>
                 {worker && (
-                  <button className="btn-secondary text-xs py-1.5 px-3" onClick={() => setEditing(worker)}>
-                    W-2 details
-                  </button>
+                  <span className="flex gap-2">
+                    {copies && (
+                      <Link className="btn-secondary text-xs py-1.5 px-3" to={`/payroll/w2/${year}/${encodeURIComponent(w.employeeId)}`}>
+                        Employee copies
+                      </Link>
+                    )}
+                    <button className="btn-secondary text-xs py-1.5 px-3" onClick={() => setEditing(worker)}>
+                      W-2 details
+                    </button>
+                  </span>
                 )}
               </div>
               <Gaps gaps={[...(worker?.ssn && worker.details ? [] : ['Needs a Social Security number and address.']), ...w.problems]} />

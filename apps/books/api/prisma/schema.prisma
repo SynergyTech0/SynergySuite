@@ -610,6 +610,9 @@ model Organization {
   efileAnswers         EfileAnswer[]
   efilePaychecks       EfilePaycheck[]
   efileFilings         EfileFiling[]
+  payCompany           PayCompany?
+  payPeople            PayPerson[]
+  payRuns              PayRun[]
 
   @@index([entityType])
 }
@@ -4923,4 +4926,86 @@ model EfileFiling {
   updatedAt      DateTime     @updatedAt
 
   @@index([organizationId, year, form])
+}
+
+model PayCompany {
+  organizationId String       @id
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  settings       Json?
+  offsetSecret   String?
+  lastRun        Int          @default(0)
+  revision       Int          @default(0)
+  updatedBy      String?
+  updatedAt      DateTime     @updatedAt
+}
+
+model PayPerson {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workerKey      String
+  hrId           String?
+  email          String
+  name           String
+  title          String        @default("")
+  department     String        @default("")
+  startDate      String?
+  endDate        String?
+  active         Boolean       @default(true)
+  inPayroll      Boolean       @default(false)
+  setup          Json?
+  deductions     Json
+  bankLast4      String        @default("")
+  bankType       String        @default("checking")
+  bankSecret     String?
+  updatedBy      String
+  updatedAt      DateTime      @updatedAt
+  checks         PayRunCheck[]
+
+  @@unique([organizationId, workerKey])
+  @@unique([organizationId, email])
+}
+
+model PayRun {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  number         Int
+  periodStart    String
+  periodEnd      String
+  payDate        String
+  frequency      String
+  offCycle       Boolean       @default(false)
+  status         String        @default("draft")
+  totals         Json
+  note           String        @default("")
+  warnings       Json
+  createdBy      String
+  createdAt      DateTime      @default(now())
+  approvedBy     String?
+  approvedAt     DateTime?
+  paidBy         String?
+  paidAt         DateTime?
+  journalNumber  String?
+  journalError   String?
+  checks         PayRunCheck[]
+
+  @@unique([organizationId, number])
+  @@index([organizationId, payDate])
+}
+
+model PayRunCheck {
+  id        String    @id @default(cuid())
+  runId     String
+  run       PayRun    @relation(fields: [runId], references: [id], onDelete: Restrict)
+  personId  String
+  person    PayPerson @relation(fields: [personId], references: [id], onDelete: Restrict)
+  workerKey String
+  name      String
+  email     String
+  hours     Json
+  profile   Json
+  result    Json
+
+  @@unique([runId, personId])
 }

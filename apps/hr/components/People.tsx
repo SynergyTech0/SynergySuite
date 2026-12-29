@@ -3,7 +3,6 @@ import { Pencil, Plus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { type Ctx, type Employee, EMPLOYMENT_LABELS, api, dayLabel, formData, initials } from "./client";
 import { Modal } from "./Modal";
-import { PayTab } from "./PayTab";
 
 export function People({ ctx, selected, onSelect }: { ctx: Ctx; selected: string | null; onSelect: (id: string | null) => void }) {
   const { me } = ctx;
@@ -82,7 +81,6 @@ export function People({ ctx, selected, onSelect }: { ctx: Ctx; selected: string
 
 function PersonPanel({ ctx, id, onClose }: { ctx: Ctx; id: string; onClose: () => void }) {
   const [p, setP] = useState<Employee | null>(null);
-  const [tab, setTab] = useState<"profile" | "pay">("profile");
   const [editing, setEditing] = useState(false);
   const [err, setErr] = useState("");
   const load = () => api<Employee>(`/api/employees/${id}`).then(setP, (e) => setErr((e as Error).message));
@@ -109,13 +107,7 @@ function PersonPanel({ ctx, id, onClose }: { ctx: Ctx; id: string; onClose: () =
         {canEdit && <button className="iconbtn" aria-label="Edit" onClick={() => setEditing(true)}><Pencil size={17} /></button>}
         <button className="iconbtn" aria-label="Close" onClick={onClose}><X size={18} /></button>
       </div>
-      {ctx.me.roles.payrollAdmin && (
-        <div className="tabs">
-          <button className={tab === "profile" ? "on" : ""} onClick={() => setTab("profile")}>Profile</button>
-          <button className={tab === "pay" ? "on" : ""} onClick={() => setTab("pay")}>Pay</button>
-        </div>
-      )}
-      {tab === "profile" ? (
+
         <div className="viewbody" style={{ paddingTop: 16 }}>
           <dl className="facts">
             <dt>Email</dt><dd><a href={`mailto:${p.email}`}>{p.email}</a></dd>
@@ -143,9 +135,6 @@ function PersonPanel({ ctx, id, onClose }: { ctx: Ctx; id: string; onClose: () =
             </section>
           )}
         </div>
-      ) : (
-        <PayTab ctx={ctx} person={p} />
-      )}
       {editing && (
         <EditPerson
           ctx={ctx}
