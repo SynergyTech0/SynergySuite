@@ -13,7 +13,7 @@ transaction posts a balanced journal entry, and the reports read those entries.
   statements, a customer portal (`/api/portal/*`, signed links, no suite sign-in
   needed) and online payments through Stripe or Square.
 - **Purchases**: vendors, bills, vendor credits, purchase orders with receiving,
-  1099 tracking, check printing.
+  check printing.
 - **Expenses**: anyone can submit one with a photo or PDF receipt (up to 3 MB, kept in
   the database). An admin or accountant approves it, which posts it to the ledger:
   against the account that paid, or against 2150 Employee Reimbursements Payable when a
@@ -22,6 +22,13 @@ transaction posts a balanced journal entry, and the reports read those entries.
   Lines wait in For review, where Books suggests a category or an entry already in the
   ledger; nothing posts until a person adds or matches the line.
 - **Payroll and time**: employees, pay runs, timesheets, EFTPS deposit files.
+- **Tax filings**: works out 1099-NEC, 1099-MISC, W-2, 941, 940 and 1120 figures for a
+  calendar year from payments, imported paychecks and the ledger, with the entries behind
+  each figure. Anything unknown is listed as missing. An admin approves the exact figures
+  before Books releases the 1099 upload file (in the IRS's own template) or the W-2 file
+  for Social Security. The 941, 940 and 1120 are figures only; Books does not send them.
+  Tax numbers are encrypted and shown as the last four digits. Only admins and
+  accountants can open any of it.
 - **Inventory**: items, bundles, stock on hand.
 - **Fixed assets**: depreciation schedules.
 - **Sales tax**: rates, liabilities and filing.
@@ -78,7 +85,8 @@ npm run dev -w @synergy/books-web       # web on Vite, proxying /api to :3055
 | --- | --- |
 | `DATABASE_URL` | Postgres database |
 | `REDIS_HOST`, `REDIS_PORT` | Redis for background jobs (default localhost:6379) |
-| `ENCRYPTION_KEY` | 64 hex characters; encrypts stored bank and EFTPS credentials (`BOOKS_ENCRYPTION_KEY` in `deploy/.env`) |
+| `ENCRYPTION_KEY` | 64 hex characters; encrypts stored bank and EFTPS credentials and tax numbers (`BOOKS_ENCRYPTION_KEY` in `deploy/.env`) |
+| `BOOKS_EFILE_PRODUCTION` | `on` lets an admin take the approved file for a real filing; otherwise only practice filings |
 | `BOOKS_COMPANY_NAME` | Name of the company created for the first user |
 | `EMAIL_FROM` | Sender for invoices and statements (`BOOKS_EMAIL_FROM` in `deploy/.env`) |
 | `PLAID_*`, `YODLEE_*` | Bank linking through Plaid or Yodlee, if you use them |

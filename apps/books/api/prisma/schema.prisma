@@ -606,6 +606,10 @@ model Organization {
   invoices             Invoice[]           @relation("OrganizationInvoices")
   customerPayments     CustomerPayment[]   @relation("OrganizationCustomerPayments")
   consolidationMembers ConsolidationMember[]
+  efileProfiles        EfileProfile[]
+  efileAnswers         EfileAnswer[]
+  efilePaychecks       EfilePaycheck[]
+  efileFilings         EfileFiling[]
 
   @@index([entityType])
 }
@@ -4859,4 +4863,64 @@ model Notification {
   updatedAt      DateTime  @updatedAt
 
   @@index([organizationId, userId])
+}
+
+model EfileProfile {
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  kind           String
+  subjectId      String
+  data           Json
+  secret         String?
+  updatedBy      String
+  updatedAt      DateTime     @updatedAt
+
+  @@id([organizationId, kind, subjectId])
+}
+
+model EfileAnswer {
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  topic          String
+  subject        String
+  value          Json?
+  setBy          String
+  updatedAt      DateTime     @updatedAt
+
+  @@id([organizationId, topic, subject])
+}
+
+model EfilePaycheck {
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  id             String
+  payDate        String
+  data           Json
+  importedBy     String
+  importedAt     DateTime     @default(now())
+
+  @@id([organizationId, id])
+  @@index([organizationId, payDate])
+}
+
+model EfileFiling {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  form           String
+  year           Int
+  quarter        Int          @default(0)
+  system         String
+  state          String
+  contentHash    String
+  gaps           String[]
+  content        String
+  approval       Json?
+  receipt        String?
+  note           String?
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, year, form])
 }
