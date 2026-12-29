@@ -19,6 +19,8 @@ transaction posts a balanced journal entry, and the reports read those entries.
   against the account that paid, or against 2150 Employee Reimbursements Payable when a
   person paid. Paying people back is recorded in batches and posts one entry.
 - **Banking**: bank accounts, statement import, reconciliation, card transactions.
+  A linked account shows the balance the bank reports. An account added by hand shows its opening
+  balance plus its lines, apart from the ones left out; what is owed on a card is negative.
   Lines wait in For review, where Books suggests a category or an entry already in the
   ledger; nothing posts until a person adds or matches the line.
 - **Payroll**: pay runs for the people HR lists, posted to the ledger when paid. See below.
