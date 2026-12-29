@@ -68,6 +68,8 @@ android {
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }
 
+composeCompiler { includeComposeMappingFile = false }
+
 dependencies {
     implementation(libs.activity.compose)
     implementation(libs.compose.foundation)
