@@ -33,6 +33,7 @@ import { HealthModule } from './modules/health/health.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { EstimateModule } from './modules/estimate/estimate.module';
 import { ExpenseModule } from './modules/expense/expense.module';
+import { ReceiptInboxModule } from './modules/receipt-inbox/receipt-inbox.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { TimesheetModule } from './modules/timesheet/timesheet.module';
 import { AuditModule } from './modules/audit/audit.module';
@@ -78,6 +79,7 @@ import { MobileDepositModule } from './modules/mobile-deposit/mobile-deposit.mod
     BankingModule,
     EstimateModule,
     ExpenseModule,
+    ReceiptInboxModule,
     InventoryModule,
     TimesheetModule,
     AuditModule,
