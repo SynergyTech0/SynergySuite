@@ -143,7 +143,7 @@ export class SvcService {
   }
 
   /**
-   * Posts a balanced journal entry sent by another suite app (HR payroll). Accounts are named by
+   * Posts a balanced journal entry from payroll. Accounts are named by
    * number; one that doesn't exist yet is made with the given name and type. The same reference
    * from the same source is posted once: sending it again returns the first entry.
    */
@@ -193,7 +193,7 @@ export class SvcService {
   }
 
   /** The organization named, else BOOKS_SVC_ORGANIZATION_ID, else the only one there is. */
-  private async organizationFor(id?: string): Promise<string> {
+  async organizationFor(id?: string): Promise<string> {
     const wanted = id || process.env.BOOKS_SVC_ORGANIZATION_ID;
     if (wanted) {
       const org = await this.prisma.organization.findUnique({ where: { id: wanted } });

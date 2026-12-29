@@ -17,5 +17,6 @@ import { PrismaEfileStore } from './prisma-store';
         new Filings(store, { seal: encryptSecret, open: decryptSecret }, { productionEnabled: process.env.BOOKS_EFILE_PRODUCTION === 'on' }),
     },
   ],
+  exports: [Filings],
 })
 export class EfileModule {}

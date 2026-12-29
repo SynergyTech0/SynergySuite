@@ -3,15 +3,13 @@ import { createDb } from "@synergy/db";
 
 // Runs against a real Postgres when TEST_DATABASE_URL is set, in a database of its own ("<name>_hr").
 const base = process.env.TEST_DATABASE_URL;
-const ann = "ann@example.com"; // HR and payroll admin
+const ann = "ann@example.com"; // HR admin
 const mo = "mo@example.com"; // manages Eve
 const eve = "eve@example.com"; // manages Zed
 const zed = "zed@example.com";
 process.env.HR_ADMIN_EMAILS = ann;
-process.env.PAYROLL_ADMIN_EMAILS = "";
 process.env.BOOKS_SVC_TOKEN = "books-token";
 process.env.COMPLIANCE_TOKEN = "test-token";
-process.env.HR_DATA_KEY = "11".repeat(32);
 
 async function ownDatabase(url: string, suffix: string): Promise<string> {
   const u = new URL(url);
@@ -27,7 +25,6 @@ async function ownDatabase(url: string, suffix: string): Promise<string> {
 describe.skipIf(!base)("hr against Postgres", async () => {
   if (base) process.env.DATABASE_URL = await ownDatabase(base, "hr");
   const hr = await import("../lib/hr");
-  const runs = await import("../lib/payroll/runs");
   const { searchFor } = await import("../lib/search");
   const { db, q } = await import("../lib/db");
   const searchRoute = await import("../app/api/compliance/search/route");
@@ -35,13 +32,6 @@ describe.skipIf(!base)("hr against Postgres", async () => {
 
   const as = (email: string) => hr.viewer({ email, name: email.split("@")[0] });
   const ids: Record<string, string> = {};
-  const posted: { url: string; body: Record<string, unknown> }[] = [];
-  let booksUp = true;
-  const fakeFetch = (async (url: string, init: RequestInit) => {
-    posted.push({ url, body: JSON.parse(String(init.body)) });
-    if (!booksUp) return new Response(JSON.stringify({ message: "Books is down" }), { status: 503 });
-    return new Response(JSON.stringify({ id: "j1", journalNumber: "GJ-2026-000042" }), { status: 200 });
-  }) as unknown as typeof fetch;
 
   beforeAll(async () => {
     const a = await as(ann);
@@ -125,189 +115,32 @@ describe.skipIf(!base)("hr against Postgres", async () => {
     expect(await hr.listChecklists(await as("nobody@example.com"))).toEqual([]);
   });
 
-  it("keeps payroll to payroll admins", async () => {
-    await expect(runs.saveSettings(await as(eve), { frequency: "weekly" })).rejects.toThrow(/payroll admins/);
-    await expect(runs.getProfile(await as(mo), ids[eve])).rejects.toThrow(/payroll admins/);
-    await expect(runs.listRuns(await as(mo))).rejects.toThrow(/payroll admins/);
-  });
-
-  let firstRun = "";
-  it("creates a pay run from pay details, time off, holidays and start dates", async () => {
-    const a = await as(ann);
-    await expect(runs.createRun(a, { periodStart: "2026-10-19", periodEnd: "2026-11-01", payDate: "2026-11-06" })).rejects.toThrow(/Nobody is set up/);
-    await runs.saveSettings(a, { companyName: "Example Co", frequency: "biweekly", sutaRatePercent: 2.7, sutaWageBase: "7000" });
-    await runs.saveProfile(a, ids[eve], { payType: "salary", annualSalary: "52,000", filingStatus: "single", workState: "TX" });
-    await runs.addDeduction(a, ids[eve], { name: "401(k)", kind: "pretax_retirement", percent: 5, matchPercent: 100, matchCapPercent: 4 });
-    await runs.saveProfile(a, ids[zed], { payType: "hourly", hourlyRate: "25", workState: "CA", stateMethod: "flat", stateRatePercent: 4 });
-    await expect(runs.saveProfile(a, ids[mo], { payType: "hourly" })).rejects.toThrow(/hourly rate/);
-
-    firstRun = (await runs.createRun(a, { periodStart: "2026-10-19", periodEnd: "2026-11-01", payDate: "2026-11-06" })).id;
-    const { run, paychecks } = await runs.getRun(a, firstRun);
-    expect(run.status).toBe("draft");
-    expect(paychecks.map((p) => p.employeeName)).toEqual(["Eve Lead", "Zed New"]);
-    const e = paychecks[0];
-    expect(e.hours).toMatchObject({ regular: 80, pto: 32, holiday: 8, salaryFraction: 1 });
-    expect(e.grossCents).toBe(200_000);
-    // Zed starts Monday Oct 26: 5 of the 10 working days, no holiday in his part.
-    const z = paychecks[1];
-    expect(z.hours).toMatchObject({ regular: 40, holiday: 0, pto: 0 });
-    expect(z.grossCents).toBe(100_000);
-    expect(run.totals.grossCents).toBe(300_000);
-
-    await expect(runs.createRun(a, { periodStart: "2026-10-26", periodEnd: "2026-11-08", payDate: "2026-11-13" })).rejects.toThrow(/already covers/);
-  });
-
-  it("edits hours in a draft and recalculates", async () => {
-    const a = await as(ann);
-    const z = (await runs.getRun(a, firstRun)).paychecks[1];
-    const after = await runs.updatePaycheck(a, z.id, { overtime: 2, bonus: "100" });
-    expect(after.grossCents).toBe(100_000 + 2 * 3_750 + 10_000);
-    expect((await runs.getRun(a, firstRun)).run.totals.grossCents).toBe(200_000 + after.grossCents);
-  });
-
-  it("approves, pays and posts a balanced journal to Books; stubs appear only once paid", async () => {
-    const a = await as(ann);
-    await runs.approveRun(a, firstRun);
-    const eveStub = (await runs.getRun(a, firstRun)).paychecks[0].id;
-    expect(await runs.myStubs(eve)).toEqual([]);
-    await expect(runs.getStub(await as(eve), eveStub)).rejects.toThrow(/Not found/);
-    await expect(runs.updatePaycheck(a, eveStub, { overtime: 1 })).rejects.toThrow(/Only a draft/);
-
-    booksUp = false;
-    const failed = await runs.payRun(a, firstRun, { fetch: fakeFetch });
-    expect(failed.status).toBe("paid");
-    expect(failed.booksStatus).toBe("failed");
-    expect(failed.booksError).toMatch(/Books is down/);
-    booksUp = true;
-    const ok = await runs.postRun(a, firstRun, { fetch: fakeFetch });
-    expect(ok.booksStatus).toBe("posted");
-    expect(ok.booksJournal).toBe("GJ-2026-000042");
-    const sent = posted[posted.length - 1];
-    expect(sent.url).toMatch(/\/api\/svc\/journals$/);
-    expect(sent.body.reference).toBe(`HR-PAYRUN-${ok.number}`);
-    const lines = sent.body.lines as { debit: string; credit: string }[];
-    const sum = (k: "debit" | "credit") => lines.reduce((s, l) => s + Math.round(Number(l[k]) * 100), 0);
-    expect(sum("debit")).toBe(sum("credit"));
-
-    const stubs = await runs.myStubs(eve);
-    expect(stubs).toHaveLength(1);
-    const stub = await runs.getStub(await as(eve), stubs[0].id);
-    expect(stub.companyName).toBe("Example Co");
-    expect(stub.ytd.grossCents).toBe(200_000);
-    await expect(runs.getStub(await as(zed), stubs[0].id)).rejects.toThrow(/Not found/);
-    await expect(runs.reopenRun(a, firstRun)).rejects.toThrow(/paid pay run/);
-  });
-
-  it("carries year-to-date into the next run and sums quarters", async () => {
-    const a = await as(ann);
-    const id = (await runs.createRun(a, { periodStart: "2026-11-02", periodEnd: "2026-11-15", payDate: "2026-11-20" })).id;
-    const eveCheck = (await runs.getRun(a, id)).paychecks.find((p) => p.employeeEmail === eve)!;
-    // 401(k) year to date counts toward the next stub; FUTA has $7,000 − $2,000 of room left for Eve.
-    expect(eveCheck.result.employerTaxes.find((t) => t.code === "futa")!.amountCents).toBe(1_200);
-    await runs.approveRun(a, id);
-    await runs.payRun(a, id, { fetch: fakeFetch });
-    const stub = await runs.getStub(await as(eve), eveCheck.id);
-    expect(stub.ytd.grossCents).toBe(400_000);
-    expect(stub.ytd.deductions[eveCheck.result.deductions[0].code]).toBe(20_000);
-    const q4 = (await runs.taxSummary(a, 2026))[3];
-    expect(q4.runs).toBe(2);
-    expect(q4.grossCents).toBe(400_000 + (await runs.getRun(a, firstRun)).paychecks[1].grossCents + (await runs.getRun(a, id)).paychecks[1].grossCents);
-  });
-
-  it("keeps SSNs and bank accounts sealed and builds the run's deposit file", async () => {
-    const a = await as(ann);
-    const priv = await import("../lib/payroll/private");
-    const employer = await import("../lib/payroll/employer");
-    const deposit = await import("../lib/payroll/deposit");
-    await expect(priv.getPrivate(await as(eve), ids[eve])).rejects.toThrow(/payroll admins/);
-    await expect(priv.savePrivate(a, ids[eve], { ssn: "000-12-3456" })).rejects.toThrow(/9 digits/);
-    await expect(priv.savePrivate(a, ids[eve], { bankRouting: "123456789" })).rejects.toThrow(/routing/);
-
-    const preview = await deposit.depositPreview(a, firstRun);
-    expect(preview.lines.map((l) => l.problem)).toEqual(["No bank account on file", "No bank account on file"]);
-    expect(preview.ready).toBe(false);
-    await expect(deposit.depositFile(a, firstRun)).rejects.toThrow(/Add bank details/);
-
-    const saved = await priv.savePrivate(a, ids[eve], {
-      legalFirst: "Eve", legalLast: "Adams", ssn: "123-45-6789", bankRouting: "011000015", bankAccount: "000123456789", bankAccountType: "savings",
+  it("gives Books the people, approved time off and holidays, with the shared token only", async () => {
+    const people = await import("../app/api/svc/payroll/people/route");
+    const timeOff = await import("../app/api/svc/payroll/time-off/route");
+    const ask = (route: { GET: (r: Request) => Promise<Response> }, query = "", token = "books-token") =>
+      route.GET(new Request(`http://hr/api/svc/payroll${query}`, { headers: { authorization: `Bearer ${token}` } }));
+    expect((await ask(people, "", "wrong")).status).toBe(401);
+    const staff = (await (await ask(people)).json()) as Record<string, unknown>[];
+    expect(staff.find((p) => p.email === eve)).toEqual({
+      id: ids[eve], email: eve, name: "Eve Lead", title: "Team lead", department: "Sales", startDate: "2025-01-06", endDate: null, active: true, employmentType: "full_time",
     });
-    expect(saved).toMatchObject({ ssnLast4: "6789", bankAccountLast4: "6789", bankAccountType: "savings" });
-    expect(JSON.stringify(saved)).not.toMatch(/123456789|000123456789/);
-    await priv.savePrivate(a, ids[zed], { bankRouting: "021000021", bankAccount: "5550001" });
-    // Blank leaves the number on file; the profile shows the account's last four.
-    expect((await priv.savePrivate(a, ids[eve], { city: "Austin" })).ssnLast4).toBe("6789");
-    expect((await runs.getProfile(a, ids[zed])).accountLast4).toBe("0001");
-    const [row] = await q<{ ssn_sealed: string; bank_account_sealed: string }>("SELECT ssn_sealed, bank_account_sealed FROM pay_private WHERE employee_id = $1", [ids[eve]]);
-    expect(row.ssn_sealed).toMatch(/^v1:/);
-    expect(row.ssn_sealed + row.bank_account_sealed).not.toMatch(/6789/);
-
-    await expect(deposit.depositFile(a, firstRun)).rejects.toThrow(/Set up direct deposit/);
-    await expect(employer.saveEmployer(a, { ein: "12-345" })).rejects.toThrow(/EIN/);
-    await employer.saveEmployer(a, {
-      legalName: "Acme Inc", ein: "12-3456789", stateIds: { ca: "123-4567-8" },
-      ach: { odfiRouting: "011000015", odfiName: "First Bank", originId: "1123456789", companyId: "1123456789", companyName: "ACME" },
-    });
-    expect((await employer.getEmployer(a)).stateIds).toEqual({ CA: "123-4567-8" });
-
-    expect((await deposit.depositPreview(a, firstRun)).ready).toBe(true);
-    const file = await deposit.depositFile(a, firstRun, new Date("2026-11-05T15:30:00Z"));
-    expect(file.filename).toBe("payroll-1-2026-11-06.ach");
-    const lines = file.text.trimEnd().split("\r\n");
-    expect(lines.every((l) => l.length === 94)).toBe(true);
-    const entries = lines.filter((l) => l.startsWith("6"));
-    expect(entries).toHaveLength(2);
-    const eveLine = entries.find((l) => l.includes("EVE ADAMS"))!;
-    expect(eveLine.slice(1, 3)).toBe("32"); // savings credit
-    expect(eveLine.slice(12, 29).trim()).toBe("000123456789");
-    const run = (await runs.getRun(a, firstRun)).run;
-    expect(Number(lines.find((l) => l.startsWith("8"))!.slice(32, 44))).toBe(run.totals.netCents);
-
-    // Balanced files need the company account, which is sealed too.
-    await employer.saveEmployer(a, { ach: { balanced: true, offsetRouting: "011000015", offsetAccount: "999888777" } });
-    expect((await employer.getEmployer(a)).ach.offsetLast4).toBe("8777");
-    const balanced = await deposit.depositFile(a, firstRun);
-    expect(balanced.text.split("\r\n").filter((l) => l.startsWith("6"))).toHaveLength(3);
-    const audit = await q<{ action: string; detail: unknown }>("SELECT action, detail FROM audit WHERE action LIKE 'payroll.%'");
-    expect(JSON.stringify(audit)).not.toMatch(/123456789|000123456789|999888777/);
-    expect(audit.map((r) => r.action)).toEqual(expect.arrayContaining(["payroll.private", "payroll.employer", "payroll.deposit_file"]));
+    const away = (await (await ask(timeOff, "?from=2026-10-19&to=2026-11-01")).json()) as { holidays: string[]; timeOff: { email: string; kind: string }[] };
+    expect(away.holidays).toHaveLength(1);
+    expect(away.timeOff).toEqual([expect.objectContaining({ email: eve, kind: "vacation" })]);
+    expect((await ask(timeOff, "?from=x&to=2026-11-01")).status).toBe(400);
   });
 
-  it("fills in W-2s, 941, 940 and the SSA file from paid runs", async () => {
-    const a = await as(ann);
-    const ye = await import("../lib/payroll/yearend");
-    const priv = await import("../lib/payroll/private");
-    const employer = await import("../lib/payroll/employer");
-    await expect(ye.taxForms(await as(eve), 2026)).rejects.toThrow(/payroll admins/);
-    const f = await ye.taxForms(a, 2026);
-    expect(f.w2s.map((r) => r.name)).toEqual(["Eve Adams", "Zed New"]);
-    expect(f.w2s[1].missing).toEqual(["Social Security number", "legal name", "address"]);
-    const q4 = f.quarters[3];
-    expect(q4.form941.wagesCents).toBe(f.w3.wagesCents);
-    expect(q4.states.map((s) => s.state)).toEqual(["CA", "TX"]);
-    expect(f.form940.totalPaymentsCents).toBeGreaterThan(0);
-    expect(f.efw2Missing).toEqual(expect.arrayContaining(["the BSO user ID", "the company's address"]));
-
-    // Each person sees only their own W-2, with the SSN cut to the last four.
-    const doc = await ye.w2Document(await as(eve), ids[eve], 2026);
-    expect(doc.employee).toMatchObject({ name: "Eve Adams", ssnMasked: "XXX-XX-6789" });
-    expect(doc.employer).toMatchObject({ ein: "12-3456789", name: "Acme Inc" });
-    expect(JSON.stringify(doc)).not.toMatch(/123-?45-?6789/);
-    await expect(ye.w2Document(await as(eve), ids[zed], 2026)).rejects.toThrow(/Not found/);
-    await expect(ye.w2Document(a, ids[eve], 2025)).rejects.toThrow(/No paid paychecks/);
-    expect(await ye.myW2Years(eve)).toEqual({ employeeId: ids[eve], years: [2026] });
-
-    await expect(ye.efw2File(a, 2026)).rejects.toThrow(/needs/);
-    await employer.saveEmployer(a, {
-      address1: "1 Main St", city: "Austin", state: "TX", zip: "78701", bsoUserId: "abcd1234", contactName: "Ann", contactPhone: "512 555 0100", contactEmail: ann,
-    });
-    await priv.savePrivate(a, ids[eve], { address1: "5 Oak Ave", addressState: "TX", zip: "78702" });
-    await priv.savePrivate(a, ids[zed], { legalFirst: "Zed", legalLast: "Ng", address1: "9 Elm St", city: "Oakland", addressState: "CA", zip: "94607", ssn: "234-56-7890" });
-    const file = await ye.efw2File(a, 2026);
-    expect(file.filename).toBe("W2REPORT-2026.txt");
-    const recs = file.text.split("\r\n").filter(Boolean);
-    expect(recs.map((r) => r.slice(0, 2))).toEqual(["RA", "RE", "RW", "RW", "RT", "RF"]);
-    expect(recs.filter((r) => r.startsWith("RW")).map((r) => r.slice(2, 11)).sort()).toEqual(["123456789", "234567890"]);
-    expect(Number(recs[4].slice(9, 24))).toBe(f.w3.wagesCents);
+  it("asks Books for the signed-in person's own pay stubs", async () => {
+    const { fromBooks } = await import("../lib/books");
+    const asked: string[] = [];
+    const answer = (status: number) => (async (url: string) => (asked.push(url), new Response('{"stubs":[],"w2Years":[]}', { status }))) as unknown as typeof fetch;
+    const env = { BOOKS_SVC_TOKEN: "t", BOOKS_INTERNAL_URL: "http://books:1/" } as unknown as NodeJS.ProcessEnv;
+    expect(await fromBooks("stubs", "a+b@example.com", { fetch: answer(200), env })).toEqual({ stubs: [], w2Years: [] });
+    expect(asked[0]).toBe("http://books:1/api/svc/payroll/stubs?email=a%2Bb%40example.com");
+    await expect(fromBooks("stubs/x", eve, { fetch: answer(404), env })).rejects.toThrow("Not found");
+    await expect(fromBooks("stubs", eve, { fetch: answer(500), env })).rejects.toThrow("isn't answering");
+    expect(await fromBooks("stubs", eve, { env: {} as unknown as NodeJS.ProcessEnv })).toBeNull();
   });
 
   it("finds people and time off in suite search, each person seeing only theirs", async () => {
@@ -321,21 +154,22 @@ describe.skipIf(!base)("hr against Postgres", async () => {
     const call = (route: { POST: (r: Request) => Promise<Response> }, body: unknown, token = "test-token") =>
       route.POST(new Request("http://hr/api/compliance", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) }));
     expect((await call(searchRoute, {}, "wrong")).status).toBe(401);
+    const [run] = await q<{ id: string }>("INSERT INTO pay_runs (period_start, period_end, pay_date, frequency, status, created_by) VALUES ('2026-10-19', '2026-11-01', '2026-11-06', 'biweekly', 'paid', $1) RETURNING id", [ann]);
+    await q("INSERT INTO paychecks (run_id, employee_id, employee_email, employee_name, hours, profile, result, gross_cents, net_cents) VALUES ($1, $2, $3, 'Eve Lead', '{}', '{}', '{\"grossCents\": 200000, \"earnings\": [], \"deductions\": [], \"taxes\": []}', 200000, 150000)", [run.id, ids[eve], eve]);
     const res = (await (await call(searchRoute, { custodians: [eve] })).json()) as { hits: { id: string; kind: string; owner: string }[]; total: number };
     const kinds = res.hits.filter((h) => h.owner === eve).map((h) => h.kind).sort();
-    expect(kinds).toEqual(["employee", "paycheck", "paycheck", "timeoff"]);
+    expect(kinds).toEqual(["employee", "paycheck", "timeoff"]);
     // Eve also shows up as the manager on Zed's record and as Zed's checklist manager.
     expect(res.hits.some((h) => h.owner === zed && h.kind === "employee")).toBe(true);
     const onlyPay = (await (await call(searchRoute, { custodians: [eve], kinds: ["paycheck"] })).json()) as { hits: { id: string }[] };
     const exp = (await (await call(exportRoute, { ids: onlyPay.hits.map((h) => h.id) })).json()) as { items: { metadata: { paycheck: { result: { grossCents: number } } } }[] };
-    expect(exp.items.map((i) => i.metadata.paycheck.result.grossCents)).toEqual([200_000, 200_000]);
+    expect(exp.items.map((i) => i.metadata.paycheck.result.grossCents)).toEqual([200_000]);
     const word = (await (await call(searchRoute, { query: "Founders" })).json()) as { total: number };
     expect(word.total).toBe(0); // holidays aren't anyone's content
   });
 
-  it("writes an audit trail without pay amounts", async () => {
-    const rows = await q<{ action: string; detail: Record<string, unknown> }>("SELECT action, detail FROM audit");
-    expect(rows.map((r) => r.action)).toEqual(expect.arrayContaining(["employee.create", "timeoff.approved", "payroll.profile", "payroll.run.paid", "payroll.run.books"]));
-    expect(JSON.stringify(rows.filter((r) => r.action === "payroll.profile"))).not.toMatch(/52,000|5200000/);
+  it("writes an audit trail", async () => {
+    const rows = await q<{ action: string }>("SELECT action FROM audit");
+    expect(rows.map((r) => r.action)).toEqual(expect.arrayContaining(["employee.create", "timeoff.approved"]));
   });
 });

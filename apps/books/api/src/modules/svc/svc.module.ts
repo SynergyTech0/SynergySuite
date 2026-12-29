@@ -8,5 +8,6 @@ import { SvcService } from './svc.service';
   imports: [CustomerModule, JournalModule],
   controllers: [SvcController],
   providers: [SvcService],
+  exports: [SvcService],
 })
 export class SvcModule {}

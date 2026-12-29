@@ -117,7 +117,7 @@
   {
     "name": "app: hr",
     "color": "c5def5",
-    "description": "HR and payroll (apps/hr)"
+    "description": "HR (apps/hr)"
   },
   {
     "name": "area: deploy",

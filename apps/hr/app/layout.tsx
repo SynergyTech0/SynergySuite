@@ -5,7 +5,7 @@ import { currentUser } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: "Synergy HR",
-  description: "People, org chart, time off, onboarding and payroll.",
+  description: "People, org chart, time off and onboarding.",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

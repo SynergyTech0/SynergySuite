@@ -15,6 +15,7 @@ import {
   ChevronDown,
   Briefcase,
   Target,
+  Wallet,
 } from 'lucide-react';
 import { useState } from 'react';
 import clsx from 'clsx';
@@ -52,9 +53,11 @@ const navigation = [
       { name: 'Bank Accounts', href: '/banking' },
       { name: 'Spend Cards', href: '/cards' },
       { name: 'For Review', href: '/banking/review' },
+      { name: 'Receipts', href: '/receipts' },
       { name: 'Transactions', href: '/banking/transactions' },
     ],
   },
+  { name: 'Payroll', href: '/payroll', icon: Wallet },
   { name: 'Projects', href: '/projects', icon: Briefcase },
   { name: 'Reports', href: '/reports', icon: BarChart3 },
   { name: 'Budgets', href: '/budgets', icon: Target },
