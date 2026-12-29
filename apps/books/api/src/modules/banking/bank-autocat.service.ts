@@ -61,7 +61,7 @@ export class BankAutoCategorizeService {
 
   async run(organizationId: string, useAi = false) {
     const chart = await this.chart(organizationId);
-    const lines = (await this.reviewLines(organizationId)).filter((l) => !l.accountId || isPayout(l.description, l.direction));
+    const lines = (await this.reviewLines(organizationId)).filter((l) => !l.accountId || !l.metadata.suggestion || isPayout(l.description, l.direction));
     const history = await this.history(organizationId, lines);
     const verdicts = new Map<string, Verdict>();
     const recorded = await this.recordedPayments(organizationId, lines);
