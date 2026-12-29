@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SynergyBooks</string>
+    <string name="share_receipt">Add receipt to SynergyBooks</string>
+    <string name="snap_receipt">Snap a receipt</string>
+</resources>
