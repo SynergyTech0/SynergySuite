@@ -91,7 +91,7 @@ export class PrismaEfileStore implements EfileStore {
         fromCardAccount: t.bankAccount.accountType === 'CREDIT_CARD',
         label: t.description ?? '',
       })),
-    ];
+    ].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   }
 
   async bankLinesInReview(org: string, year: number): Promise<number> {
