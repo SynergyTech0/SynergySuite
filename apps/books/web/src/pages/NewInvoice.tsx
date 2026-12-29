@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Save, Send, Loader2 } from 'lucide-react';
 import { LineItemGrid, blankLine, lineAmount } from '../components/ui';
 import type { LineItem } from '../components/ui';
-import { formatMoney } from '../lib/format';
+import { formatMoney, today } from '../lib/format';
 import { useOrgList } from '../hooks/useOrgList';
 import { useCreateInvoice } from '../hooks/useInvoices';
 import { useInventoryItems } from '../hooks/useInventory';
@@ -27,7 +27,7 @@ export function NewInvoice() {
 
   const [searchParams] = useSearchParams();
   const [customerId, setCustomerId] = useState(searchParams.get('customer') ?? '');
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [invoiceDate, setInvoiceDate] = useState(today());
   const [terms, setTerms] = useState('Net 30');
   const [dueDate, setDueDate] = useState('');
   const [lines, setLines] = useState<LineItem[]>([blankLine(), blankLine()]);

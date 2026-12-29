@@ -30,7 +30,20 @@ export class BankLinkingService {
     let imported = 0;
     for (const tx of txns) {
       const existing = await this.prisma.bankTransaction.findFirst({ where: { bankAccountId, externalId: tx.id } });
-      if (existing) continue;
+      if (existing) {
+        if (existing.status === 'PENDING' && tx.status !== 'pending') {
+          await this.prisma.bankTransaction.update({
+            where: { id: existing.id },
+            data: {
+              status: tx.status === 'void' ? 'EXCLUDED' : 'UNMATCHED',
+              pending: false,
+              amount: Math.abs((tx.amount || 0) / 100),
+            },
+          });
+        }
+        continue;
+      }
+      if (tx.status === 'void') continue;
       const amount = (tx.amount || 0) / 100;
       await this.prisma.bankTransaction.create({
         data: {

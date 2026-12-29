@@ -41,7 +41,7 @@ export class BillLineDto {
 
   @ApiPropertyOptional({ description: 'Expense account ID' })
   @IsOptional()
-  @IsUUID()
+  @IsString()
   accountId?: string;
 
   @ApiPropertyOptional({ description: 'Tax rate percentage' })

@@ -3,9 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Save, Loader2 } from 'lucide-react';
 import { LineItemGrid, blankLine, lineAmount } from '../components/ui';
 import type { LineItem } from '../components/ui';
-import { formatMoney } from '../lib/format';
+import { formatMoney, today } from '../lib/format';
 import { useOrgList, useCreateOrgResource } from '../hooks/useOrgList';
-import { useAccounts } from '../hooks/useAccounts';
+import { useAccounts, isSpendAccount } from '../hooks/useAccounts';
 
 type VendorOption = { id: string; name: string };
 type BillPayload = {
@@ -13,7 +13,7 @@ type BillPayload = {
   billDate: string;
   dueDate?: string;
   vendorInvoiceNumber?: string;
-  lines: { description: string; quantity: number; unitPrice: number }[];
+  lines: { description: string; quantity: number; unitPrice: number; accountId: string }[];
 };
 
 /** New Bill document — the transaction-form archetype for A/P; posts to POST /organizations/:org/bills. */
@@ -22,13 +22,12 @@ export function NewBill() {
   const { data: vendorData } = useOrgList<VendorOption>('vendors');
   const vendors = vendorData?.items ?? [];
   const create = useCreateOrgResource<BillPayload>('bills');
-  // Suggest the company's own expense accounts; any text can still be typed.
   const { data: accounts } = useAccounts();
-  const itemOptions = (accounts ?? []).filter((a) => a.accountType === 'EXPENSE' && a.isActive !== false).map((a) => a.name);
+  const lineAccounts = (accounts ?? []).filter((a) => a.isActive !== false && isSpendAccount(a));
 
   const [searchParams] = useSearchParams();
   const [vendorId, setVendorId] = useState(searchParams.get('vendor') ?? '');
-  const [billDate, setBillDate] = useState(new Date().toISOString().split('T')[0]);
+  const [billDate, setBillDate] = useState(today());
   const [dueDate, setDueDate] = useState('');
   const [vendorInvoiceNumber, setVendorInvoiceNumber] = useState('');
   const [lines, setLines] = useState<LineItem[]>([blankLine(), blankLine()]);
@@ -36,14 +35,15 @@ export function NewBill() {
   const total = useMemo(() => lines.reduce((s, l) => s + lineAmount(l), 0), [lines]);
 
   const payloadLines = lines
-    .filter((l) => l.item || l.description || l.rate > 0)
+    .filter((l) => l.accountId || l.description || l.rate > 0)
     .map((l) => ({
-      description: [l.item, l.description].filter(Boolean).join(' — ') || 'Item',
+      description: l.description || lineAccounts.find((a) => a.id === l.accountId)?.name || 'Item',
       quantity: l.qty,
       unitPrice: l.rate,
+      accountId: l.accountId ?? '',
     }));
 
-  const canSave = !!vendorId && payloadLines.length > 0 && !create.isPending;
+  const canSave = !!vendorId && total > 0 && payloadLines.every((l) => l.accountId) && !create.isPending;
 
   const save = () => {
     if (!canSave) return;
@@ -99,7 +99,7 @@ export function NewBill() {
         </div>
 
         <div className="p-6 border-b border-gray-200">
-          <LineItemGrid lines={lines} onChange={setLines} itemOptions={itemOptions} />
+          <LineItemGrid lines={lines} onChange={setLines} accounts={lineAccounts} />
         </div>
 
         <div className="p-6 flex justify-end">

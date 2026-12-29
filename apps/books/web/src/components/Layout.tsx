@@ -41,6 +41,7 @@ const navigation = [
     children: [
       { name: 'Vendors', href: '/vendors' },
       { name: 'Bills', href: '/bills' },
+      { name: 'Expenses', href: '/expenses' },
     ],
   },
   {

@@ -597,7 +597,7 @@ export class JournalService {
 
   private async validateJournalEntry(organizationId: string, dto: CreateJournalDto) {
     // Validate all accounts exist and belong to organization
-    const accountIds = dto.lines.map((l) => l.accountId);
+    const accountIds = [...new Set(dto.lines.map((l) => l.accountId))];
     const accounts = await this.prisma.account.findMany({
       where: { id: { in: accountIds }, organizationId },
     });

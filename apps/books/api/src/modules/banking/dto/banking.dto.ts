@@ -158,13 +158,19 @@ export class CreateBankTransactionDto {
 
 export class MatchTransactionDto {
   @ApiProperty({ description: 'Journal entry ID to match' })
-  @IsUUID()
+  @IsString()
   journalEntryId: string;
+}
+
+export class AutoCategorizeDto {
+  @IsOptional()
+  @IsBoolean()
+  useAi?: boolean;
 }
 
 export class CategorizeTransactionDto {
   @ApiProperty({ description: 'Expense/Income account ID' })
-  @IsUUID()
+  @IsString()
   accountId: string;
 
   @ApiPropertyOptional({ description: 'Description override' })

@@ -8,7 +8,7 @@ import { JournalForm } from '../components/forms/JournalForm';
 import { JournalView } from '../components/forms/JournalView';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../stores/authStore';
-import { formatMoney, formatDate } from '../lib/format';
+import { formatMoney, formatDate, today } from '../lib/format';
 
 export function JournalEntries() {
   const [searchQuery, setSearchQuery] = useState('');
@@ -27,7 +27,7 @@ export function JournalEntries() {
     onError: (e) => window.alert((e as Error).message),
   });
   const reverse = (id: string, number: string) => {
-    const date = window.prompt(`Reverse ${number} on which date? (YYYY-MM-DD)`, new Date().toISOString().slice(0, 10));
+    const date = window.prompt(`Reverse ${number} on which date? (YYYY-MM-DD)`, today());
     if (date) act.mutate({ id, action: 'reverse', body: { reversalDate: date } });
   };
 

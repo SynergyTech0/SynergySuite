@@ -1631,6 +1631,18 @@ model Expense {
   createdBy      String
   approvedBy     String?
   approvedAt     DateTime?
+
+  merchant               String?
+  submittedBy            String?
+  paidFromAccountId      String?
+  reimbursable           Boolean         @default(false)
+  decisionNote           String?
+  journalId              String?
+  reimbursedAt           DateTime?
+  reimbursementJournalId String?
+  reimbursementBatch     String?
+  receipt                ExpenseReceipt?
+
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   documents      Document[]        @relation("ExpenseDocuments")
@@ -1642,6 +1654,17 @@ model Expense {
   @@unique([organizationId, expenseNumber])
   @@index([expenseDate])
   @@index([status])
+}
+
+model ExpenseReceipt {
+  id        String   @id @default(cuid())
+  expenseId String   @unique
+  expense   Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  fileName  String
+  mimeType  String
+  fileSize  Int
+  data      Bytes
+  createdAt DateTime @default(now())
 }
 
 enum InventoryValuationMethod {

@@ -4,6 +4,7 @@ import { BankAccountService } from './bank-account.service';
 import { BankAccountController } from './bank-account.controller';
 import { BankTransactionService } from './bank-transaction.service';
 import { BankTransactionController } from './bank-transaction.controller';
+import { BankAutoCategorizeService } from './bank-autocat.service';
 import { ReconciliationService } from './reconciliation.service';
 import { ReconciliationController } from './reconciliation.controller';
 import { JournalModule } from '../journal/journal.module';
@@ -19,7 +20,7 @@ import { TaxClassificationModule } from '../tax-classification/tax-classificatio
     AccountModule,
     TaxClassificationModule,
   ],
-  providers: [BankAccountService, BankTransactionService, ReconciliationService],
+  providers: [BankAccountService, BankTransactionService, BankAutoCategorizeService, ReconciliationService],
   controllers: [
     BankAccountController,
     BankTransactionController,

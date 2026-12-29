@@ -8,19 +8,24 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery, ApiParam } from '@nestjs/swagger';
 import { BankTransactionService } from './bank-transaction.service';
+import { BankAutoCategorizeService } from './bank-autocat.service';
 import {
   CreateBankTransactionDto,
   CategorizeTransactionDto,
   MatchTransactionDto,
   TransactionStatus,
   ImportStatementDto,
+  AutoCategorizeDto,
 } from './dto/banking.dto';
 
 @ApiTags('bank-transactions')
 @ApiBearerAuth()
 @Controller('organizations/:organizationId/bank-transactions')
 export class BankTransactionController {
-  constructor(private readonly bankTransactionService: BankTransactionService) {}
+  constructor(
+    private readonly bankTransactionService: BankTransactionService,
+    private readonly autoCategorizer: BankAutoCategorizeService,
+  ) {}
 
   @Post()
   @ApiOperation({ summary: 'Create a bank transaction' })
@@ -40,6 +45,18 @@ export class BankTransactionController {
     @Body() dto: ImportStatementDto,
   ) {
     return this.bankTransactionService.importStatement(organizationId, dto);
+  }
+
+  @Post('auto-categorize')
+  @ApiOperation({ summary: 'Suggest a category for each line in review; nothing posts until a person adds it' })
+  async autoCategorize(@Param('organizationId') organizationId: string, @Body() dto: AutoCategorizeDto) {
+    return this.autoCategorizer.run(organizationId, dto.useAi);
+  }
+
+  @Get('match-suggestions')
+  @ApiOperation({ summary: 'For lines in review, the ledger entry each one most likely belongs to' })
+  async matchSuggestions(@Param('organizationId') organizationId: string) {
+    return this.bankTransactionService.matchSuggestions(organizationId);
   }
 
   @Get()

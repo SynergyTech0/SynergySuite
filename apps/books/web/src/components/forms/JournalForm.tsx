@@ -5,7 +5,7 @@ import { FormModal, Field } from '../ui';
 import { useAccounts } from '../../hooks/useAccounts';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../stores/authStore';
-import { formatMoney } from '../../lib/format';
+import { formatMoney, today } from '../../lib/format';
 
 type Line = { accountId: string; debit: string; credit: string; description: string };
 const blankLine = (): Line => ({ accountId: '', debit: '', credit: '', description: '' });
@@ -15,7 +15,7 @@ export function JournalForm({ onClose }: { onClose: () => void }) {
   const orgId = useAuth((s) => s.user?.organizationId);
   const qc = useQueryClient();
   const accounts = useAccounts();
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(today());
   const [description, setDescription] = useState('');
   const [reference, setReference] = useState('');
   const [post, setPost] = useState(true);

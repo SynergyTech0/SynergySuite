@@ -83,7 +83,7 @@ export function BankTransactions() {
           </button>
           <button className="btn-primary" onClick={() => autoCategorize.mutate(true)} disabled={autoCategorize.isPending}>
             {autoCategorize.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
-            Auto-Categorize All
+            Suggest categories
           </button>
         </div>
       </div>
@@ -92,8 +92,8 @@ export function BankTransactions() {
 
       {autoCategorize.data && (
         <p className="text-sm text-gray-700">
-          Categorized {autoCategorize.data.categorized + autoCategorize.data.aiCategorized} of {autoCategorize.data.total}
-          {autoCategorize.data.remaining > 0 && ` · ${autoCategorize.data.remaining} still need review`}.
+          Suggested a category for {autoCategorize.data.categorized + autoCategorize.data.aiCategorized} of {autoCategorize.data.total}. Check and
+          add them under For Review.
         </p>
       )}
       {autoCategorize.isError && (

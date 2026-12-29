@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { RefreshCw, Sparkles, Check, Ban, Loader2 } from 'lucide-react';
+import { RefreshCw, Sparkles, Check, Ban, Link2, Loader2 } from 'lucide-react';
 import { PageHeader, Card, TabBar } from '../components/ui';
 import type { Tab } from '../components/ui';
 import { formatMoney, formatDate } from '../lib/format';
 import { useOrgList, num } from '../hooks/useOrgList';
-import { useAccounts } from '../hooks/useAccounts';
-import { useBankTxnActions } from '../hooks/useBankFeed';
+import { AccountSelect } from '../components/forms/AccountSelect';
+import { useBankTxnActions, useMatchSuggestions } from '../hooks/useBankFeed';
 import type { BankTxn } from '../hooks/useBankFeed';
 import { useBankAccounts, useUpdateBankFeed } from '../hooks/useBankAccounts';
 
@@ -16,29 +16,25 @@ export function BankFeedReview() {
   const review = useOrgList<BankTxn>('bank-transactions', { status: 'UNMATCHED' });
   const excluded = useOrgList<BankTxn>('bank-transactions', { status: 'EXCLUDED' });
   const all = useOrgList<BankTxn>('bank-transactions'); // categorized = everything actioned into the books
-  const accountsQ = useAccounts();
+  const matches = useMatchSuggestions();
   const bankAccountsQ = useBankAccounts();
   const updateFeed = useUpdateBankFeed();
-  const { categorize, exclude } = useBankTxnActions();
+  const { categorize, exclude, match } = useBankTxnActions();
 
   // "Categorized" = anything that's left the review queue and isn't excluded
   // (categorize sets CLEARED, matching sets MATCHED/RECONCILED, etc.).
   const categorizedRows = (all.data?.items ?? []).filter((t) => !['UNMATCHED', 'EXCLUDED'].includes(t.status));
   const categorizedCount = (all.data?.total ?? 0) - (review.data?.total ?? 0) - (excluded.data?.total ?? 0);
 
-  const categoryAccounts = (accountsQ.data ?? []).filter(
-    (a) => ['EXPENSE', 'REVENUE'].includes(a.accountType) && a.isActive !== false,
-  );
-  const defaultAccountId = categoryAccounts[0]?.id ?? '';
   const [picks, setPicks] = useState<Record<string, string>>({});
-  const pickFor = (id: string) => picks[id] ?? defaultAccountId;
+  const pickFor = (t: BankTxn) => picks[t.id] ?? t.categoryAccountId ?? '';
   const [added, setAdded] = useState<Record<string, boolean>>({});
   const pendingId = categorize.isPending ? (categorize.variables as { id: string } | undefined)?.id : undefined;
 
-  const addRow = (id: string) => {
+  const addRow = (t: BankTxn) => {
     categorize.mutate(
-      { id, accountId: pickFor(id) },
-      { onSuccess: () => setAdded((a) => ({ ...a, [id]: true })) },
+      { id: t.id, accountId: pickFor(t) },
+      { onSuccess: () => setAdded((a) => ({ ...a, [t.id]: true })) },
     );
   };
 
@@ -67,8 +63,13 @@ export function BankFeedReview() {
       {updateFeed.data && (
         <div className="mb-4 text-sm text-gray-700 bg-primary-50 border border-primary-100 rounded-lg px-4 py-2">
           Synced {updateFeed.data.linked} account{updateFeed.data.linked === 1 ? '' : 's'} · {updateFeed.data.imported} new
-          transaction{updateFeed.data.imported === 1 ? '' : 's'} · {updateFeed.data.categorized + updateFeed.data.aiCategorized} auto-categorized
-          {updateFeed.data.remaining > 0 && ` · ${updateFeed.data.remaining} need review`}.
+          transaction{updateFeed.data.imported === 1 ? '' : 's'} · {updateFeed.data.categorized + updateFeed.data.aiCategorized} got a
+          suggested category{updateFeed.data.remaining > 0 && ` · ${updateFeed.data.remaining} need one from you`}.
+        </div>
+      )}
+      {(categorize.isError || match.isError || exclude.isError) && (
+        <div className="mb-4 text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-4 py-2">
+          {((categorize.error || match.error || exclude.error) as Error).message}
         </div>
       )}
       {updateFeed.isError && (
@@ -147,18 +148,17 @@ export function BankFeedReview() {
                         <td className="px-4 py-2.5 text-sm font-medium text-gray-900">{t.description || '—'}</td>
                         {tab === 'review' && (
                           <td className="px-4 py-2.5">
-                            <select
-                              value={pickFor(t.id)}
-                              onChange={(e) => setPicks((p) => ({ ...p, [t.id]: e.target.value }))}
+                            <AccountSelect
+                              label={`Category for ${t.description || 'this line'}`}
+                              value={pickFor(t)}
+                              onChange={(accountId) => setPicks((p) => ({ ...p, [t.id]: accountId }))}
                               className="w-full max-w-[13rem] px-2 py-1.5 text-sm rounded-md border border-gray-300 bg-white focus:outline-none focus:ring-1 focus:ring-primary-500"
-                            >
-                              {categoryAccounts.length === 0 && <option value="">No accounts</option>}
-                              {categoryAccounts.map((a) => (
-                                <option key={a.id} value={a.id}>
-                                  {a.accountNumber} · {a.name}
-                                </option>
-                              ))}
-                            </select>
+                            />
+                            {matches.data?.[t.id] && (
+                              <p className="text-xs text-gray-500 mt-1">
+                                Looks like {matches.data[t.id].reference || matches.data[t.id].entryNumber}, already in the ledger
+                              </p>
+                            )}
                           </td>
                         )}
                         <td className="px-4 py-2.5 text-sm text-right tabular-nums text-gray-900">{spent ? formatMoney(num(t.amount)) : ''}</td>
@@ -166,10 +166,27 @@ export function BankFeedReview() {
                         {tab === 'review' && (
                           <td className="px-4 py-2.5 text-right whitespace-nowrap">
                             <div className="inline-flex gap-1">
+                              {matches.data?.[t.id] && !added[t.id] && (
+                                <button
+                                  className="btn-primary text-xs py-1.5 px-3"
+                                  disabled={match.isPending}
+                                  title={matches.data[t.id].description ?? undefined}
+                                  onClick={() => match.mutate({ id: t.id, journalId: matches.data![t.id].journalId })}
+                                >
+                                  <Link2 className="w-3.5 h-3.5 mr-1" />
+                                  Match
+                                </button>
+                              )}
                               <button
-                                className={added[t.id] ? 'btn-secondary text-xs py-1.5 px-3 opacity-60 cursor-default' : 'btn-primary text-xs py-1.5 px-3'}
-                                disabled={added[t.id] || !pickFor(t.id) || pendingId === t.id}
-                                onClick={() => addRow(t.id)}
+                                className={
+                                  added[t.id]
+                                    ? 'btn-secondary text-xs py-1.5 px-3 opacity-60 cursor-default'
+                                    : matches.data?.[t.id]
+                                      ? 'btn-secondary text-xs py-1.5 px-3'
+                                      : 'btn-primary text-xs py-1.5 px-3'
+                                }
+                                disabled={added[t.id] || !pickFor(t) || pendingId === t.id}
+                                onClick={() => addRow(t)}
                               >
                                 {pendingId === t.id ? (
                                   <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
@@ -199,8 +216,8 @@ export function BankFeedReview() {
       </Card>
 
       <p className="text-xs text-gray-400 mt-3">
-        Transactions flow in from the linked bank via Stripe Financial Connections. Accepting a row posts it to the
-        general ledger under the chosen account.
+        Lines come from the linked bank or an imported statement. Add posts a line to the ledger under the account you pick. Match
+        ties it to an entry that is already there, so it is not counted twice.
       </p>
     </div>
   );

@@ -20,6 +20,7 @@ const COLUMNS: Column[] = [
   {
     heading: 'Vendors',
     items: [
+      { name: 'Expense', href: '/expenses?new=1' },
       { name: 'Bill', href: '/bills/new' },
       { name: 'Vendor', href: '/vendors?new=1' },
     ],
