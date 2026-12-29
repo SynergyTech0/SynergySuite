@@ -16,6 +16,9 @@ export const PAY_COLUMNS = {
   state: ['state', 'work state'],
   stateWages: ['state wages', 'state taxable wages', 'nc wages'],
   stateTax: ['state income tax', 'state withholding', 'nc income tax', 'nc withholding'],
+  state2: ['state 2', 'second state', 'other state'],
+  stateWages2: ['state wages 2', 'second state wages', 'other state wages'],
+  stateTax2: ['state income tax 2', 'state withholding 2', 'second state income tax', 'other state income tax'],
   retirement401k: ['401k', '401 k', '401k employee', '401 k employee'],
   healthCoverageCost: ['health coverage cost', 'employer health coverage'],
 } as const;
@@ -23,8 +26,8 @@ export const PAY_COLUMNS = {
 export type PayColumn = keyof typeof PAY_COLUMNS;
 
 const REQUIRED: PayColumn[] = ['employee', 'payDate', 'gross', 'federalTax', 'socialSecurityTax', 'medicareTax'];
-const DEDUCTIONS: PayColumn[] = ['federalTax', 'socialSecurityTax', 'medicareTax', 'additionalMedicareTax', 'stateTax', 'retirement401k'];
-const WAGES: PayColumn[] = ['federalWages', 'socialSecurityWages', 'medicareWages', 'stateWages', 'healthCoverageCost'];
+const DEDUCTIONS: PayColumn[] = ['federalTax', 'socialSecurityTax', 'medicareTax', 'additionalMedicareTax', 'stateTax', 'stateTax2', 'retirement401k'];
+const WAGES: PayColumn[] = ['federalWages', 'socialSecurityWages', 'medicareWages', 'stateWages', 'healthCoverageCost', 'stateWages2'];
 
 export interface ImportedPay extends PayStatement {
   employeeName: string;
@@ -94,7 +97,10 @@ export function readPayFile(text: string, chosen: Partial<Record<PayColumn, stri
     try {
       const amount = (n: PayColumn): number => (cell(n) ? readAmount(cell(n)) * (flipped.has(n) ? -1 : 1) + 0 : 0);
       const wage = (n: PayColumn): number | null => (cell(n) ? readAmount(cell(n)) : null);
-      const [federalWages, socialSecurityWages, medicareWages, stateWages, healthCoverageCost] = WAGES.map(wage);
+      const [federalWages, socialSecurityWages, medicareWages, stateWages, healthCoverageCost, stateWages2] = WAGES.map(wage);
+      const [state, state2] = [cell('state').toUpperCase(), cell('state2').toUpperCase()];
+      if (!state2 && (stateWages2 || amount('stateTax2'))) throw new Error('The second state has pay or tax but no name');
+      if (state2 && (!state || state === state2)) throw new Error('The second state needs a different first state');
       const employeeId = plain(name);
       const count = (seen.get(`${employeeId}|${payDate}`) ?? 0) + 1;
       seen.set(`${employeeId}|${payDate}`, count);
@@ -112,9 +118,10 @@ export function readPayFile(text: string, chosen: Partial<Record<PayColumn, stri
         socialSecurityTax: amount('socialSecurityTax'),
         medicareTax: amount('medicareTax'),
         additionalMedicareTax: amount('additionalMedicareTax'),
-        state: cell('state').toUpperCase() || null,
+        state: state || null,
         stateWages,
         stateTax: amount('stateTax'),
+        ...(state2 ? { otherStates: [{ state: state2, wages: stateWages2, tax: amount('stateTax2') }] } : {}),
         retirement401k: amount('retirement401k'),
         healthCoverageCost,
       });

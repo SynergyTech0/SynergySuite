@@ -138,4 +138,19 @@ describe('amounts', () => {
   it('reads dollars into cents', () => {
     expect([toCents('$1,234.5'), toCents('-10'), toCents('1.234'), toCents('')]).toEqual([123_450, -1_000, null, null]);
   });
+
+  it('asks for other states’ tax IDs and says who files there', async () => {
+    const filer = { name: 'Sample Co', address: { line1: '1 Main St', city: 'Raleigh', state: 'NC', zip: '27601' }, contactName: 'Pat', contactPhone: '919-555-0100', contactEmail: 'pat@example.com', ein: '*****6789', ncWithholdingAccount: null, stateIds: { IL: '*****5678' } };
+    const w2 = { employeeId: 'e1', boxes: { wages: fig(100_000) }, states: ['NC', 'NJ'].map((state) => ({ state, wages: fig(100_000), tax: fig(1_500) })), problems: [] };
+    serve({ [`${E}/filer`]: { filer }, [`${E}/2026/w2`]: [w2], [`${E}/2026/workers`]: [], [`${E}/2026/filings`]: [], [`${E}/2026/941?quarter=1`]: { dueDate: '2026-04-30', lines: {}, problems: [] }, [`${E}/2026/940`]: { dueDate: '2027-02-01', lines: {}, problems: [] } });
+    renderWithProviders(<TaxFilings />);
+    fireEvent.click(screen.getByText('Payroll forms'));
+    expect(await screen.findByText(/does not make the W-2 filing for NJ/)).toBeTruthy();
+    expect(screen.getByText('Box 17, NJ income tax')).toBeTruthy();
+    fireEvent.click(screen.getByText('Company details'));
+    expect((await screen.findByLabelText('IL state tax ID') as HTMLInputElement).placeholder).toBe('*****5678');
+    fireEvent.change(await screen.findByLabelText('NJ state tax ID'), { target: { value: '123456789000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent('PUT', `${E}/filer`)?.body.stateIds).toEqual({ NJ: '123456789000' }));
+  });
 });

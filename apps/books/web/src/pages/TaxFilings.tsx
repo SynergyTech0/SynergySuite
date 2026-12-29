@@ -34,7 +34,7 @@ export function TaxFilings() {
       {tab === 'contractors' && <ContractorsTab year={YEAR} />}
       {tab === 'payroll' && <PayrollTab year={YEAR} />}
       {tab === 'corporate' && <CorporateTab year={YEAR} />}
-      {tab === 'company' && <CompanyTab />}
+      {tab === 'company' && <CompanyTab year={YEAR} />}
     </div>
   );
 }

@@ -17,7 +17,7 @@ const STATE: Record<Filing['state'], { label: string; variant: 'success' | 'warn
 const WHERE: Record<FormName, string> = {
   '1099-NEC': 'Upload the file in the IRS IRIS portal, then enter the receipt number it gives you.',
   '1099-MISC': 'Upload the file in the IRS IRIS portal, then enter the receipt number it gives you.',
-  'W-2': 'Upload the file in Social Security’s Business Services Online, then enter the receipt number it gives you.',
+  'W-2': 'Upload the file in Social Security’s Business Services Online, then enter the receipt number it gives you. North Carolina gets the file ending in NC on its eNC3 page, or this same file if there is only one.',
   '941': 'Books cannot send this form yet. File it another way with these figures, then enter the confirmation number.',
   '940': 'Books cannot send this form yet. File it another way with these figures, then enter the confirmation number.',
   '1120': 'Books cannot send this return yet. File it another way with these figures, then enter the confirmation number.',
