@@ -197,7 +197,7 @@ export function computePaycheck(p: PayProfile, h: Hours, rules: CompanyRules, yt
   if (p.stateMethod === "flat") {
     stateTax = pct(stateWages, p.stateRatePercent);
   } else if (p.state) {
-    const st = stateTable(p.state);
+    const st = stateTable(p.state, year);
     if (!st) {
       warnings.push(`No withholding table for ${p.state.toUpperCase()}; no state tax taken. Set a flat rate on the pay profile.`);
     } else {

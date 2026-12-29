@@ -61,6 +61,23 @@ export const TAX_YEARS: Record<number, TaxYear> = {
     futaWageBase: 7_000,
     source: "IRS Rev. Proc. 2025-32 (brackets and standard deduction), SSA 2026 wage base",
   },
+  2027: {
+    year: 2027,
+    standardDeduction: { single: 16_600, married: 33_200, head: 24_925 },
+    brackets: {
+      single: [[12_800, 0.1], [52_025, 0.12], [109_125, 0.22], [208_325, 0.24], [264_550, 0.32], [661_375, 0.35], [INF, 0.37]],
+      married: [[25_600, 0.1], [104_050, 0.12], [218_250, 0.22], [416_650, 0.24], [529_100, 0.32], [793_650, 0.35], [INF, 0.37]],
+      head: [[18_250, 0.1], [69_650, 0.12], [109_100, 0.22], [208_300, 0.24], [264_550, 0.32], [661_350, 0.35], [INF, 0.37]],
+    },
+    socialSecurityRate: 0.062,
+    socialSecurityWageBase: 192_300,
+    medicareRate: 0.0145,
+    additionalMedicareRate: 0.009,
+    additionalMedicareThreshold: 200_000,
+    futaRate: 0.006,
+    futaWageBase: 7_000,
+    source: "IRS Publication 15-T for 2027 (percentage method tables), SSA 2027 wage base",
+  },
 };
 
 export function taxYear(year: number): { table: TaxYear; exact: boolean } {

@@ -21,6 +21,8 @@ Pay runs go draft, approved, paid. A draft fills itself in from each person's pa
 
 What it calculates: salary (prorated for people who start or leave mid-period) and hourly pay with overtime, holiday, vacation and sick hours; federal income tax withholding by the IRS Publication 15-T percentage method for 2026 W-4s; Social Security up to the wage base, Medicare with the additional 0.9%, employer FUTA, an employer state unemployment rate on its own wage base, and state income tax withholding for all 50 states and DC (below). Pre-tax 401(k) and Section 125 benefits, Roth and after-tax deductions, yearly limits and an employer match.
 
+Federal figures are in for 2026 and 2027, and a paycheck uses the year of its pay date. North Carolina has both years too. Other states still use 2026 figures on 2027 paychecks, and the paycheck says so.
+
 State withholding uses each state's own annualized formula from its 2026 publication (2025 for Alabama and Kansas, whose tables carry over): standard deduction, personal exemption and allowances, flat rate or brackets by filing status, per-allowance credits, and federal tax subtracted where the state does that. Enter what the employee put on the state's form (DE 4, IT-2104, G-4 and so on) on their Pay tab, or pick "a flat percent" to keep a rate you set yourself. The figures and the publication each comes from live in `lib/payroll/state-tables.ts`, so a new year is a data change. Known gaps, noted in that file: phase-outs and low-income credits some states add (ME, WI, CT, OR, UT, SC, AR, CA, MA), the NY flat rate on very high wages, and local taxes (cities, counties, school districts). Figures for AL, CT, DC, DE, NJ, PA and WI came from secondary summaries; check those against the state's guide before relying on them.
 
 Direct deposit: each person's Pay tab has their legal name, address, Social Security number and bank account. The two numbers are encrypted with `HR_DATA_KEY` and only their last four digits are shown again or written to the audit log. Under Payroll, **Company and bank** holds the EIN, address, state account numbers and your bank's ACH details. An approved or paid run then has a **Deposit file**: a NACHA PPD file of every direct-deposit paycheck to upload to your bank. Savings accounts get savings credits, and a balancing debit from the company account is added if your bank wants balanced files. The download is refused while anyone paid by deposit has no bank account on file, so nobody is left out without notice.
@@ -29,7 +31,7 @@ Tax forms: the Payroll page's **Tax forms** section works out, from paid runs, F
 
 What it does not do yet: local taxes, tips, third-party sick pay, Box 12 DD (health coverage cost), FUTA credit reduction states, and state W-2 files in each state's own format.
 
-**Check before paying real people.** The tax figures are written from the published 2026 IRS tables and tested against hand-worked examples, but nobody has certified them. Compare a run against a payroll provider or Publication 15-T before relying on it.
+**Check before paying real people.** The tax figures are written from the published 2026 and 2027 IRS tables and tested against hand-worked examples, but nobody has certified them. Compare a run against a payroll provider or Publication 15-T before relying on it.
 
 ### Posting to Books
 
