@@ -182,7 +182,7 @@ export function PayrollTab({ year }: { year: number }) {
   };
   return (
     <>
-      <Section title="Paychecks" note="Paid pay runs in Books are here already. For paychecks from another payroll provider, add its CSV export of every paycheck. Pay taxed by two states goes in the columns State 2, State wages 2 and State income tax 2. Loading the same pay dates again replaces them.">
+      <Section title="Paychecks" note="Paid pay runs in Books are here already. For paychecks from another payroll provider, add its CSV export of every paycheck. Pay taxed by two states goes in the columns State 2, State wages 2 and State income tax 2. Tax that was due but not taken out goes in the columns Federal income tax not withheld, Social Security not withheld and Medicare not withheld: the company owes it, and the W-2 leaves it out. Loading the same pay dates again replaces them.">
         <Problem error={workers.error || w2s.error || load.error} />
         <input type="file" accept=".csv" aria-label="Paycheck export" onChange={(e) => read(e.target.files?.[0])} />
         {load.data && (

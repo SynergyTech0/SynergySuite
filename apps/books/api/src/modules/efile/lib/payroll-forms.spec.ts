@@ -3,6 +3,7 @@ import { buildForm940 } from './form-940';
 import { buildForm941 } from './form-941';
 import { buildForm944 } from './form-944';
 import { buildNc3, nc3Record } from './nc3';
+import { readPayFile } from './pay-import';
 import { rulesFor } from './rules';
 import { buildW2s, type PayStatement } from './w2';
 
@@ -152,6 +153,46 @@ describe('Form 944', () => {
     const f = buildForm944({ ...base, deposits: null, lookbackTax: null, toldToFile: false }, rules);
     expect(f.lines['11'].cents).toBeNull();
     expect(f.problems.join(' ')).toMatch(/told in writing.*lookback/);
+  });
+});
+
+describe('Pay with no tax taken out', () => {
+  const csv = [
+    'Employee,Pay date,Gross,Federal wages,Social Security wages,Medicare wages,Federal income tax,Social Security,Medicare,State,Federal income tax not withheld,Social Security not withheld,Medicare not withheld',
+    'Ana Lee,05/15/2026,5000.00,5000.00,5000.00,5000.00,0,0,0,NC,800.00,310.00,72.50',
+  ].join('\n');
+  const read = readPayFile(csv);
+  const run = (over: Partial<PayStatement> = {}): PayStatement[] => read.statements.map((p) => ({ ...p, stateWages: p.gross, ...over }));
+
+  it('reads what was due but not withheld', () => {
+    expect(read.problems).toEqual([]);
+    expect(read.unusedColumns).toEqual([]);
+    expect(read.statements[0].notWithheld).toEqual({ federalTax: 80000, socialSecurityTax: 31000, medicareTax: 7250 });
+  });
+
+  it('owes both halves and the income tax on the 941 and 944', () => {
+    const f941 = buildForm941({ statements: run(), deposits: [], lookbackTax: 0, priorQuarterTax: 0, activeOnThe12th: 1 }, 2, rules);
+    expect(f941.lines['3'].cents).toBe(80000);
+    expect(Math.abs(f941.lines['7'].cents as number)).toBeLessThan(3);
+    expect(f941.lines['12'].cents).toBe(80000 + 2 * (31000 + 7250));
+    expect(f941.months).toEqual([0, 156500, 0]);
+    expect(f941.problems).toEqual([]);
+    const f944 = buildForm944({ statements: run(), deposits: [], lookbackTax: 0, toldToFile: true }, rules);
+    expect(f944.lines['9'].cents).toBe(156500);
+    expect(f944.problems).toEqual([]);
+  });
+
+  it('shows only tax really withheld on the W-2', () => {
+    const [w2] = buildW2s(run(), rules);
+    expect(w2.boxes.wages.cents).toBe(500000);
+    expect([w2.boxes.federalTax.cents, w2.boxes.socialSecurityTax.cents, w2.boxes.medicareTax.cents]).toEqual([0, 0, 0]);
+    expect(w2.problems).toEqual([]);
+  });
+
+  it('still flags a paycheck that says nothing about the missing tax', () => {
+    const plain = run({ notWithheld: undefined });
+    expect(buildW2s(plain, rules)[0].problems).toHaveLength(2);
+    expect(buildForm944({ statements: plain, deposits: [], lookbackTax: 0, toldToFile: true }, rules).problems).toHaveLength(1);
   });
 });
 

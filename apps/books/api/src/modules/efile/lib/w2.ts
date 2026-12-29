@@ -28,6 +28,7 @@ export interface PayStatement {
   healthCoverageCost: number | null;
   futaExempt?: number;
   rothRetirement?: number;
+  notWithheld?: { federalTax: number; socialSecurityTax: number; medicareTax: number };
 }
 
 export interface W2 {
@@ -49,6 +50,8 @@ export interface W2 {
 const NO_WAGE_TAX = ['AK', 'FL', 'NV', 'NH', 'SD', 'TN', 'TX', 'WA', 'WY'];
 
 export const statePay = (p: PayStatement): StatePay[] => [{ state: p.state, wages: p.stateWages, tax: p.stateTax }, ...(p.otherStates ?? [])];
+
+export const notWithheld = (p: PayStatement): NonNullable<PayStatement['notWithheld']> => p.notWithheld ?? { federalTax: 0, socialSecurityTax: 0, medicareTax: 0 };
 
 export const paySource = (p: PayStatement, cents: number, label: string): Source => ({
   kind: p.imported ? 'imported-pay' : 'paycheck',
@@ -100,17 +103,18 @@ export function buildW2s(statements: PayStatement[], rules: YearRules): W2[] {
     if (mine.some((p) => p.rothRetirement)) problems.push('Roth 401(k) pay goes in box 12 with code AA, which Books does not fill in yet.');
 
     const tolerance = mine.length;
+    const short = (pick: 'socialSecurityTax' | 'medicareTax'): number => mine.reduce((t, p) => t + notWithheld(p)[pick], 0);
     const ssWages = boxes.socialSecurityWages.cents;
     if (ssWages !== null) {
       const expected = mulRate(ssWages, rules.socialSecurityRate);
-      if (Math.abs(expected - (boxes.socialSecurityTax.cents ?? 0)) > tolerance) {
+      if (Math.abs(expected - (boxes.socialSecurityTax.cents ?? 0) - short('socialSecurityTax')) > tolerance) {
         problems.push('Social Security tax withheld does not match 6.2% of the wages.');
       }
     }
     const medWages = boxes.medicareWages.cents;
     if (medWages !== null) {
       const expected = mulRate(medWages, rules.medicareRate) + mulRate(Math.max(0, medWages - rules.additionalMedicareStart), rules.additionalMedicareRate);
-      if (Math.abs(expected - (boxes.medicareTax.cents ?? 0)) > tolerance) {
+      if (Math.abs(expected - (boxes.medicareTax.cents ?? 0) - short('medicareTax')) > tolerance) {
         problems.push('Medicare tax withheld does not match the Medicare rate.');
       }
     }
