@@ -55,17 +55,6 @@ export class VendorController {
     });
   }
 
-  @Get('1099-report/:year')
-  @ApiOperation({ summary: 'Get 1099 report for tax year' })
-  @ApiParam({ name: 'organizationId', description: 'Organization ID' })
-  @ApiParam({ name: 'year', description: 'Tax year' })
-  async get1099Report(
-    @Param('organizationId') organizationId: string,
-    @Param('year') year: string,
-  ) {
-    return this.vendorService.get1099Report(organizationId, parseInt(year, 10));
-  }
-
   @Get(':id')
   @ApiOperation({ summary: 'Get vendor by ID' })
   async findById(

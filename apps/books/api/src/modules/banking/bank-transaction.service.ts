@@ -179,7 +179,7 @@ export class BankTransactionService {
       include: {
         bankAccount: true,
         categoryAccount: true,
-        vendor: true,
+        vendor: { select: { id: true, name: true, email: true, phone: true, address: true } },
         customer: true,
         matchedJournal: { include: { lines: true } },
       },

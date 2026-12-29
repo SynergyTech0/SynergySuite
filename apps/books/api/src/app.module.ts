@@ -18,7 +18,7 @@ import { RecurringModule } from './modules/recurring/recurring.module';
 import { ReportExportsModule } from './modules/report-exports/report-exports.module';
 import { TaxAdvisorModule } from './modules/tax-advisor/tax-advisor.module';
 import { VendorCreditModule } from './modules/vendor-credit/vendor-credit.module';
-import { Form1099Module } from './modules/form-1099/form-1099.module';
+import { EfileModule } from './modules/efile/efile.module';
 import { OrganizationModule } from './modules/organization/organization.module';
 import { AccountModule } from './modules/account/account.module';
 import { JournalModule } from './modules/journal/journal.module';
@@ -109,7 +109,7 @@ import { MobileDepositModule } from './modules/mobile-deposit/mobile-deposit.mod
     ReportExportsModule,
     TaxAdvisorModule,
     VendorCreditModule,
-    Form1099Module,
+    EfileModule,
     BankLinkingModule,
     TaxAiModule,
   ],
