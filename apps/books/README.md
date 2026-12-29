@@ -22,6 +22,9 @@ transaction posts a balanced journal entry, and the reports read those entries.
   Lines wait in For review, where Books suggests a category or an entry already in the
   ledger; nothing posts until a person adds or matches the line.
 - **Payroll and time**: employees, pay runs, timesheets, EFTPS deposit files.
+- **Inventory**: items, bundles, stock on hand.
+- **Fixed assets**: depreciation schedules.
+- **Sales tax**: rates, liabilities and filing.
 - **Tax filings**: works out 1099-NEC, 1099-MISC, W-2, 941, 940 and 1120 figures for a
   calendar year from payments, imported paychecks and the ledger, with the entries behind
   each figure, on the Tax Filings page. Anything unknown is listed as missing, including bank
@@ -30,9 +33,6 @@ transaction posts a balanced journal entry, and the reports read those entries.
   for Social Security. The 941, 940 and 1120 are figures only; Books does not send them.
   Tax numbers are encrypted and shown as the last four digits. Only admins and
   accountants can open any of it.
-- **Inventory**: items, bundles, stock on hand.
-- **Fixed assets**: depreciation schedules.
-- **Sales tax**: rates, liabilities and filing.
 - **Reports**: profit and loss, balance sheet, trial balance, cash flow, A/R and
   A/P aging, exported as CSV or PDF.
 - **Budgets and forecasts**: plans by account and month, quarter or year (typed in,
