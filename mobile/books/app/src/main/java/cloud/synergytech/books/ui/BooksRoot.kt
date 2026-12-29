@@ -49,6 +49,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,14 +70,17 @@ import cloud.synergytech.ui.PrimaryButton
 import cloud.synergytech.ui.SecondaryButton
 import cloud.synergytech.ui.SynergyScreen
 import java.io.File
+import kotlinx.coroutines.launch
 
 @Composable
 fun BooksRoot(model: AppModel, snapRequested: MutableState<Boolean>, onUnlock: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(model.notice) {
         model.notice?.let {
             model.notice = null
-            snackbar.showSnackbar(it)
+            snackbar.currentSnackbarData?.dismiss()
+            scope.launch { snackbar.showSnackbar(it) }
         }
     }
     val snap = rememberSnap(model)
