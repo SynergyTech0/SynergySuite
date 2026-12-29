@@ -15,7 +15,7 @@ const COLUMNS: Column[] = [
     items: [
       { name: 'Invoice', href: '/invoices' },
       { name: 'Receive payment', href: '/invoices' },
-      { name: 'Estimate', href: '/customers' },
+      { name: 'Quote', href: '/quotes/new' },
       { name: 'Sales receipt', href: '/invoices' },
       { name: 'Customer', href: '/customers' },
     ],
