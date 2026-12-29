@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, type EfileFiling } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { vendorKey } from '../banking/bank-text';
 import { toCents } from './lib/figure';
 import type { FilingRecord, FilingState, FilingSystem } from './lib/filing-steps';
 import type { LedgerAccount, LedgerEntry } from './lib/ledger';
@@ -42,33 +43,66 @@ export class PrismaEfileStore implements EfileStore {
 
   async payments(org: string, year: number): Promise<VendorPaymentRow[]> {
     const during = { gte: new Date(`${year}-01-01T00:00:00Z`), lt: new Date(`${year + 1}-01-01T00:00:00Z`) };
-    const [bills, vendorPayments, expenses] = await Promise.all([
+    const [bills, vendorPayments, expenses, bankLines] = await Promise.all([
       this.prisma.billPayment.findMany({
         where: { paymentId: null, bill: { organizationId: org, status: { not: 'VOID' } }, OR: [{ paymentDate: during }, { paymentDate: null, createdAt: during }] },
         include: { bill: { select: { vendorId: true, billNumber: true } } },
       }),
       this.prisma.vendorPayment.findMany({ where: { organizationId: org, paymentDate: during } }),
       this.prisma.expense.findMany({
-        where: { organizationId: org, vendorId: { not: null }, status: { in: ['APPROVED', 'POSTED', 'REIMBURSED'] }, expenseDate: during, OR: [{ detail: null }, { detail: { reimbursable: false } }] },
-        include: { detail: { select: { paidFromAccountId: true } } },
+        where: { organizationId: org, status: { in: ['APPROVED', 'POSTED'] }, expenseDate: during, OR: [{ detail: null }, { detail: { reimbursable: false } }] },
+        include: { detail: { select: { paidFromAccountId: true, merchant: true } } },
+      }),
+      this.prisma.bankTransaction.findMany({
+        where: {
+          bankAccount: { organizationId: org },
+          transactionDate: during,
+          transactionType: 'DEBIT',
+          matchedJournal: { sourceType: 'BANK_FEED', status: 'POSTED', reversedByJournalId: null },
+          OR: [{ vendorId: { not: null } }, { categoryAccount: { accountType: 'EXPENSE' } }],
+        },
+        include: { bankAccount: { select: { accountType: true } } },
       }),
     ]);
     const paidFrom = expenses.map((e) => e.detail?.paidFromAccountId).filter((id): id is string => !!id);
     const cards = new Set((await this.prisma.account.findMany({ where: { organizationId: org, id: { in: paidFrom }, accountType: 'LIABILITY' }, select: { id: true } })).map((a) => a.id));
     return [
-      ...bills.map((p): VendorPaymentRow => ({ kind: 'bill-payment', id: p.id, vendorId: p.bill.vendorId, date: day(p.paymentDate ?? p.createdAt), cents: cents(p.amount), method: p.paymentMethod, fromCardAccount: false, label: `Bill ${p.bill.billNumber}` })),
-      ...vendorPayments.map((p): VendorPaymentRow => ({ kind: 'vendor-payment', id: p.id, vendorId: p.vendorId, date: day(p.paymentDate), cents: cents(p.amount), method: p.paymentMethod, fromCardAccount: false, label: p.reference ?? 'Payment' })),
+      ...bills.map((p): VendorPaymentRow => ({ kind: 'bill-payment', id: p.id, vendorId: p.bill.vendorId, merchant: '', date: day(p.paymentDate ?? p.createdAt), cents: cents(p.amount), method: p.paymentMethod, fromCardAccount: false, label: `Bill ${p.bill.billNumber}` })),
+      ...vendorPayments.map((p): VendorPaymentRow => ({ kind: 'vendor-payment', id: p.id, vendorId: p.vendorId, merchant: '', date: day(p.paymentDate), cents: cents(p.amount), method: p.paymentMethod, fromCardAccount: false, label: p.reference ?? 'Payment' })),
       ...expenses.map((e): VendorPaymentRow => ({
         kind: 'expense',
         id: e.id,
-        vendorId: e.vendorId as string,
+        vendorId: e.vendorId,
+        merchant: vendorKey(e.detail?.merchant ?? e.description) ?? e.detail?.merchant ?? e.description,
         date: day(e.expenseDate),
         cents: cents(e.amount.mul(e.exchangeRate)),
         method: null,
         fromCardAccount: cards.has(e.detail?.paidFromAccountId ?? ''),
         label: `${e.expenseNumber} ${e.description}`,
       })),
+      ...bankLines.map((t): VendorPaymentRow => ({
+        kind: 'bank-line',
+        id: t.id,
+        vendorId: t.vendorId,
+        merchant: t.merchantName ?? vendorKey(t.description ?? '') ?? t.description ?? 'No description',
+        date: day(t.transactionDate),
+        cents: Math.abs(cents(t.amount)),
+        method: t.originalDescription ?? t.description,
+        fromCardAccount: t.bankAccount.accountType === 'CREDIT_CARD',
+        label: t.description ?? '',
+      })),
     ];
+  }
+
+  async bankLinesInReview(org: string, year: number): Promise<number> {
+    return this.prisma.bankTransaction.count({
+      where: {
+        bankAccount: { organizationId: org },
+        transactionType: 'DEBIT',
+        status: 'UNMATCHED',
+        transactionDate: { gte: new Date(`${year}-01-01T00:00:00Z`), lt: new Date(`${year + 1}-01-01T00:00:00Z`) },
+      },
+    });
   }
 
   async accounts(org: string): Promise<LedgerAccount[]> {

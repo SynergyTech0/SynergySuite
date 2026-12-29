@@ -22,6 +22,8 @@ class MemoryStore implements EfileStore {
   organization = async () => ({ name: 'Sample Co', fiscalYearEnd: this.fiscalYearEnd });
   vendors = async () => this.vendorRows;
   payments = async (_o: string, year: number) => this.paymentRows.filter((p) => p.date.startsWith(String(year)));
+  inReview = 0;
+  bankLinesInReview = async () => this.inReview;
   accounts = async () => this.accountRows;
   entries = async () => this.entryRows;
   profiles = async (_o: string, kind: string) => this.profileRows.filter((p) => p.kind === kind);
@@ -76,9 +78,9 @@ describe('from a vendor payment to the IRS file', () => {
   const ready = async (settings = { productionEnabled: false }) => {
     const s = setup(settings);
     s.store.paymentRows = [
-      { kind: 'bill-payment', id: 'b1', vendorId: 'v1', date: '2026-02-01', cents: 150_000, method: 'CHECK', fromCardAccount: false, label: 'Bill 1' },
-      { kind: 'expense', id: 'e1', vendorId: 'v1', date: '2026-03-01', cents: 100_000, method: null, fromCardAccount: false, label: 'Work' },
-      { kind: 'expense', id: 'e2', vendorId: 'v2', date: '2026-03-01', cents: 900_000, method: null, fromCardAccount: true, label: 'Laptop' },
+      { kind: 'bill-payment', id: 'b1', vendorId: 'v1', merchant: '', date: '2026-02-01', cents: 150_000, method: 'CHECK', fromCardAccount: false, label: 'Bill 1' },
+      { kind: 'expense', id: 'e1', vendorId: 'v1', merchant: '', date: '2026-03-01', cents: 100_000, method: null, fromCardAccount: false, label: 'Work' },
+      { kind: 'expense', id: 'e2', vendorId: 'v2', merchant: '', date: '2026-03-01', cents: 900_000, method: null, fromCardAccount: true, label: 'Laptop' },
     ];
     return s;
   };
@@ -112,6 +114,24 @@ describe('from a vendor payment to the IRS file', () => {
 
     s.store.paymentRows[0].cents += 100;
     await expect(s.filings.filesToSend('o', f.id)).rejects.toThrow('changed after approval');
+  });
+
+  it('does not lose payments that name no vendor', async () => {
+    const s = await ready();
+    await answer(s);
+    const line = (id: string, merchant: string, cents: number, method: string): VendorPaymentRow => ({ kind: 'bank-line', id, vendorId: null, merchant, date: '2026-04-01', cents, method, fromCardAccount: false, label: method });
+    s.store.paymentRows.push(line('t1', 'ANA LEE', 50_000, 'Zelle payment to Ana Lee'), line('t2', 'BIG LANDLORD', 300_000, 'CHECK 1021'), line('t3', 'CARDINAL STORE', 700_000, 'CHECKCARD 0401 CARDINAL STORE'));
+    s.store.inReview = 2;
+    const gaps = (await s.filings.prepareFiling('o', '1099-NEC', 2026, 0, 'test', admin)).gaps;
+    expect(gaps).toEqual(['Was BIG LANDLORD a contractor, landlord or lawyer? Pick the vendor or say no.', '2 bank payments are still waiting in bank review for 2026.']);
+    s.store.inReview = 0;
+    await s.filings.tieMerchant('o', 'ANA LEE', 'v1', admin);
+    await s.filings.tieMerchant('o', 'BIG LANDLORD', null, admin);
+    const f = await s.filings.prepareFiling('o', '1099-NEC', 2026, 0, 'test', admin);
+    expect(f.gaps).toEqual([]);
+    const report = await s.filings.report1099('o', 2026);
+    expect(report.payees[0].forms[0].boxes['NEC-1a']?.cents).toBe(300_000);
+    expect(report.untied.map((u) => [u.merchant, u.notByCard, u.answer])).toEqual([['BIG LANDLORD', 300_000, 'not-reportable'], ['CARDINAL STORE', 0, null]]);
   });
 
   it('keeps tax numbers out of everything but the file', async () => {

@@ -165,7 +165,7 @@ export class VendorCreditService {
     const vendorCredit = await this.prisma.vendorCredit.findFirst({
       where: { id: vendorCreditId, organizationId },
       include: {
-        vendor: true,
+        vendor: { select: { id: true, name: true, email: true, phone: true, address: true } },
         lineItems: true,
         applications: { include: { bill: { select: { billNumber: true } } } },
       },

@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ROLES_KEY, RolesGuard, UserRole } from '../auth/guards/roles.guard';
 import { SuiteAuthGuard } from '../auth/guards/suite-auth.guard';
-import { AccountLineDto, AgencyAnswerDto, AnswerDto, ApproveDto, FilerDto, PayeeDto, PayFileDto, PaymentLabelDto, PrepareDto, SentDto, TemplateDto, WorkerDto } from './efile.dto';
+import { AccountLineDto, AgencyAnswerDto, AnswerDto, ApproveDto, FilerDto, MerchantDto, PayeeDto, PayFileDto, PaymentLabelDto, PrepareDto, SentDto, TemplateDto, WorkerDto } from './efile.dto';
 import { FilingError } from './lib/filing-steps';
 import { Filings, type Person } from './lib/filings';
 import { rulesFor } from './lib/rules';
@@ -72,6 +72,13 @@ export class EfileController {
     return { ok: true };
   }
 
+  @Put('merchants')
+  @ApiOperation({ summary: 'Tie payments without a vendor to one, or say they need no 1099' })
+  async tieMerchant(@Param('organizationId') org: string, @Body() dto: MerchantDto, @Req() req: Authed) {
+    await this.filings.tieMerchant(org, dto.merchant, dto.vendorId, who(req));
+    return { ok: true };
+  }
+
   @Put('account-lines')
   @ApiOperation({ summary: 'Pick the return line for an account' })
   async mapAccount(@Param('organizationId') org: string, @Body() dto: AccountLineDto, @Req() req: Authed) {
@@ -129,6 +136,18 @@ export class EfileController {
   @ApiOperation({ summary: 'Form 1120 and North Carolina figures from the ledger' })
   form1120(@Param('organizationId') org: string, @Param('year', ParseIntPipe) year: number) {
     return this.filings.form1120(org, this.year(year));
+  }
+
+  @Get('account-lines')
+  @ApiOperation({ summary: 'Ledger accounts and the return line picked for each' })
+  accounts(@Param('organizationId') org: string) {
+    return this.filings.accountLines(org);
+  }
+
+  @Get(':year/answers')
+  @ApiOperation({ summary: 'Answers given so far for one form' })
+  answers(@Param('organizationId') org: string, @Param('year', ParseIntPipe) year: number, @Query('form') form: string, @Query('quarter') quarter?: string) {
+    return this.filings.answersFor(org, form, this.year(year), Number(quarter) || 0);
   }
 
   @Put(':year/answers')

@@ -88,6 +88,34 @@ const METHODS: [RegExp, PaidBy][] = [
   [/^cash$/i, 'cash'],
 ];
 
+const BANK_METHODS: [RegExp, PaidBy][] = [
+  [/\b(checkcard|debit card|card purchase|pos purchase|purchase)\b/i, 'card'],
+  [/\b(paypal|venmo|cash app|stripe)\b/i, 'payment-app'],
+  [/\bwire\b/i, 'wire'],
+  [/\b(zelle|ach|direct dep)\b|\bdes:/i, 'ach'],
+  [/^check\b/i, 'check'],
+];
+
+const howPaid = (row: VendorPaymentRow): PaidBy | undefined =>
+  row.fromCardAccount ? 'card' : (row.kind === 'bank-line' ? BANK_METHODS : METHODS).find(([pattern]) => pattern.test(row.method ?? ''))?.[1];
+
+export interface UntiedMerchant {
+  merchant: string;
+  cents: number;
+  notByCard: number;
+  payments: Source[];
+  answer: 'not-reportable' | null;
+}
+
+export interface Report1099 {
+  year: number;
+  dueDate: { nec: string; misc: string };
+  payees: PayeeDecision[];
+  untied: UntiedMerchant[];
+  bankLinesInReview: number;
+  gaps: string[];
+}
+
 type AnswerCheck = (value: unknown) => string | null;
 const cents: AnswerCheck = (v) => (Number.isSafeInteger(v) ? null : 'Enter an amount.');
 const positive: AnswerCheck = (v) => (Number.isSafeInteger(v) && (v as number) >= 0 ? null : 'Enter an amount of zero or more.');
@@ -189,6 +217,11 @@ export class Filings {
     await this.store.saveAnswer(org, { topic: 'payment', subject: `${kind}:${id}`, value: { paidFor: label.paidFor, paidBy: label.paidBy }, setBy: by.userId });
   }
 
+  async tieMerchant(org: string, merchant: string, vendorId: string | null, by: Person): Promise<void> {
+    if (vendorId && !(await this.store.vendors(org)).some((v) => v.id === vendorId)) this.refuse('That vendor is not in Books.');
+    await this.store.saveAnswer(org, { topic: 'merchant', subject: merchant, value: { vendorId }, setBy: by.userId });
+  }
+
   async mapAccount(org: string, accountId: string, line: string | null, by: Person): Promise<void> {
     if (line !== null && !RETURN_LINES.has(line)) this.refuse('That is not a line on the return.');
     const account = (await this.store.accounts(org)).find((a) => a.id === accountId);
@@ -197,6 +230,16 @@ export class Filings {
     const income = account?.type === 'REVENUE' || account?.type === 'EXPENSE';
     if (line !== null && balance === income) this.refuse(income ? 'Pick an income or deduction line for this account.' : 'Pick a balance sheet line for this account.');
     await this.store.saveAnswer(org, { topic: 'account-line', subject: accountId, value: line, setBy: by.userId });
+  }
+
+  async accountLines(org: string): Promise<{ id: string; number: string; name: string; type: string; line: string | null }[]> {
+    const [accounts, lines] = await Promise.all([this.store.accounts(org), this.answered(org, 'account-line')]);
+    return accounts.map((a) => ({ ...a, line: (lines.get(a.id) as string | undefined) ?? null }));
+  }
+
+  async answersFor(org: string, form: string, year: number, quarter: number): Promise<Record<string, unknown>> {
+    if (!ANSWERS[form]) this.refuse('Books does not ask questions about that form.');
+    return Object.fromEntries(await this.answered(org, this.topic(form, year, quarter)));
   }
 
   async saveAnswer(org: string, form: '941' | '940' | '1120', year: number, quarter: number, key: string, value: unknown, by: Person): Promise<void> {
@@ -229,9 +272,31 @@ export class Filings {
     return new Map((await this.store.answers(org, [topic])).map((a) => [a.subject, a.value]));
   }
 
-  async report1099(org: string, year: number): Promise<{ year: number; dueDate: { nec: string; misc: string }; payees: PayeeDecision[] }> {
+  async report1099(org: string, year: number): Promise<Report1099> {
     const rules = rulesFor(year);
-    const [payees, rows, labels] = await Promise.all([this.payees(org), this.store.payments(org, year), this.answered(org, 'payment')]);
+    const [payees, all, labels, merchants, bankLinesInReview] = await Promise.all([
+      this.payees(org),
+      this.store.payments(org, year),
+      this.answered(org, 'payment'),
+      this.answered(org, 'merchant'),
+      this.store.bankLinesInReview(org, year),
+    ]);
+    const tied = (r: VendorPaymentRow): string | null => r.vendorId ?? (merchants.get(r.merchant) as { vendorId: string | null } | undefined)?.vendorId ?? null;
+    const rows = all.map((r) => ({ ...r, vendorId: tied(r) }));
+    const source = (r: VendorPaymentRow): Source => ({ kind: r.kind, id: r.id, cents: r.cents, label: `${r.date} ${r.label}`.trim() });
+    const untied: UntiedMerchant[] = [...new Set(rows.filter((r) => !r.vendorId).map((r) => r.merchant))]
+      .map((merchant): UntiedMerchant => {
+        const mine = rows.filter((r) => !r.vendorId && r.merchant === merchant);
+        const total = (list: VendorPaymentRow[]): number => list.reduce((t, r) => t + r.cents, 0);
+        return {
+          merchant,
+          cents: total(mine),
+          notByCard: total(mine.filter((r) => !['card', 'payment-app'].includes(howPaid(r) ?? 'unknown'))),
+          payments: mine.map(source),
+          answer: merchants.has(merchant) ? 'not-reportable' : null,
+        };
+      })
+      .sort((a, b) => b.notByCard - a.notByCard);
     const decisions = payees
       .map((p): Payee => {
         const mine = rows.filter((r) => r.vendorId === p.vendorId);
@@ -245,11 +310,10 @@ export class Filings {
           withheld: [],
           payments: mine.map((r) => {
             const label = (labels.get(`${r.kind}:${r.id}`) ?? {}) as PaymentLabel;
-            const known = r.fromCardAccount ? 'card' : r.method ? METHODS.find(([m]) => m.test(r.method as string))?.[1] : undefined;
             return {
-              source: { kind: r.kind, id: r.id, cents: r.cents, label: `${r.date} ${r.label}`.trim() },
+              source: source(r),
               date: r.date,
-              paidBy: label.paidBy ?? known ?? p.usualBy ?? 'unknown',
+              paidBy: label.paidBy ?? howPaid(r) ?? p.usualBy ?? 'unknown',
               paidFor: label.paidFor ?? p.usualFor ?? 'unknown',
             };
           }),
@@ -257,7 +321,12 @@ export class Filings {
       })
       .filter((p) => p.payments.length)
       .map((p) => decide1099(p, rules));
-    return { year, dueDate: { nec: rules.due.form1099Nec, misc: rules.due.form1099MiscElectronic }, payees: decisions };
+    const open = untied.filter((u) => !u.answer && u.notByCard >= rules.attorneyProceedsMinimum);
+    const gaps = [
+      ...open.map((u) => `Was ${u.merchant} a contractor, landlord or lawyer? Pick the vendor or say no.`),
+      ...(bankLinesInReview ? [`${bankLinesInReview} bank ${bankLinesInReview === 1 ? 'payment is' : 'payments are'} still waiting in bank review for ${year}.`] : []),
+    ];
+    return { year, dueDate: { nec: rules.due.form1099Nec, misc: rules.due.form1099MiscElectronic }, payees: decisions, untied, bankLinesInReview, gaps };
   }
 
   async w2s(org: string, year: number): Promise<W2[]> {
@@ -356,7 +425,8 @@ export class Filings {
     const lineGaps = (lines: Record<string, Figure>): string[] => Object.values(lines).flatMap((f) => (f.cents === null ? f.missing : []));
 
     if (form === '1099-NEC' || form === '1099-MISC') {
-      const { payees } = await this.report1099(org, year);
+      const { payees, gaps: open } = await this.report1099(org, year);
+      gaps.push(...open);
       for (const p of payees) if (p.result === 'needs-answer') gaps.push(...p.questions);
       const mine = payees.filter((p) => p.result === 'form-needed').flatMap((p) => p.forms.filter((f) => f.form === form).map((f) => ({ ...p, boxes: f.boxes })));
       for (const p of mine) gaps.push(...p.blockers);
@@ -420,7 +490,8 @@ export class Filings {
           ncWithholdingAccount: filerSecrets.ncWithholdingAccount,
         };
         gaps.push(...checkEfw2(employer, people));
-        if (!gaps.length) content.files = [{ name: `W2-${year}.txt`, text: attempt(() => writeEfw2(employer, people, { withStates: true }), '') }];
+        const text = gaps.length ? '' : attempt(() => writeEfw2(employer, people, { withStates: true }), '');
+        if (text) content.files = [{ name: `W2-${year}.txt`, text }];
       }
     } else if (form === '941') {
       if (![1, 2, 3, 4].includes(quarter)) this.refuse('Pick a quarter.');

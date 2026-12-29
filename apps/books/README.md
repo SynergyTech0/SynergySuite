@@ -24,7 +24,8 @@ transaction posts a balanced journal entry, and the reports read those entries.
 - **Payroll and time**: employees, pay runs, timesheets, EFTPS deposit files.
 - **Tax filings**: works out 1099-NEC, 1099-MISC, W-2, 941, 940 and 1120 figures for a
   calendar year from payments, imported paychecks and the ledger, with the entries behind
-  each figure. Anything unknown is listed as missing. An admin approves the exact figures
+  each figure, on the Tax Filings page. Anything unknown is listed as missing, including bank
+  payments that name no vendor. An admin approves the exact figures
   before Books releases the 1099 upload file (in the IRS's own template) or the W-2 file
   for Social Security. The 941, 940 and 1120 are figures only; Books does not send them.
   Tax numbers are encrypted and shown as the last four digits. Only admins and

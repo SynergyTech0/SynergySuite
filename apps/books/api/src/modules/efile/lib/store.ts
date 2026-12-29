@@ -14,9 +14,10 @@ export interface StoredProfile {
 }
 
 export interface VendorPaymentRow {
-  kind: 'bill-payment' | 'vendor-payment' | 'expense';
+  kind: 'bill-payment' | 'vendor-payment' | 'expense' | 'bank-line';
   id: string;
-  vendorId: string;
+  vendorId: string | null;
+  merchant: string;
   date: string;
   cents: number;
   method: string | null;
@@ -46,6 +47,7 @@ export interface EfileStore {
   organization(org: string): Promise<{ name: string; fiscalYearEnd: number }>;
   vendors(org: string): Promise<{ id: string; name: string }[]>;
   payments(org: string, year: number): Promise<VendorPaymentRow[]>;
+  bankLinesInReview(org: string, year: number): Promise<number>;
   accounts(org: string): Promise<LedgerAccount[]>;
   entries(org: string, year: number): Promise<LedgerEntry[]>;
   profiles(org: string, kind: ProfileKind): Promise<StoredProfile[]>;

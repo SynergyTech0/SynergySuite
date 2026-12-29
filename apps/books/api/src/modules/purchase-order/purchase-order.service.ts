@@ -76,7 +76,7 @@ export class PurchaseOrderService {
           },
         },
       },
-      include: { lineItems: true, vendor: true },
+      include: { lineItems: true, vendor: { select: { id: true, name: true, email: true, phone: true, address: true } } },
     });
 
     this.logger.log(`Purchase Order ${poNumber} created`);
@@ -86,7 +86,7 @@ export class PurchaseOrderService {
   async getPurchaseOrder(organizationId: string, poId: string) {
     const po = await this.prisma.purchaseOrder.findUnique({
       where: { id: poId },
-      include: { lineItems: true, vendor: true, receipts: true, documents: true },
+      include: { lineItems: true, vendor: { select: { id: true, name: true, email: true, phone: true, address: true } }, receipts: true, documents: true },
     });
 
     if (!po || po.organizationId !== organizationId) {
@@ -103,7 +103,7 @@ export class PurchaseOrderService {
         ...(filters?.vendorId && { vendorId: filters.vendorId }),
         ...(filters?.status && { status: filters.status as any }),
       },
-      include: { lineItems: true, vendor: true },
+      include: { lineItems: true, vendor: { select: { id: true, name: true, email: true, phone: true, address: true } } },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -169,7 +169,7 @@ export class PurchaseOrderService {
     return this.prisma.purchaseOrder.update({
       where: { id: poId },
       data: { status: status as any },
-      include: { lineItems: true, vendor: true },
+      include: { lineItems: true, vendor: { select: { id: true, name: true, email: true, phone: true, address: true } } },
     });
   }
 

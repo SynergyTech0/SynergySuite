@@ -53,10 +53,15 @@ export class WorkerDto {
 }
 
 export class PaymentLabelDto {
-  @IsIn(['bill-payment', 'vendor-payment', 'expense']) kind: 'bill-payment' | 'vendor-payment' | 'expense';
+  @IsIn(['bill-payment', 'vendor-payment', 'expense', 'bank-line']) kind: 'bill-payment' | 'vendor-payment' | 'expense' | 'bank-line';
   @IsString() @IsNotEmpty() id: string;
   @IsOptional() @IsIn(PAID_FOR) paidFor?: PaymentFor;
   @IsOptional() @IsIn(PAID_BY) paidBy?: PaidBy;
+}
+
+export class MerchantDto {
+  @IsString() @IsNotEmpty() @MaxLength(500) merchant: string;
+  @ValidateIf((o: MerchantDto) => o.vendorId !== null) @IsString() vendorId: string | null;
 }
 
 export class AccountLineDto {
