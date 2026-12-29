@@ -1,6 +1,37 @@
 import { RecordWriter } from './fixed-width';
+import { fromSources, known, minus, missing, sum, type Figure } from './figure';
 import type { PostalAddress } from './iris-csv';
+import type { YearRules } from './rules';
 import { checkEin, digitsOf } from './tax-id';
+import { paySource, statePay, type PayStatement } from './w2';
+
+export interface Nc3Figures {
+  year: number;
+  dueDate: string;
+  months: Figure[];
+  lines: Record<'reported' | 'onW2s' | 'on1099s' | 'withheld' | 'difference', Figure>;
+  problems: string[];
+}
+
+export function buildNc3(input: { statements: PayStatement[]; reported: number | null; on1099s: number | null }, rules: YearRules): Nc3Figures {
+  const withheld = input.statements
+    .filter((p) => p.payDate.startsWith(`${rules.year}-`))
+    .flatMap((p) => statePay(p).flatMap((s) => (s.state === 'NC' && s.tax ? [paySource(p, s.tax, 'NC income tax')] : [])));
+  const months = Array.from({ length: 12 }, (_, i) => fromSources(withheld.filter((s) => Number((s.label as string).slice(5, 7)) === i + 1)));
+  const onW2s = fromSources(withheld);
+  const answer = (key: string, cents: number | null, ask: string): Figure => (cents === null ? missing(ask) : known(cents, [{ kind: 'answer', id: key, cents }]));
+  const reported = answer('reported', input.reported, 'How much North Carolina tax did your NC-5 returns report for the year?');
+  const on1099s = answer('on1099s', input.on1099s, 'Was North Carolina tax withheld from anyone who gets a 1099?');
+  const total = sum(onW2s, on1099s);
+  const difference = minus(reported, total);
+  return {
+    year: rules.year,
+    dueDate: rules.due.ncW2,
+    months,
+    lines: { reported, onW2s, on1099s, withheld: total, difference },
+    problems: difference.cents ? ['The NC-5 returns and the W-2s do not agree. Fix that with the Department of Revenue before filing.'] : [],
+  };
+}
 
 export interface Nc3 {
   year: number;

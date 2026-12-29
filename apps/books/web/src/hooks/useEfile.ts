@@ -5,7 +5,7 @@ import { useAuth } from '../stores/authStore';
 export type Source = { kind: string; id: string; cents: number; label?: string };
 export type Figure = { cents: number | null; sources: Source[]; missing: string[] };
 export type Lines = Record<string, Figure>;
-export type FormName = '1099-NEC' | '1099-MISC' | 'W-2' | '941' | '940' | '1120';
+export type FormName = '1099-NEC' | '1099-MISC' | 'W-2' | '941' | '944' | '940' | 'NC-3' | '1120';
 export type Address = { line1: string; line2?: string; city: string; state: string; zip: string };
 
 export type Filer = {
@@ -26,6 +26,8 @@ export type PayeeDetails = {
   name: string;
   kind: string;
   foreign: boolean | null;
+  workedInUs?: boolean | null;
+  w8OnFile?: boolean;
   usualFor?: string;
   usualBy?: string;
   tinType?: 'EIN' | 'SSN';
@@ -58,6 +60,7 @@ export type Worker = {
 };
 export type W2 = { employeeId: string; boxes: Lines; states: { state: string; wages: Figure; tax: Figure }[]; problems: string[] };
 export type PayrollForm = { dueDate: string; lines: Lines; problems: string[]; schedule?: string };
+export type Nc3 = PayrollForm & { months: Figure[] };
 export type Return1120 = {
   federal: { dueDate: string; lines: Lines; reconciliation: Lines; balanceSheet: Record<string, { opening: Figure; closing: Figure }>; problems: string[]; unmapped: { accountId: string }[] };
   northCarolina: { dueDate: string; incomeTax: Figure; franchiseTax: Figure; total: Figure };

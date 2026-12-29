@@ -3,10 +3,12 @@ import { decide1099, type BoxCode, type PaidBy, type Payee, type PayeeDecision, 
 import { buildForm1120, estimateNorthCarolina, BALANCE_LINES, DEDUCTION_LINES, INCOME_LINES, SPECIAL_LINES, type Form1120, type NorthCarolinaEstimate, type ReturnLine } from './form-1120';
 import { buildForm940, type Form940, type StateUnemployment } from './form-940';
 import { buildForm941, type Form941 } from './form-941';
+import { buildForm944, type Form944 } from './form-944';
 import { checkEfw2, writeEfw2, type Efw2Employee, type Efw2Employer } from './efw2';
 import { approve, assertCanSend, FilingError, markAnswered, markSent, prepare, type FilingRecord, type FilingSystem } from './filing-steps';
 import { fillIrisTemplate, type FilingParty, type PostalAddress } from './iris-csv';
 import { ledgerActivity } from './ledger';
+import { buildNc3, type Nc3Figures } from './nc3';
 import { readPayFile, type PayColumn, type PayImport } from './pay-import';
 import { rulesFor } from './rules';
 import type { EfileStore, PaymentLabel, ProfileKind, StoredFiling, StoredProfile, VendorPaymentRow } from './store';
@@ -24,7 +26,7 @@ export interface SecretBox {
   open(sealed: string): string;
 }
 
-export type FormName = '1099-NEC' | '1099-MISC' | 'W-2' | '941' | '940' | '1120';
+export type FormName = '1099-NEC' | '1099-MISC' | 'W-2' | '941' | '944' | '940' | 'NC-3' | '1120';
 
 export interface FilerInput {
   name: string;
@@ -42,6 +44,8 @@ export interface FilerInput {
 export interface PayeeInput {
   kind: PayeeKind;
   foreign: boolean | null;
+  workedInUs?: boolean | null;
+  w8OnFile?: boolean;
   usualFor?: PaymentFor;
   usualBy?: PaidBy;
   tinType?: TinType;
@@ -83,9 +87,9 @@ interface FilingContent {
   files: { name: string; text: string }[];
 }
 
-const FORMS: FormName[] = ['1099-NEC', '1099-MISC', 'W-2', '941', '940', '1120'];
+const FORMS: FormName[] = ['1099-NEC', '1099-MISC', 'W-2', '941', '944', '940', 'NC-3', '1120'];
 const PAID_FOR: PaymentFor[] = ['services', 'legal-fees', 'legal-settlement', 'medical', 'rent', 'royalties', 'other-income', 'goods', 'reimbursement', 'unknown'];
-const PAID_BY: PaidBy[] = ['check', 'ach', 'wire', 'cash', 'card', 'payment-app', 'unknown'];
+const PAID_BY: PaidBy[] = ['check', 'ach', 'wire', 'cash', 'card', 'payment-app', 'payment-app-personal', 'unknown'];
 const RETURN_LINES = new Set<string>([...INCOME_LINES, ...DEDUCTION_LINES, ...BALANCE_LINES, ...SPECIAL_LINES]);
 
 const METHODS: [RegExp, PaidBy][] = [
@@ -135,11 +139,13 @@ const payments: AnswerCheck = (v) =>
 
 const ANSWERS: Record<string, Record<string, AnswerCheck>> = {
   '941': { deposits: payments, lookbackTax: positive, priorQuarterTax: positive, activeOnThe12th: positive },
+  '944': { deposits: payments, lookbackTax: positive, toldToFile: (v) => (typeof v === 'boolean' ? null : 'Pick one of the choices.') },
   '940': {
     deposits: payments,
     exempt: positive,
     stateUnemployment: (v) => (['paid-in-full-on-time', 'late-or-partly-excluded', 'all-excluded', 'unknown'].includes(v as string) ? null : 'Pick one of the choices.'),
   },
+  'NC-3': { reported: positive, on1099s: positive },
   '1120': {
     taxDepreciation: positive,
     lossCarryforward: positive,
@@ -281,7 +287,7 @@ export class Filings {
     return Object.fromEntries(await this.answered(org, this.topic(form, year, quarter)));
   }
 
-  async saveAnswer(org: string, form: '941' | '940' | '1120', year: number, quarter: number, key: string, value: unknown, by: Person): Promise<void> {
+  async saveAnswer(org: string, form: '941' | '944' | '940' | 'NC-3' | '1120', year: number, quarter: number, key: string, value: unknown, by: Person): Promise<void> {
     rulesFor(year);
     const check = ANSWERS[form]?.[key];
     if (!check) this.refuse('Books does not ask that question.');
@@ -330,7 +336,7 @@ export class Filings {
         return {
           merchant,
           cents: total(mine),
-          notByCard: total(mine.filter((r) => !['card', 'payment-app'].includes(howPaid(r) ?? 'unknown'))),
+          notByCard: total(mine.filter((r) => howPaid(r) !== 'card')),
           payments: mine.map(source),
           answer: merchants.has(merchant) ? 'not-reportable' : null,
         };
@@ -344,15 +350,19 @@ export class Filings {
           name: p.name,
           kind: p.kind,
           foreign: p.foreign,
+          workedInUs: p.workedInUs ?? null,
+          w8OnFile: p.w8OnFile === true,
           hasTin: !!p.tin,
           hasAddress: !!p.address?.line1,
           withheld: [],
           payments: mine.map((r) => {
             const label = (labels.get(`${r.kind}:${r.id}`) ?? {}) as PaymentLabel;
+            const seen = howPaid(r);
+            const personal = seen === 'payment-app' && p.usualBy === 'payment-app-personal';
             return {
               source: source(r),
               date: r.date,
-              paidBy: label.paidBy ?? howPaid(r) ?? p.usualBy ?? 'unknown',
+              paidBy: label.paidBy ?? (personal ? undefined : seen) ?? p.usualBy ?? 'unknown',
               paidFor: label.paidFor ?? p.usualFor ?? 'unknown',
             };
           }),
@@ -392,6 +402,19 @@ export class Filings {
     );
   }
 
+  async form944(org: string, year: number): Promise<Form944> {
+    const a = await this.answered(org, this.topic('944', year, 0));
+    return buildForm944(
+      {
+        statements: await this.store.pay(org, year),
+        deposits: this.paid(a.get('deposits'), 'deposit'),
+        lookbackTax: (a.get('lookbackTax') as number) ?? null,
+        toldToFile: a.get('toldToFile') === true,
+      },
+      rulesFor(year),
+    );
+  }
+
   async form940(org: string, year: number): Promise<Form940> {
     const a = await this.answered(org, this.topic('940', year, 0));
     const exempt = a.get('exempt') as number | undefined;
@@ -405,6 +428,11 @@ export class Filings {
       rulesFor(year),
     );
     return form;
+  }
+
+  async nc3(org: string, year: number): Promise<Nc3Figures> {
+    const a = await this.answered(org, this.topic('NC-3', year, 0));
+    return buildNc3({ statements: await this.store.pay(org, year), reported: (a.get('reported') as number) ?? null, on1099s: (a.get('on1099s') as number) ?? null }, rulesFor(year));
   }
 
   async form1120(org: string, year: number): Promise<{ federal: Form1120; northCarolina: NorthCarolinaEstimate }> {
@@ -540,10 +568,20 @@ export class Filings {
       const f = await this.form941(org, year, quarter as 1 | 2 | 3 | 4);
       content.figures = f;
       gaps.push(...lineGaps(f.lines), ...f.problems);
+      if ((await this.answered(org, this.topic('944', year, 0))).get('toldToFile') === true) gaps.push(`This company files one Form 944 for ${year}, not Form 941.`);
+    } else if (form === '944') {
+      const f = await this.form944(org, year);
+      content.figures = f;
+      gaps.push(...lineGaps(f.lines), ...f.problems);
     } else if (form === '940') {
       const f = await this.form940(org, year);
       content.figures = f;
       gaps.push(...lineGaps(f.lines), ...f.problems);
+    } else if (form === 'NC-3') {
+      const f = await this.nc3(org, year);
+      content.figures = f;
+      gaps.push(...lineGaps(f.lines), ...f.problems);
+      if (filer && !filerSecrets.ncWithholdingAccount) gaps.push('Enter the NC withholding account number.');
     } else {
       const f = await this.form1120(org, year);
       content.figures = f;

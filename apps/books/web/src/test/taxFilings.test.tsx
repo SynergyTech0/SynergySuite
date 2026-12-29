@@ -77,6 +77,19 @@ describe('tax filings', () => {
     expect(sent('PUT', `${E}/payees/v1`)?.body).toMatchObject({ kind: 'individual', foreign: false, firstName: 'Ana' });
   });
 
+  it('asks a contractor outside the U.S. where they worked and for a W-8BEN', async () => {
+    serve(contractors);
+    renderWithProviders(<TaxFilings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'W-9 details' }));
+    const form = within(screen.getByRole('dialog'));
+    expect(form.queryByLabelText('Signed W-8BEN')).toBeNull();
+    fireEvent.change(form.getByLabelText('In the U.S.?'), { target: { value: 'yes' } });
+    fireEvent.change(form.getByLabelText('Where they did the work'), { target: { value: 'no' } });
+    fireEvent.change(form.getByLabelText('Signed W-8BEN'), { target: { value: 'yes' } });
+    fireEvent.click(form.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent('PUT', `${E}/payees/v1`)?.body).toMatchObject({ foreign: true, workedInUs: false, w8OnFile: true }));
+  });
+
   it('approves the figures on screen with a typed name', async () => {
     serve({ ...contractors, [`${E}/2026/filings`]: [filing({})] });
     renderWithProviders(<TaxFilings />);
@@ -152,5 +165,29 @@ describe('amounts', () => {
     fireEvent.change(await screen.findByLabelText('NJ state tax ID'), { target: { value: '123456789000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent('PUT', `${E}/filer`)?.body.stateIds).toEqual({ NJ: '123456789000' }));
+  });
+
+  it('asks what the North Carolina returns reported', async () => {
+    const lines = { onW2s: fig(6_500), on1099s: fig(null, [], ['x']), withheld: fig(null, [], ['x']), reported: fig(null, [], ['x']), difference: fig(null, [], ['x']) };
+    const empty = { dueDate: '2027-02-01', lines: {}, problems: [] };
+    serve({ [`${E}/2026/nc3`]: { dueDate: '2027-01-31', lines, months: [fig(0), fig(0), fig(6_500)], problems: [] }, [`${E}/2026/941?quarter=1`]: empty, [`${E}/2026/940`]: empty });
+    renderWithProviders(<TaxFilings />);
+    fireEvent.click(screen.getByText('Payroll forms'));
+    expect(await screen.findByText('Withheld in March')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tax reported on NC-5 returns'), { target: { value: '65.00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Tax reported on NC-5 returns' }));
+    await waitFor(() => expect(sent('PUT', `${E}/2026/answers`)?.body).toEqual({ form: 'NC-3', quarter: 0, key: 'reported', value: 6_500 }));
+  });
+
+  it('switches to the yearly 944 when the IRS says so', async () => {
+    const empty = { dueDate: '2027-02-01', lines: {}, problems: [] };
+    serve({ [`${E}/2026/941?quarter=1`]: empty, [`${E}/2026/940`]: empty, [`${E}/2026/nc3`]: { ...empty, months: [] }, [`${E}/2026/answers?form=944`]: { toldToFile: true }, [`${E}/2026/944`]: { ...empty, lines: { '9': fig(12_345) }, months: [0, 0, 12_345] } });
+    renderWithProviders(<TaxFilings />);
+    fireEvent.click(screen.getByText('Payroll forms'));
+    expect(await screen.findByText('Form 944, once a year', { selector: 'h2' })).toBeTruthy();
+    expect(await screen.findByText(/Tax for March/)).toBeTruthy();
+    expect(screen.queryByText('Form 941, each quarter')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Federal payroll tax form'), { target: { value: '941' } });
+    await waitFor(() => expect(sent('PUT', `${E}/2026/answers`)?.body).toEqual({ form: '944', quarter: 0, key: 'toldToFile', value: false }));
   });
 });

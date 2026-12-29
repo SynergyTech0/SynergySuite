@@ -24,7 +24,7 @@ export interface YearRules {
   ncFranchisePerThousand: number;
   ncFranchiseMinimum: number;
   ncFranchiseFirstMillionCap: number;
-  due: { w2: string; form1099Nec: string; form1099MiscElectronic: string; form940: string; form941: [string, string, string, string]; form1120: string; ncW2: string; ncCorporate: string };
+  due: { w2: string; form1099Nec: string; form1099MiscElectronic: string; form940: string; form944: string; form941: [string, string, string, string]; form1120: string; ncW2: string; ncCorporate: string };
   sources: string[];
 }
 
@@ -60,6 +60,7 @@ const RULES: Record<number, YearRules> = {
       form1099Nec: '2027-02-01',
       form1099MiscElectronic: '2027-03-31',
       form940: '2027-02-01',
+      form944: '2027-02-01',
       form941: ['2026-04-30', '2026-07-31', '2026-11-02', '2027-02-01'],
       form1120: '2027-04-15',
       ncW2: '2027-01-31',
@@ -69,6 +70,7 @@ const RULES: Record<number, YearRules> = {
       'https://www.irs.gov/instructions/i1099mec',
       'https://www.irs.gov/instructions/i941',
       'https://www.irs.gov/instructions/i940',
+      'https://www.irs.gov/instructions/i944',
       'https://www.irs.gov/pub/irs-pdf/p509.pdf',
       'https://www.irs.gov/pub/irs-pdf/p5717.pdf',
       'https://www.ncdor.gov/taxes-forms/corporate-income-franchise-tax/corporate-income-and-franchise-tax-rates',

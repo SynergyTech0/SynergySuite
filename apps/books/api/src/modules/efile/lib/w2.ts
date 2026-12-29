@@ -48,9 +48,9 @@ export interface W2 {
 
 const NO_WAGE_TAX = ['AK', 'FL', 'NV', 'NH', 'SD', 'TN', 'TX', 'WA', 'WY'];
 
-const statePay = (p: PayStatement): StatePay[] => [{ state: p.state, wages: p.stateWages, tax: p.stateTax }, ...(p.otherStates ?? [])];
+export const statePay = (p: PayStatement): StatePay[] => [{ state: p.state, wages: p.stateWages, tax: p.stateTax }, ...(p.otherStates ?? [])];
 
-const source = (p: PayStatement, cents: number, label: string): Source => ({
+export const paySource = (p: PayStatement, cents: number, label: string): Source => ({
   kind: p.imported ? 'imported-pay' : 'paycheck',
   id: p.id,
   cents,
@@ -60,7 +60,7 @@ const source = (p: PayStatement, cents: number, label: string): Source => ({
 function add(statements: PayStatement[], pick: (p: PayStatement) => number | null, label: string): Figure {
   const gaps = statements.filter((p) => pick(p) === null);
   if (gaps.length) return missing(...gaps.map((p) => `${label} is missing on the paycheck dated ${p.payDate}.`));
-  return fromSources(statements.map((p) => source(p, pick(p) as number, label)).filter((s) => s.cents !== 0));
+  return fromSources(statements.map((p) => paySource(p, pick(p) as number, label)).filter((s) => s.cents !== 0));
 }
 
 export function socialSecurityTaxable(statements: PayStatement[], rules: YearRules): Map<string, number | null> {

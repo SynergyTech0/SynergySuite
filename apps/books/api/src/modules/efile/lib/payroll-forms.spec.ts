@@ -1,7 +1,8 @@
 import { checkEfw2, writeEfw2, type Efw2Employee, type Efw2Employer } from './efw2';
 import { buildForm940 } from './form-940';
 import { buildForm941 } from './form-941';
-import { nc3Record } from './nc3';
+import { buildForm944 } from './form-944';
+import { buildNc3, nc3Record } from './nc3';
 import { rulesFor } from './rules';
 import { buildW2s, type PayStatement } from './w2';
 
@@ -130,6 +131,30 @@ describe('W-2 and the Social Security file', () => {
   });
 });
 
+describe('Form 944', () => {
+  const statements = [stub('a', '2026-03-27', 1_000_000), stub('b', '2026-04-10', 1_000_000), stub('c', '2026-04-24', 500_000), stub('d', '2025-12-31', 900_000)];
+  const base = { statements, deposits: [], lookbackTax: 0, toldToFile: true };
+
+  it('adds up the whole year and matches the quarters', () => {
+    const f = buildForm944(base, rules);
+    const quarters = ([1, 2] as const).map((q) => buildForm941({ statements, deposits: [], lookbackTax: 0, priorQuarterTax: 0, activeOnThe12th: 1 }, q, rules));
+    expect(f.lines['1'].cents).toBe(2_500_000);
+    expect(f.lines['2'].cents).toBe(quarters.reduce((t, q) => t + (q.lines['3'].cents as number), 0));
+    expect(Math.abs((f.lines['9'].cents as number) - quarters.reduce((t, q) => t + (q.lines['12'].cents as number), 0))).toBeLessThanOrEqual(2);
+    expect(f.months.reduce((t, m) => t + m, 0)).toBe(f.lines['9'].cents);
+    expect(f.months.map((m) => m > 0)).toEqual([false, false, true, true, false, false, false, false, false, false, false, false]);
+    expect(f.lines['11'].cents).toBe(f.lines['9'].cents);
+    expect(f.schedule).toBe('monthly');
+    expect(f.dueDate).toBe('2027-02-01');
+    expect(f.problems).toEqual([]);
+  });
+  it('asks for what it cannot know', () => {
+    const f = buildForm944({ ...base, deposits: null, lookbackTax: null, toldToFile: false }, rules);
+    expect(f.lines['11'].cents).toBeNull();
+    expect(f.problems.join(' ')).toMatch(/told in writing.*lookback/);
+  });
+});
+
 describe('Form 941', () => {
   const statements = [stub('a', '2026-04-10', 1_000_033), stub('b', '2026-04-24', 1_000_033), stub('c', '2026-05-08', 1_000_033), stub('q1', '2026-03-27', 9_999)];
   const base = { statements, deposits: [], lookbackTax: 0, priorQuarterTax: 500_000, activeOnThe12th: 1 };
@@ -215,6 +240,21 @@ describe('NC-3', () => {
     expect(r.slice(221, 243)).toBe('0000001600000000016000');
     expect(r.slice(342, 353)).toBe('00000032000');
     expect(r.slice(502)).toBe(' '.repeat(10));
+  });
+  it('adds up North Carolina tax by month, from either state on a paycheck', () => {
+    const statements = [
+      stub('a', '2026-03-27', 100_000),
+      stub('b', '2026-04-10', 100_000, { state: 'NJ', stateTax: 900, otherStates: [{ state: 'NC', wages: 100_000, tax: 2_500 }] }),
+      stub('c', '2026-04-24', 100_000, { state: 'SD', stateTax: 0 }),
+      stub('d', '2025-12-31', 100_000),
+    ];
+    const f = buildNc3({ statements, reported: 6_500, on1099s: 0 }, rules);
+    expect(f.months.map((m) => m.cents)).toEqual([0, 0, 4_000, 2_500, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(f.lines.onW2s.cents).toBe(6_500);
+    expect(f.lines.difference.cents).toBe(0);
+    expect(f.problems).toEqual([]);
+    expect(buildNc3({ statements, reported: 6_000, on1099s: 0 }, rules).problems[0]).toContain('do not agree');
+    expect(buildNc3({ statements, reported: null, on1099s: 0 }, rules).lines.difference.cents).toBeNull();
   });
   it('stops when the months and W-2s disagree', () => {
     expect(() => nc3Record({ ...base, withheldOnW2s: 31_999 })).toThrow('do not add up');

@@ -126,10 +126,22 @@ export class EfileController {
     return this.filings.form941(org, this.year(year), quarter as 1 | 2 | 3 | 4);
   }
 
+  @Get(':year/944')
+  @ApiOperation({ summary: 'Form 944 figures for the year' })
+  form944(@Param('organizationId') org: string, @Param('year', ParseIntPipe) year: number) {
+    return this.filings.form944(org, this.year(year));
+  }
+
   @Get(':year/940')
   @ApiOperation({ summary: 'Form 940 figures' })
   form940(@Param('organizationId') org: string, @Param('year', ParseIntPipe) year: number) {
     return this.filings.form940(org, this.year(year));
+  }
+
+  @Get(':year/nc3')
+  @ApiOperation({ summary: 'North Carolina yearly withholding figures' })
+  nc3(@Param('organizationId') org: string, @Param('year', ParseIntPipe) year: number) {
+    return this.filings.nc3(org, this.year(year));
   }
 
   @Get(':year/1120')
