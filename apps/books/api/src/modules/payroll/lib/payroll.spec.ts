@@ -91,7 +91,7 @@ async function setUp(hr: Partial<HrFeed> = {}, post: () => Promise<string> = asy
     store,
     { seal: (s) => `sealed:${Buffer.from(s).toString('hex')}`, open: (s) => Buffer.from(s.slice(7), 'hex').toString() },
     {
-      people: async () => [staff({}), staff({ id: '2', email: 'bo@example.com', name: 'Bo Day', title: '' }), staff({ id: '3', email: 'con@example.com', name: 'Con Tractor', employmentType: 'contractor' })],
+      people: async () => [staff({}), staff({ id: '2', email: 'bo@example.com', name: 'Bo Day', title: '' }), staff({ id: '3', email: 'con@example.com', name: 'Con Tractor', employmentType: 'contractor' }), staff({ id: '4', email: 'gone@example.com', name: 'Gone Already', active: false })],
       timeOff: async () => ({ holidays: ['2026-11-11'], timeOff: [{ email: 'bo@example.com', kind: 'vacation', startDate: '2026-11-05', endDate: '2026-11-06' }] }),
       ...hr,
     },
@@ -110,7 +110,7 @@ async function setUp(hr: Partial<HrFeed> = {}, post: () => Promise<string> = asy
 }
 
 describe('people', () => {
-  it('come from HR once, without contractors, and keep their pay when HR is read again', async () => {
+  it('come from HR once, without contractors or people who had already left, and keep their pay when HR is read again', async () => {
     const { store, payroll, ann } = await setUp();
     expect(store.persons.map((p) => p.name).sort()).toEqual(['Ann Lee', 'Bo Day']);
     const again = await payroll.refreshPeople(ORG, 'me');

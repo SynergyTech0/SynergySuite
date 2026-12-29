@@ -114,6 +114,7 @@ export class Payroll {
       let count = 0;
       for (const h of staff) {
         const match = known.find((p) => p.hrId === h.id) ?? known.find((p) => !p.hrId && p.email === h.email.toLowerCase());
+        if (!match && !h.active) continue;
         const saved = await store.savePerson(org, fromHr(h, match, taken), by);
         taken.add(saved.workerKey);
         if (!match) count++;
