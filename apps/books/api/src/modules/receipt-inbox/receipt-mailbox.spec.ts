@@ -17,9 +17,9 @@ const message = (id: string, over = {}) => ({
   from: { emailAddress: { address: 'Billing@Acme.example', name: 'Acme' } },
   receivedDateTime: '2026-12-10T17:04:00Z',
   hasAttachments: false,
-  body: { content: 'Total $5.00' },
   ...over,
 });
+const body = (): [RegExp, () => Response] => [/messages\/m\d\?\$select=body/, () => Response.json({ body: { content: 'Total $5.00' } })];
 
 function graph(routes: [RegExp, (n: number) => Response][]) {
   const calls: { url: string; method: string; headers: Record<string, string> }[] = [];
@@ -57,6 +57,7 @@ describe('receipts mailbox', () => {
 
   it('follows pages, keeps real files and only ever reads', async () => {
     const { http, calls } = graph([
+      body(),
       [/attachments\/a1\/\$value/, () => new Response(pdf)],
       [/attachments\/a2\/\$value/, () => new Response('MZ program')],
       [
@@ -84,6 +85,18 @@ describe('receipts mailbox', () => {
     expect(calls.every((c) => c.url.startsWith(config.loginUrl) || c.url.startsWith(config.graphUrl))).toBe(true);
   });
 
+  it('opens only the mail it is told to want', async () => {
+    const { http, calls } = graph([
+      body(),
+      [/inbox\/messages/, () => Response.json({ value: [message('m1', { subject: 'Private', hasAttachments: true }), message('m2')] })],
+    ]);
+    const out: MailboxMessage[] = [];
+    for await (const m of new ReceiptMailbox(config, http).since(new Date(), (m) => m.subject !== 'Private')) out.push(m);
+    expect(out.map((m) => m.id)).toEqual(['m2']);
+    expect(calls.some((c) => c.url.includes('/messages/m1'))).toBe(false);
+    expect(decodeURIComponent(calls[1].url)).not.toContain('body');
+  });
+
   it('refuses a next page on another host', async () => {
     const { http, calls } = graph([
       [/inbox\/messages/, () => Response.json({ value: [], '@odata.nextLink': 'https://elsewhere.example/steal' })],
@@ -95,6 +108,7 @@ describe('receipts mailbox', () => {
   it('waits when Microsoft says slow down, and explains a refusal', async () => {
     const waits: number[] = [];
     const busy = graph([
+      body(),
       [
         /inbox\/messages/,
         (n) => (n === 1 ? new Response('', { status: 429, headers: { 'retry-after': '7' } }) : Response.json({ value: [message('m1')] })),

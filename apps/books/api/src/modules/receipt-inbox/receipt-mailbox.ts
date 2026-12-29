@@ -35,7 +35,7 @@ type GraphAttachment = { '@odata.type'?: string; id: string; name?: string; cont
 
 export const FILE_LIMIT = 5 * 1024 * 1024;
 const MAX_FILES = 6;
-const MAX_MESSAGES = 500;
+const MAX_MESSAGES = 5000;
 
 export function mailboxConfig(env: NodeJS.ProcessEnv = process.env): MailboxConfig | null {
   const config = {
@@ -74,26 +74,29 @@ export class ReceiptMailbox {
     private readonly sleep: (ms: number) => Promise<unknown> = wait,
   ) {}
 
-  async *since(from: Date): AsyncGenerator<MailboxMessage> {
+  async *since(from: Date, wanted: (mail: { from: string; subject: string }) => boolean = () => true): AsyncGenerator<MailboxMessage> {
     const query = new URLSearchParams({
       $filter: `receivedDateTime ge ${from.toISOString()}`,
       $orderby: 'receivedDateTime asc',
-      $select: 'id,internetMessageId,subject,from,receivedDateTime,hasAttachments,body',
-      $top: '25',
+      $select: 'id,internetMessageId,subject,from,receivedDateTime,hasAttachments',
+      $top: '100',
     });
     let next: string | undefined = `${this.box()}/mailFolders/inbox/messages?${query}`;
     for (let read = 0; next && read < MAX_MESSAGES; ) {
       const page: { value?: GraphMessage[]; '@odata.nextLink'?: string } = await (await this.get(next)).json();
       for (const m of page.value ?? []) {
         read++;
+        const from = (m.from?.emailAddress?.address ?? '').toLowerCase();
+        if (!wanted({ from, subject: m.subject ?? '' })) continue;
+        const full: GraphMessage = await (await this.get(`${this.box()}/messages/${encodeURIComponent(m.id)}?$select=body`)).json();
         const { files, skipped } = m.hasAttachments ? await this.files(m.id) : { files: [], skipped: [] };
         yield {
           id: m.id,
           messageId: m.internetMessageId || m.id,
-          from: (m.from?.emailAddress?.address ?? '').toLowerCase(),
+          from,
           fromName: m.from?.emailAddress?.name ?? '',
           subject: m.subject ?? '',
-          text: m.body?.content ?? '',
+          text: full.body?.content ?? '',
           receivedAt: new Date(m.receivedDateTime),
           files,
           skipped,

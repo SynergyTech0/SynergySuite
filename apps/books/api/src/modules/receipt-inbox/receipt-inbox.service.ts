@@ -8,7 +8,7 @@ import { holdReason } from '../banking/bank-text';
 import { ExpenseService, RECEIPT_LIMIT, type ExpenseUser } from '../expense/expense.service';
 import type { ChangeReceiptDto, ImportedReceiptDto, PairDto, ReceiptExpenseDto } from './receipt-inbox.dto';
 import { FILE_LIMIT, fileType, mailboxConfig, MailboxError, ReceiptMailbox, type MailFile, type MailboxMessage } from './receipt-mailbox';
-import { readMail } from './receipt-mail';
+import { isReceipt, mayBeReceipt, readMail } from './receipt-mail';
 import { matchReceipts, type MatchLine, type ReceiptKind } from './receipt-match';
 
 export type ReceiptStatus = 'NEW' | 'ATTACHED' | 'EXPENSED' | 'DISMISSED';
@@ -254,12 +254,12 @@ export class ReceiptInboxService {
       select: { receivedAt: true },
     });
     const from = new Date((last?.receivedAt?.getTime() ?? Date.now() - 27 * DAY) - 3 * DAY);
-    const totals = { read: 0, added: 0, duplicates: 0, notices: 0 };
-    for await (const mail of box.since(from)) {
+    const totals = { read: 0, added: 0, duplicates: 0, leftOut: 0 };
+    for await (const mail of box.since(from, (m) => mayBeReceipt(m, mailbox))) {
       totals.read++;
       const receipt = await this.fromMail(organizationId, mail, mailbox);
       if (!receipt) {
-        totals.notices++;
+        totals.leftOut++;
         continue;
       }
       const { added, duplicates } = await this.add(organizationId, [receipt]);
@@ -278,7 +278,7 @@ export class ReceiptInboxService {
       receivedAt: mail.receivedAt,
       fileNames: mail.files.map((f) => f.fileName),
     });
-    if (found.kind === 'NOTICE') return null;
+    if (!isReceipt(found, { subject: mail.subject, text: mail.text, fileNames: mail.files.map((f) => f.fileName) })) return null;
     const files = mail.files.length
       ? mail.files
       : [{ fileName: 'Email.txt', mimeType: 'text/plain', data: Buffer.from(this.asText(mail), 'utf8') }];

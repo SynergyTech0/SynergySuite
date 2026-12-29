@@ -77,7 +77,7 @@ export function Receipts() {
 
       {actions.check.data && (
         <p className="mb-4 text-sm text-gray-700 bg-primary-50 border border-primary-100 rounded-lg px-4 py-2">
-          Read {actions.check.data.read} emails: {actions.check.data.added} new receipts, {actions.check.data.notices} reminders left out.
+          Opened {actions.check.data.read} emails that look like receipts: {actions.check.data.added} new receipts, {actions.check.data.leftOut} left out.
         </p>
       )}
       {actions.attach.data && (

@@ -91,7 +91,7 @@ export function useReceiptActions() {
       onSuccess,
     }),
     check: useMutation({
-      mutationFn: () => send<{ read: number; added: number; duplicates: number; notices: number }>('/check', 'POST'),
+      mutationFn: () => send<{ read: number; added: number; duplicates: number; leftOut: number }>('/check', 'POST'),
       onSuccess,
     }),
   };

@@ -1,4 +1,4 @@
-import { docNumber, paidWith, readMail, toCents } from './receipt-mail';
+import { docNumber, isReceipt, mayBeReceipt, paidWith, readMail, toCents } from './receipt-mail';
 
 const at = new Date('2026-12-10T17:04:00Z');
 const read = (subject: string, text = '', from = 'billing@acme.example', fromName = 'Acme Billing', fileNames: string[] = []) =>
@@ -84,5 +84,31 @@ describe('vendor and number', () => {
       docNumber: '2004-3504',
       cents: 20000,
     });
+  });
+});
+
+describe('a mailbox that gets everything', () => {
+  const box = 'owner@company.example';
+  const may = (subject: string, from = 'billing@acme.example') => mayBeReceipt({ from, subject }, box);
+
+  it('opens receipts and bills only', () => {
+    expect(may('Your receipt from Acme, Inc #2004-3504')).toBe(true);
+    expect(may('Your IONOS Invoice 202066558846 From 12/17/2026 Has Arrived')).toBe(true);
+    expect(may('Fwd: Your receipt from Acme', box)).toBe(true);
+    expect(may('Payment reminder for invoice # USA00084055')).toBe(false);
+    expect(may('Re: Invoice questions', 'someone@client.example')).toBe(false);
+    expect(may('Monthly budget and invoices', 'colleague@company.example')).toBe(false);
+    expect(may('Patient invoice')).toBe(false);
+    expect(may('Notes from the call')).toBe(false);
+  });
+
+  it('keeps it only when the mail holds a real one', () => {
+    const keep = (subject: string, text: string, fileNames: string[] = []) =>
+      isReceipt(read(subject, text, undefined, undefined, fileNames), { subject, text, fileNames });
+    expect(keep('Your receipt from Acme #2004-3504', 'Amount paid $20.00')).toBe(true);
+    expect(keep('Your invoice 12345678 has arrived', 'See the attached PDF.', ['invoice.pdf'])).toBe(true);
+    expect(keep('still chasing receipts?', 'Our tool brings your workflows together.')).toBe(false);
+    expect(keep('Customize your invoices pro style', 'Plans from $30.00 a month')).toBe(false);
+    expect(keep('Your receipt from Acme #2004-3504', 'Patient: Ana. Amount paid $20.00')).toBe(false);
   });
 });

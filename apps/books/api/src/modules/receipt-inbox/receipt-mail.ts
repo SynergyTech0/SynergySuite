@@ -24,7 +24,7 @@ const NOTICE =
   /\b(?:payment reminder|reminder|past due|overdue|outstanding|unsuccessful|declined|failed|could(?:n't| not) (?:process|charge)|unable to (?:process|charge|renew)|problem with your payment|update your (?:payment|billing)|action (?:required|needed)|suspend\w*|paused|will (?:be charged|renew)|upcoming|expir\w+|collections?|final notice|cancell?ed)\b/i;
 const REFUND = /\b(?:refund(?:ed)?|order cancellation receipt|credit note|credit memo|cancellation invoice)\b/i;
 const RECEIPT =
-  /\b(?:receipt|payment (?:confirmation|received|successful|complete)|thank(?:s| you) for your (?:payment|order|purchase)|order confirmation|your .{0,40}order\b|you (?:paid|sent)|purchase confirmation|renewal confirmation|was charged|you spent|thank you for subscribing|payment verification|payment to .{1,60} (?:sent|complete))/i;
+  /\b(?:receipt|payment (?:confirmation|received|successful|complete)|thank(?:s| you) for your (?:payment|order|purchase)|order confirmation|your .{0,40}order\b|you (?:paid|sent)|purchase confirmation|renewal confirmation|received your .{0,40}payment|direct deposit|:\s+\$[\d.,]+ USD$|was charged|you spent|thank you for subscribing|payment verification|payment to .{1,60} (?:sent|complete))/i;
 const INVOICE = /\b(?:invoice|bill|statement)\b/i;
 const PAID = /\b(?:amount paid|paid on|payment method|charged to|payment successful|your card #|total charged|you paid)\b/i;
 
@@ -161,4 +161,25 @@ export function readMail(mail: IncomingMail): ReadMail {
     date: mail.receivedAt,
     sender: from,
   };
+}
+
+const PRIVATE = /\b(?:patients?|medical record|health record|diagnos\w*|prescription|appointment|chart notes?|date of birth|\bdob\b|hipaa|\bphi\b)\b/i;
+const CHAT = /^\s*(?:re|aw|sv)\s*:/i;
+const domain = (address: string) => address.toLowerCase().split('@')[1] ?? '';
+
+export type Envelope = { from: string; subject: string };
+
+export function mayBeReceipt(mail: Envelope, mailbox: string): boolean {
+  if (CHAT.test(mail.subject) || PRIVATE.test(mail.subject)) return false;
+  const forwardedByUs = /^\s*(?:fwd?|fw)\s*:/i.test(mail.subject);
+  if (domain(mail.from) === domain(mailbox) && !(forwardedByUs && mail.from.toLowerCase() === mailbox.toLowerCase())) return false;
+  if (NOTICE.test(mail.subject) && !/\breceipt\b/i.test(mail.subject)) return false;
+  return RECEIPT.test(mail.subject) || REFUND.test(mail.subject) || INVOICE.test(mail.subject);
+}
+
+export function isReceipt(found: ReadMail, mail: { subject: string; text: string; fileNames?: string[] }): boolean {
+  if (found.kind === 'NOTICE' || found.kind === 'OTHER' || PRIVATE.test(mail.text.slice(0, 20_000))) return false;
+  const hasPdf = (mail.fileNames ?? []).some((f) => /\.pdf$/i.test(f));
+  if (found.kind === 'INVOICE') return found.docNumber !== null && (hasPdf || found.cents !== null);
+  return found.cents !== null || (hasPdf && found.docNumber !== null);
 }

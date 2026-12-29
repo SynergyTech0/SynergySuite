@@ -139,9 +139,11 @@ Receipts get in two ways:
   adds it once.
 - One Microsoft 365 mailbox, read every hour. It is off until `BOOKS_RECEIPTS_COMPANY`,
   `BOOKS_RECEIPTS_MAILBOX`, `BOOKS_RECEIPTS_TENANT_ID`, `BOOKS_RECEIPTS_CLIENT_ID` and
-  `BOOKS_RECEIPTS_CLIENT_SECRET` are all set. Use an address that gets only receipts, and limit the app
-  registration's `Mail.Read` to that one mailbox (role based access control for applications in Exchange
-  Online). Books only reads: it never moves, marks, answers or deletes mail, and never opens a link in it.
+  `BOOKS_RECEIPTS_CLIENT_SECRET` are all set. Limit the app to that one mailbox with role based access control for applications in
+  Exchange Online, and do not also grant `Mail.Read` in Entra, which would reach every mailbox. Books
+  goes through subjects and senders and opens only mail that looks like a receipt or a bill; replies,
+  mail from the company's own people, reminders and anything that mentions a patient are not kept. It
+  never moves, marks, answers or deletes mail, and never opens a link in it.
 
 Payment reminders and failed payments are left out. PDFs and photos up to 5 MB are kept, other files are
 named in a note. Amounts are read from the text of the mail, not from the PDF, so a mail that only says
