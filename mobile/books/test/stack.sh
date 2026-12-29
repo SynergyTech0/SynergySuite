@@ -32,7 +32,9 @@ cat > Caddyfile <<C
 	}
 }
 https://auth.$S {
-	reverse_proxy $N-auth:3500
+	reverse_proxy $N-auth:3500 {
+		header_down Content-Security-Policy "https://\*\.$D" "https://*.$S"
+	}
 }
 https://sso.$S {
 	reverse_proxy $N-proxy:4180
