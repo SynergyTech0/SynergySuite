@@ -10,6 +10,7 @@ export type Organization = {
   taxId?: string | null;
   industry?: string | null;
   stateOfIncorporation?: string | null;
+  address?: { street?: string; city?: string; state?: string; zipCode?: string; country?: string } | null;
   accountingMethod?: string | null;
   fiscalYearEnd?: number | null; // month the fiscal year ends, 1-12
   defaultCurrency?: string | null;

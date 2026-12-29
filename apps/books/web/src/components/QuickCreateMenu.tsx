@@ -13,7 +13,7 @@ const COLUMNS: Column[] = [
     items: [
       { name: 'Invoice', href: '/invoices/new' },
       { name: 'Receive payment', href: '/invoices' },
-      { name: 'Estimate', href: '/customers' },
+      { name: 'Quote', href: '/quotes/new' },
       { name: 'Customer', href: '/customers?new=1' },
     ],
   },
