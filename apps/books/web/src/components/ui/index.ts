@@ -12,3 +12,4 @@ export type { LineItem } from './LineItemGrid';
 export { TabBar } from './TabBar';
 export type { Tab } from './TabBar';
 export { SimpleListPage } from './SimpleListPage';
+export { FormModal, Field } from './FormModal';

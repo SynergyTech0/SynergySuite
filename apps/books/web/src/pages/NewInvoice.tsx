@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Save, Send, Loader2 } from 'lucide-react';
 import { LineItemGrid, blankLine, lineAmount } from '../components/ui';
 import type { LineItem } from '../components/ui';
@@ -25,7 +25,8 @@ export function NewInvoice() {
   const { data: inventory } = useInventoryItems();
   const itemOptions = (inventory ?? []).map((i) => i.name);
 
-  const [customerId, setCustomerId] = useState('');
+  const [searchParams] = useSearchParams();
+  const [customerId, setCustomerId] = useState(searchParams.get('customer') ?? '');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const [terms, setTerms] = useState('Net 30');
   const [dueDate, setDueDate] = useState('');

@@ -9,7 +9,12 @@ import {
   IsBoolean,
   MaxLength,
   Min,
+  IsArray,
+  ArrayMinSize,
+  ArrayMaxSize,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export enum BankAccountType {
   CHECKING = 'CHECKING',
@@ -202,4 +207,46 @@ export class ReconcileTransactionsDto {
   @ApiProperty({ description: 'Transaction IDs to mark as reconciled' })
   @IsUUID('4', { each: true })
   transactionIds: string[];
+}
+
+export class ImportStatementRowDto {
+  @IsDateString()
+  date: string;
+
+  @IsNumber()
+  amount: number;
+
+  @IsString()
+  @MaxLength(500)
+  description: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  reference?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  externalId?: string;
+}
+
+export class ImportStatementDto {
+  @ApiProperty({ description: 'Bank or card account the statement belongs to' })
+  @IsString()
+  bankAccountId: string;
+
+  @ApiPropertyOptional({ description: 'Where the file came from, e.g. the file name' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  source?: string;
+
+  @ApiProperty({ type: [ImportStatementRowDto], description: 'Positive amounts are money in, negative are money out' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(5000)
+  @ValidateNested({ each: true })
+  @Type(() => ImportStatementRowDto)
+  rows: ImportStatementRowDto[];
 }

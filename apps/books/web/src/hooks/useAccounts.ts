@@ -7,6 +7,7 @@ export type Account = {
   id: string;
   accountNumber: string;
   name: string;
+  description?: string | null;
   accountType: string;
   accountSubtype?: string | null;
   normalBalance: string;
