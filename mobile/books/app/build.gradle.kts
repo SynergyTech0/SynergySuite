@@ -53,7 +53,7 @@ android {
         }
     }
 
-    sourceSets["main"].java.directories.add("../../synergy-ui/ui/src/main/java")
+    sourceSets["main"].kotlin.directories.add("../../synergy-ui/ui/src/main/java")
 
     providers.gradleProperty("booksCheckRes").orNull?.let { sourceSets["check"].res.directories.add(it) }
 

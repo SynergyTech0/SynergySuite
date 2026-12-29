@@ -29,7 +29,7 @@ The app locks after two minutes in the background when the phone has a screen lo
 Android Studio's JDK and SDK platform 37.2.
 
 ```sh
-./gradlew :app:testReleaseUnitTest
+./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleRelease -PbooksServer=https://books.example.com -PbooksSigning=/path/to/signing.properties
 ```
 
