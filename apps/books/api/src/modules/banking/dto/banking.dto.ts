@@ -9,6 +9,8 @@ import {
   IsBoolean,
   MaxLength,
   Min,
+  Max,
+  IsInt,
   IsArray,
   ArrayMinSize,
   ArrayMaxSize,
@@ -183,6 +185,21 @@ export class ConfirmLinesDto {
   @ValidateNested({ each: true })
   @Type(() => ConfirmLineDto)
   lines: ConfirmLineDto[];
+}
+
+export class UndoLinesDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  ids: string[];
+}
+
+export class GroupSettingDto {
+  @IsInt()
+  @Min(2)
+  @Max(20)
+  after: number;
 }
 
 export class CategorizeTransactionDto {

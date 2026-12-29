@@ -15,13 +15,14 @@ const line = (id: string, description: string, transactionType: string, over: ob
   ...over,
 });
 
-function service(lines: ReturnType<typeof line>[]) {
+function service(lines: ReturnType<typeof line>[], done: ReturnType<typeof line>[] = []) {
   const updates: { ids: string[]; accountId: string | null }[] = [];
   const prisma = {
     account: { findMany: async () => [account('6410', 'Software & Subscriptions'), account('4500', 'Other Income', 'REVENUE')] },
+    organization: { findUnique: async () => ({ settings: null }) },
     customerPayment: { findMany: async () => [] },
     bankTransaction: {
-      findMany: async ({ where }: { where: { merchantName?: unknown } }) => (where.merchantName ? [] : lines),
+      findMany: async ({ where }: { where: { status?: unknown } }) => (where.status === 'UNMATCHED' ? lines : done),
       updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: { categoryAccountId: string | null } }) => {
         updates.push({ ids: where.id.in, accountId: data.categoryAccountId });
       },
@@ -46,5 +47,19 @@ describe('suggestions left by an older version', () => {
     const { updates, run } = service([line('vendor', 'EXAMPLE SOFTWARE', 'DEBIT', current)]);
     await run();
     expect(updates).toEqual([]);
+  });
+});
+
+describe('card payouts', () => {
+  const picked = (id: string) => line(id, 'Transfer STRIPE PAYMENTS COMPANY', 'CREDIT', { status: 'CLEARED', categoryAccountId: '4500' });
+
+  it('wait until a person has given them the same account three times', async () => {
+    const waiting = [line('p', 'STRIPE DES:TRANSFER ID:ST-A1B2C3D4E5', 'CREDIT')];
+    const two = service(waiting, [picked('a'), picked('b')]);
+    await two.run();
+    expect(two.updates).toEqual([{ ids: ['p'], accountId: null }]);
+    const three = service(waiting, [picked('a'), picked('b'), picked('c')]);
+    await three.run();
+    expect(three.updates).toEqual([{ ids: ['p'], accountId: '4500' }]);
   });
 });
