@@ -1632,16 +1632,8 @@ model Expense {
   approvedBy     String?
   approvedAt     DateTime?
 
-  merchant               String?
-  submittedBy            String?
-  paidFromAccountId      String?
-  reimbursable           Boolean         @default(false)
-  decisionNote           String?
-  journalId              String?
-  reimbursedAt           DateTime?
-  reimbursementJournalId String?
-  reimbursementBatch     String?
-  receipt                ExpenseReceipt?
+  detail  ExpenseDetail?
+  receipt ExpenseReceipt?
 
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
@@ -1654,6 +1646,22 @@ model Expense {
   @@unique([organizationId, expenseNumber])
   @@index([expenseDate])
   @@index([status])
+}
+
+model ExpenseDetail {
+  expenseId              String    @id
+  expense                Expense   @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  merchant               String?
+  submittedBy            String?
+  paidFromAccountId      String?
+  reimbursable           Boolean   @default(false)
+  decisionNote           String?
+  journalId              String?
+  reimbursedAt           DateTime?
+  reimbursementJournalId String?
+  reimbursementBatch     String?
+
+  @@index([reimbursementBatch])
 }
 
 model ExpenseReceipt {

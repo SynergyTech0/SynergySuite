@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type ExpenseDetail } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JournalService } from '../journal/journal.service';
@@ -24,7 +24,27 @@ const listInclude = {
   account: { select: { id: true, accountNumber: true, name: true } },
   vendor: { select: { id: true, name: true } },
   receipt: { select: { fileName: true, mimeType: true, fileSize: true } },
+  detail: true,
 } satisfies Prisma.ExpenseInclude;
+
+const NO_DETAIL = {
+  merchant: null,
+  submittedBy: null,
+  paidFromAccountId: null,
+  reimbursable: false,
+  decisionNote: null,
+  journalId: null,
+  reimbursedAt: null,
+  reimbursementJournalId: null,
+  reimbursementBatch: null,
+};
+
+type Detail = Omit<ExpenseDetail, 'expenseId'>;
+
+const flat = <T extends { detail: Detail | null }>({ detail, ...expense }: T): Omit<T, 'detail'> & Detail => ({
+  ...expense,
+  ...(detail ?? NO_DETAIL),
+});
 
 export const canApprove = (user: ExpenseUser) => APPROVERS.includes(user.role);
 
@@ -47,7 +67,7 @@ export class ExpenseService {
       include: listInclude,
       orderBy: [{ expenseDate: 'desc' }, { expenseNumber: 'desc' }],
     });
-    return { items, total: items.length, canApprove: canApprove(user) };
+    return { items: items.map(flat), total: items.length, canApprove: canApprove(user) };
   }
 
   async get(organizationId: string, id: string, user: ExpenseUser) {
@@ -55,7 +75,7 @@ export class ExpenseService {
     if (!expense || (!canApprove(user) && expense.createdBy !== user.id)) {
       throw new NotFoundException('Expense not found');
     }
-    return expense;
+    return flat(expense);
   }
 
   async receipt(organizationId: string, id: string, user: ExpenseUser) {
@@ -66,7 +86,7 @@ export class ExpenseService {
   }
 
   async create(organizationId: string, dto: CreateExpenseDto, user: ExpenseUser) {
-    const data = await this.fields(organizationId, dto);
+    const { detail, ...data } = await this.fields(organizationId, dto);
     const receipt = dto.receipt ? this.readReceipt(dto.receipt) : undefined;
     for (let attempt = 0; ; attempt++) {
       try {
@@ -78,13 +98,13 @@ export class ExpenseService {
             expenseNumber: await this.nextNumber(organizationId),
             status: 'SUBMITTED',
             createdBy: user.id,
-            submittedBy: user.email,
+            detail: { create: { ...detail, submittedBy: user.email } },
             ...(receipt && { receipt: { create: receipt } }),
           },
           include: listInclude,
         });
         await this.audit(organizationId, expense.id, 'SUBMIT', user);
-        return expense;
+        return flat(expense);
       } catch (e) {
         if (attempt < 3 && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') continue;
         throw e;
@@ -97,14 +117,15 @@ export class ExpenseService {
     if (!['SUBMITTED', 'REJECTED'].includes(current.status)) {
       throw new BadRequestException('Only expenses waiting for approval can be changed');
     }
-    const data = await this.fields(organizationId, dto);
+    const { detail, ...data } = await this.fields(organizationId, dto);
     const receipt = dto.receipt ? this.readReceipt(dto.receipt) : undefined;
     await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.expense.updateMany({
         where: { id, organizationId, status: current.status },
-        data: { ...data, status: 'SUBMITTED', decisionNote: null, approvedBy: null, approvedAt: null },
+        data: { ...data, status: 'SUBMITTED', approvedBy: null, approvedAt: null },
       });
       if (!count) throw new ConflictException('This expense was just changed by someone else. Reload and try again.');
+      await this.setDetail(tx, id, { ...detail, decisionNote: null });
       if (receipt || dto.removeReceipt) await tx.expenseReceipt.deleteMany({ where: { expenseId: id } });
       if (receipt) await tx.expenseReceipt.create({ data: { ...receipt, expenseId: id } });
     });
@@ -131,12 +152,13 @@ export class ExpenseService {
       : expense.paidFromAccountId;
     if (!creditAccountId) throw new BadRequestException('Pick the account this expense was paid from before approving');
 
-    await this.claim(organizationId, id, 'SUBMITTED', {
-      status: 'APPROVED',
-      approvedBy: user.email,
-      approvedAt: new Date(),
-      decisionNote: null,
-    });
+    await this.claim(
+      organizationId,
+      id,
+      'SUBMITTED',
+      { status: 'APPROVED', approvedBy: user.email, approvedAt: new Date() },
+      { decisionNote: null },
+    );
     const text = `${expense.expenseNumber} ${expense.merchant || expense.description}`;
     const journalId = await this.post(
       organizationId,
@@ -151,7 +173,7 @@ export class ExpenseService {
       user,
       () => this.prisma.expense.update({ where: { id }, data: { status: 'SUBMITTED', approvedBy: null, approvedAt: null } }),
     );
-    await this.prisma.expense.update({ where: { id }, data: { journalId } });
+    await this.setDetail(this.prisma, id, { journalId });
     await this.audit(organizationId, id, 'APPROVE', user);
     return this.get(organizationId, id, user);
   }
@@ -159,12 +181,13 @@ export class ExpenseService {
   async reject(organizationId: string, id: string, reason: string, user: ExpenseUser) {
     this.mustApprove(user);
     await this.get(organizationId, id, user);
-    await this.claim(organizationId, id, 'SUBMITTED', {
-      status: 'REJECTED',
-      approvedBy: user.email,
-      approvedAt: new Date(),
-      decisionNote: reason,
-    });
+    await this.claim(
+      organizationId,
+      id,
+      'SUBMITTED',
+      { status: 'REJECTED', approvedBy: user.email, approvedAt: new Date() },
+      { decisionNote: reason },
+    );
     await this.audit(organizationId, id, 'REJECT', user, reason);
     return this.get(organizationId, id, user);
   }
@@ -177,7 +200,13 @@ export class ExpenseService {
       const matched = await this.prisma.bankTransaction.count({ where: { matchedJournalId: expense.journalId } });
       if (matched) throw new BadRequestException('A bank line is matched to this expense, so its approval stays');
     }
-    await this.claim(organizationId, id, 'APPROVED', { status: 'SUBMITTED', approvedBy: null, approvedAt: null, journalId: null });
+    await this.claim(
+      organizationId,
+      id,
+      'APPROVED',
+      { status: 'SUBMITTED', approvedBy: null, approvedAt: null },
+      { journalId: null },
+    );
     if (expense.journalId) {
       try {
         await this.journals.reverse(
@@ -190,13 +219,9 @@ export class ExpenseService {
       } catch (e) {
         await this.prisma.expense.update({
           where: { id },
-          data: {
-            status: 'APPROVED',
-            approvedBy: expense.approvedBy,
-            approvedAt: expense.approvedAt,
-            journalId: expense.journalId,
-          },
+          data: { status: 'APPROVED', approvedBy: expense.approvedBy, approvedAt: expense.approvedAt },
         });
+        await this.setDetail(this.prisma, id, { journalId: expense.journalId });
         throw e;
       }
     }
@@ -208,8 +233,9 @@ export class ExpenseService {
     this.mustApprove(user);
     const ids = [...new Set(dto.ids)];
     await this.moneyAccount(organizationId, dto.paidFromAccountId);
-    const open = { organizationId, id: { in: ids }, status: 'APPROVED', reimbursable: true, reimbursedAt: null };
-    const expenses = await this.prisma.expense.findMany({ where: open });
+    const approved = { organizationId, id: { in: ids }, status: 'APPROVED' };
+    const owed = { reimbursable: true, reimbursedAt: null };
+    const expenses = await this.prisma.expense.findMany({ where: { ...approved, detail: owed } });
     if (expenses.length !== ids.length) {
       throw new BadRequestException('Some of these expenses are not approved or were already reimbursed');
     }
@@ -218,15 +244,16 @@ export class ExpenseService {
     const total = expenses.reduce((s, e) => s + Math.round(Number(e.amount) * 100), 0) / 100;
 
     await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.expense.updateMany({
-        where: open,
+      const held = await tx.expense.updateMany({ where: approved, data: { updatedAt: new Date() } });
+      const { count } = await tx.expenseDetail.updateMany({
+        where: { expenseId: { in: ids }, ...owed },
         data: { reimbursedAt: new Date(`${dto.date}T00:00:00Z`), reimbursementBatch: batch },
       });
-      if (count !== ids.length) throw new ConflictException('These expenses were just changed. Reload and try again.');
+      if (held.count !== ids.length || count !== ids.length) throw new ConflictException('These expenses were just changed. Reload and try again.');
     });
     const release = () =>
-      this.prisma.expense.updateMany({
-        where: { organizationId, reimbursementBatch: batch },
+      this.prisma.expenseDetail.updateMany({
+        where: { reimbursementBatch: batch },
         data: { reimbursedAt: null, reimbursementBatch: null },
       });
     const journalId = await this.post(
@@ -242,8 +269,8 @@ export class ExpenseService {
       user,
       release,
     );
-    await this.prisma.expense.updateMany({
-      where: { organizationId, reimbursementBatch: batch },
+    await this.prisma.expenseDetail.updateMany({
+      where: { reimbursementBatch: batch },
       data: { reimbursementJournalId: journalId },
     });
     for (const e of expenses) await this.audit(organizationId, e.id, 'POST', user, `Reimbursed in ${batch}`);
@@ -254,13 +281,30 @@ export class ExpenseService {
     if (!canApprove(user)) throw new ForbiddenException('Only an admin or accountant can do this');
   }
 
-  private async claim(organizationId: string, id: string, from: string, data: Prisma.ExpenseUpdateManyMutationInput) {
-    const { count } = await this.prisma.expense.updateMany({ where: { id, organizationId, status: from }, data });
-    if (!count) {
-      throw new ConflictException(
-        from === 'SUBMITTED' ? 'This expense is no longer waiting for approval' : 'This expense is not approved',
-      );
-    }
+  private async claim(
+    organizationId: string,
+    id: string,
+    from: string,
+    data: Prisma.ExpenseUpdateManyMutationInput,
+    detail: Partial<Detail>,
+  ) {
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.expense.updateMany({ where: { id, organizationId, status: from }, data });
+      if (!count) {
+        throw new ConflictException(
+          from === 'SUBMITTED' ? 'This expense is no longer waiting for approval' : 'This expense is not approved',
+        );
+      }
+      if (from === 'APPROVED') {
+        const current = await tx.expenseDetail.findUnique({ where: { expenseId: id } });
+        if (current?.reimbursedAt) throw new BadRequestException('This expense was already reimbursed');
+      }
+      await this.setDetail(tx, id, detail);
+    });
+  }
+
+  private setDetail(db: Prisma.TransactionClient, expenseId: string, detail: Partial<Detail>) {
+    return db.expenseDetail.upsert({ where: { expenseId }, create: { expenseId, ...detail }, update: detail });
   }
 
   private async post(
@@ -319,13 +363,15 @@ export class ExpenseService {
     return {
       expenseDate: this.day(dto.expenseDate),
       amount: dto.amount,
-      merchant,
       description: merchant,
       accountId: account.id,
-      reimbursable: dto.reimbursable,
-      paidFromAccountId: dto.reimbursable ? null : dto.paidFromAccountId,
       vendorId: dto.vendorId ?? null,
       notes: dto.notes?.trim() || null,
+      detail: {
+        merchant,
+        reimbursable: dto.reimbursable,
+        paidFromAccountId: dto.reimbursable ? null : (dto.paidFromAccountId ?? null),
+      },
     };
   }
 
