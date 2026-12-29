@@ -88,7 +88,7 @@ fun WelcomeScreen(model: AppModel) {
 private class SuiteSignIn(
     private val server: Uri,
     known: Set<String>,
-    private val onForm: () -> Unit,
+    private val onForm: (Boolean) -> Unit,
     private val onProblem: () -> Unit,
     private val onDone: (Map<String, String>) -> Unit,
 ) : WebViewClient() {
@@ -107,6 +107,7 @@ private class SuiteSignIn(
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        if (Uri.parse(url).host == server.host) onForm(false)
         Uri.parse(url).takeIf(::ours)?.let { seen += it.host.orEmpty() to origin(it.host.orEmpty(), server) }
     }
 
@@ -114,7 +115,8 @@ private class SuiteSignIn(
         val page = Uri.parse(url)
         if (finished || !ours(page)) return
         if (page.host != server.host) {
-            onForm()
+            view.evaluateJavascript(HIDE_PASSKEY, null)
+            onForm(true)
             return
         }
         finished = true
@@ -128,6 +130,9 @@ private class SuiteSignIn(
         if (request.isForMainFrame && !finished) onProblem()
     }
 }
+
+private const val HIDE_PASSKEY =
+    "if (!window.PublicKeyCredential) document.querySelectorAll('button[type=button]').forEach(b => { if (/passkey/i.test(b.textContent)) b.style.display = 'none' })"
 
 private fun origin(host: String, server: Uri) = "https://$host" + if (server.port > 0) ":${server.port}" else ""
 
@@ -178,7 +183,7 @@ fun SignInScreen(model: AppModel) {
                             val server = Uri.parse(BuildConfig.SERVER)
                             val vault = (context.applicationContext as BooksApp).vault.all()
                             restore(vault, server)
-                            webViewClient = SuiteSignIn(server, vault.keys, { form = true }, { problem = true }, model::signedIn)
+                            webViewClient = SuiteSignIn(server, vault.keys, { form = it }, { problem = true }, model::signedIn)
                             web = this
                             start()
                         }

@@ -20,7 +20,7 @@ never read or shown.
 People sign in on the suite's own page inside the app. The gateway's session cookies are then
 encrypted with a key held in the Android Keystore, removed from the web view, and sent with each API
 call. When the gateway redirects a call to sign-in, the app renews the session, or asks the person to
-sign in again. Passkeys don't work on the in-app page; a password and code do.
+sign in again. Passkeys don't work on the in-app page, so its button is hidden there; a password and code do.
 
 The app locks after two minutes in the background when the phone has a screen lock. Backups are off.
 
