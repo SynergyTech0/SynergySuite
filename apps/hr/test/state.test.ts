@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { STATE_TABLES } from "../lib/payroll/state-tables";
-import { type StateTable, stateWithholding } from "../lib/payroll/state";
+import { type StateTable, stateTable, stateWithholding } from "../lib/payroll/state";
 
 const single = { filingStatus: "single" as const, allowances: 0, extraWithholding: 0 };
 
@@ -61,6 +61,15 @@ describe("state tables", () => {
     expect(stateWithholding(6_000_000, 1, one, STATE_TABLES.GA)).toBe(199_600);
     // Monthly, CA comes to the annual figure a twelfth at a time.
     expect(stateWithholding(500_000, 12, one, STATE_TABLES.CA)).toBe(15_029);
+  });
+
+  it("North Carolina changes with the pay date, and 2027 matches the example in NC-30", () => {
+    expect(stateTable("nc", 2026)?.flatRate).toBe(0.0409);
+    expect(stateTable("NC", 2028)?.year).toBe(2027);
+    expect(stateTable("CA", 2027)?.year).toBe(2026);
+    const nc = stateTable("NC", 2027) as StateTable;
+    expect(stateWithholding(45_000, 52, { ...single, allowances: 2 }, nc)).toBe(400);
+    expect(stateWithholding(200_000, 26, { ...single, extraWithholding: 5.5 }, nc)).toBe(5_400 + 550);
   });
 
   it("no wage tax in Texas", () => {

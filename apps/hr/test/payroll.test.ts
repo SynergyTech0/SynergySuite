@@ -34,7 +34,39 @@ describe("federal withholding (2026, percentage method)", () => {
 
   it("a year without figures uses the latest one", () => {
     expect(taxYear(2026).exact).toBe(true);
-    expect(taxYear(2027)).toEqual({ table: T, exact: false });
+    expect(taxYear(2027).exact).toBe(true);
+    expect(taxYear(2028)).toEqual({ table: TAX_YEARS[2027], exact: false });
+  });
+});
+
+describe("federal withholding (2027)", () => {
+  const t = TAX_YEARS[2027];
+  const annual = (wages: number, filingStatus: "single" | "married" | "head", multipleJobs = false) =>
+    federalWithholding(wages * 100, 1, { ...DEFAULT_W4, filingStatus, multipleJobs }, t) / 100;
+
+  it("matches every row of the Publication 15-T standard tables", () => {
+    const rows = {
+      single: { adjust: 8_600, rows: [[8_000, 0], [20_800, 1_280], [60_025, 5_987], [117_125, 18_549], [216_325, 42_357], [272_550, 60_349], [669_375, 199_237.75]] },
+      married: { adjust: 12_900, rows: [[20_300, 0], [45_900, 2_560], [124_350, 11_974], [238_550, 37_098], [436_950, 84_714], [549_400, 120_698], [813_950, 213_290.5]] },
+      head: { adjust: 8_600, rows: [[16_325, 0], [34_575, 1_825], [85_975, 7_993], [125_425, 16_672], [224_625, 40_480], [280_875, 58_480], [677_675, 197_360]] },
+    } as const;
+    for (const status of ["single", "married", "head"] as const) {
+      for (const [from, tax] of rows[status].rows) expect(annual(from + rows[status].adjust, status), `${status} ${from}`).toBeCloseTo(tax, 2);
+    }
+  });
+
+  it("matches the Step 2 checkbox tables", () => {
+    for (const [from, tax] of [[8_300, 0], [14_700, 640], [62_862.5, 9_274.5], [338_987.5, 99_618.88]]) expect(annual(from, "single", true)).toBeCloseTo(tax, 1);
+    for (const [from, tax] of [[16_600, 0], [68_625, 5_987], [413_425, 106_645.25]]) expect(annual(from, "married", true)).toBeCloseTo(tax, 2);
+    for (const [from, tax] of [[21_587.5, 912.5], [343_137.5, 98_680]]) expect(annual(from, "head", true)).toBeCloseTo(tax, 1);
+  });
+
+  it("raises the Social Security limit on the first pay date of 2027", () => {
+    expect(socialSecurity(20_000_000, 0, t)).toBe(1_192_260);
+    const paycheck = (day: string) => computePaycheck(salary({ state: "NC" }), hours(), rules, EMPTY_YTD, day);
+    expect(paycheck("2026-12-31").taxYear).toBe(2026);
+    expect(paycheck("2027-01-08").taxYear).toBe(2027);
+    expect(paycheck("2027-01-08").warnings).toEqual([]);
   });
 });
 

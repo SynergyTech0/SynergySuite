@@ -1,5 +1,5 @@
 import type { FilingStatus } from "./federal";
-import { STATE_TABLES, type StateTable } from "./state-tables";
+import { LATER_STATE_TABLES, STATE_TABLES, type StateTable } from "./state-tables";
 
 /**
  * State income tax withholding, from each state's published annualized (percentage) method:
@@ -24,8 +24,13 @@ export interface StateW4 {
   exempt?: boolean;
 }
 
-export function stateTable(state: string): StateTable | null {
-  return STATE_TABLES[state.toUpperCase()] ?? null;
+export function stateTable(state: string, year = 0): StateTable | null {
+  const code = state.toUpperCase();
+  const later = Object.keys(LATER_STATE_TABLES)
+    .map(Number)
+    .filter((y) => y <= year && LATER_STATE_TABLES[y][code])
+    .sort((a, b) => b - a)[0];
+  return (later ? LATER_STATE_TABLES[later][code] : STATE_TABLES[code]) ?? null;
 }
 
 /** True when the state taxes wages (has a withholding table that isn't "none"). */
@@ -68,6 +73,7 @@ export function stateWithholding(wagesCents: number, periodsPerYear: number, w4:
     ? taxable * (table.flatRate ?? 0)
     : bracketTax(taxable, table.brackets?.[status] ?? table.brackets?.single ?? []);
   tax -= allowances * (table.allowanceCredit ?? 0);
-  const perPeriod = Math.max(0, tax) / periodsPerYear;
+  const exact = Math.max(0, tax) / periodsPerYear;
+  const perPeriod = table.roundToDollar ? Math.round(exact) : exact;
   return Math.round((perPeriod + Math.max(0, w4.extraWithholding || 0)) * 100);
 }
