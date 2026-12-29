@@ -21,7 +21,8 @@ transaction posts a balanced journal entry, and the reports read those entries.
 - **Banking**: bank accounts, statement import, reconciliation, card transactions.
   Lines wait in For review, where Books suggests a category or an entry already in the
   ledger; nothing posts until a person adds or matches the line.
-- **Payroll and time**: employees, pay runs, timesheets, EFTPS deposit files.
+- **Payroll and time**: timesheets and EFTPS deposit files. Payroll itself is run in the HR
+  app, which works out the taxes and posts each pay run to the journal here.
 - **Inventory**: items, bundles, stock on hand.
 - **Fixed assets**: depreciation schedules.
 - **Sales tax**: rates, liabilities and filing.

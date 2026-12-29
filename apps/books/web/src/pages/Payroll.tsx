@@ -1,14 +1,16 @@
-import { Plus, DollarSign, Users, Calendar, Loader2 } from 'lucide-react';
+import { ExternalLink, DollarSign, Users, Calendar, Loader2 } from 'lucide-react';
 import { PageHeader, StatGrid, StatCard, Card, DataTable, StatusPill } from '../components/ui';
 import type { Column } from '../components/ui';
 import { formatMoney, formatDate } from '../lib/format';
 import { num } from '../hooks/useOrgList';
 import { usePayrollRuns } from '../hooks/usePayroll';
 import type { PayrollRun } from '../hooks/usePayroll';
+import { useAuth } from '../stores/authStore';
 
 export function Payroll() {
   const { data, isLoading, isError, error } = usePayrollRuns();
   const runs = data?.runs ?? [];
+  const domain = useAuth((s) => s.suiteDomain);
 
   const ytdGross = runs.reduce((s, r) => s + num(r.totalGrossPay), 0);
   const ytdNet = runs.reduce((s, r) => s + num(r.totalNetPay), 0);
@@ -36,12 +38,14 @@ export function Payroll() {
     <div>
       <PageHeader
         title="Payroll"
-        subtitle="Run payroll and manage pay periods"
+        subtitle="Payroll is run in HR, which posts each pay run to the journal here"
         actions={
-          <button className="btn-primary">
-            <Plus className="w-4 h-4 mr-2" />
-            Run payroll
-          </button>
+          domain && (
+            <a className="btn-primary" href={`https://hr.${domain}`}>
+              <ExternalLink className="w-4 h-4 mr-2" />
+              Run payroll in HR
+            </a>
+          )
         }
       />
 
