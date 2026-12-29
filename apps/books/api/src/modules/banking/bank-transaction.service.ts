@@ -45,24 +45,25 @@ export class BankTransactionService {
       dto.bankAccountId,
     );
 
-    const transaction = await this.prisma.bankTransaction.create({
-      data: {
-        id: uuidv4(),
-        bankAccountId: dto.bankAccountId,
-        transactionDate: new Date(dto.transactionDate),
-        transactionType: dto.type,
-        amount: dto.amount,
-        description: dto.description,
-        reference: dto.reference,
-        status: 'UNMATCHED',
-        categoryAccountId: dto.categoryAccountId,
-        vendorId: dto.vendorId,
-        customerId: dto.customerId,
-      },
+    const transaction = await this.prisma.$transaction(async (tx) => {
+      const line = await tx.bankTransaction.create({
+        data: {
+          id: uuidv4(),
+          bankAccountId: dto.bankAccountId,
+          transactionDate: new Date(dto.transactionDate),
+          transactionType: dto.type,
+          amount: dto.amount,
+          description: dto.description,
+          reference: dto.reference,
+          status: 'UNMATCHED',
+          categoryAccountId: dto.categoryAccountId,
+          vendorId: dto.vendorId,
+          customerId: dto.customerId,
+        },
+      });
+      await this.bankAccountService.applyLines(tx, dto.bankAccountId, [line]);
+      return line;
     });
-
-    // Update bank account balance
-    await this.bankAccountService.updateBalance(dto.bankAccountId);
 
     // Queue for auto-classification
     await this.classificationQueue.add('classify-transaction', {
@@ -99,28 +100,27 @@ export class BankTransactionService {
     const have = new Set(existing.map((e) => e.externalId));
     const fresh = prepared.filter((p) => !have.has(p.externalId) && p.cents !== 0);
 
-    const created: string[] = [];
-    for (const p of fresh) {
-      const id = uuidv4();
-      await this.prisma.bankTransaction.create({
-        data: {
-          id,
-          bankAccountId: dto.bankAccountId,
-          externalId: p.externalId,
-          transactionDate: p.date,
-          description: p.description,
-          originalDescription: p.description,
-          reference: p.reference,
-          amount: Math.abs(p.cents) / 100,
-          transactionType: p.cents > 0 ? 'CREDIT' : 'DEBIT',
-          status: 'UNMATCHED',
-          metadata: dto.source ? { importedFrom: dto.source } : undefined,
-        },
+    const lines = fresh.map((p) => ({
+      id: uuidv4(),
+      bankAccountId: dto.bankAccountId,
+      externalId: p.externalId,
+      transactionDate: p.date,
+      description: p.description,
+      originalDescription: p.description,
+      reference: p.reference,
+      amount: Math.abs(p.cents) / 100,
+      transactionType: p.cents > 0 ? ('CREDIT' as const) : ('DEBIT' as const),
+      status: 'UNMATCHED' as const,
+      metadata: dto.source ? { importedFrom: dto.source } : undefined,
+    }));
+    if (lines.length) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.bankTransaction.createMany({ data: lines });
+        await this.bankAccountService.applyLines(tx, dto.bankAccountId, lines);
       });
-      created.push(id);
     }
+    const created = lines.map((l) => l.id);
 
-    if (created.length) await this.bankAccountService.updateBalance(dto.bankAccountId);
     for (const transactionId of created) {
       await this.classificationQueue.add('classify-transaction', { transactionId, organizationId }).catch(() => undefined);
     }
@@ -219,18 +219,23 @@ export class BankTransactionService {
     }
     const main = chosen.find((a) => a!.accountType === 'EXPENSE' || a!.accountType === 'REVENUE') ?? chosen[0]!;
 
-    const { count } = await this.prisma.bankTransaction.updateMany({
-      where: { id, matchedJournalId: transaction.matchedJournalId, status: transaction.status },
-      data: {
-        ...(!transaction.matchedJournalId && { status: TransactionStatus.CLEARED }),
-        categoryAccountId: main.id,
-        category: main.name,
-        ...((split || readSplit(transaction.metadata)) && { metadata: withSplit(transaction.metadata, split) as Prisma.InputJsonObject }),
-        merchantName: transaction.merchantName ?? vendorKey(transaction.description ?? ''),
-        vendorId: dto.vendorId,
-        customerId: dto.customerId,
-        description: dto.description || transaction.description,
-      },
+    const wasLeftOut = transaction.status === TransactionStatus.EXCLUDED && !transaction.matchedJournalId;
+    const { count } = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.bankTransaction.updateMany({
+        where: { id, matchedJournalId: transaction.matchedJournalId, status: transaction.status },
+        data: {
+          ...(!transaction.matchedJournalId && { status: TransactionStatus.CLEARED }),
+          categoryAccountId: main.id,
+          category: main.name,
+          ...((split || readSplit(transaction.metadata)) && { metadata: withSplit(transaction.metadata, split) as Prisma.InputJsonObject }),
+          merchantName: transaction.merchantName ?? vendorKey(transaction.description ?? ''),
+          vendorId: dto.vendorId,
+          customerId: dto.customerId,
+          description: dto.description || transaction.description,
+        },
+      });
+      if (updated.count && wasLeftOut) await this.bankAccountService.applyLines(tx, transaction.bankAccountId, [transaction]);
+      return updated;
     });
     if (!count) throw new BadRequestException('This line was just added by someone else');
 
@@ -238,14 +243,17 @@ export class BankTransactionService {
       try {
         await this.createTransactionJournalEntry(organizationId, id);
       } catch (e) {
-        await this.prisma.bankTransaction.update({
-          where: { id },
-          data: {
-            status: transaction.status,
-            categoryAccountId: transaction.categoryAccountId,
-            category: transaction.category,
-            metadata: transaction.metadata ?? Prisma.DbNull,
-          },
+        await this.prisma.$transaction(async (tx) => {
+          await tx.bankTransaction.update({
+            where: { id },
+            data: {
+              status: transaction.status,
+              categoryAccountId: transaction.categoryAccountId,
+              category: transaction.category,
+              metadata: transaction.metadata ?? Prisma.DbNull,
+            },
+          });
+          if (wasLeftOut) await this.bankAccountService.applyLines(tx, transaction.bankAccountId, [transaction], -1);
         });
         throw e;
       }
@@ -378,14 +386,20 @@ export class BankTransactionService {
       throw new BadRequestException('That entry does not have the same amount on this bank account, or it is already matched');
     }
 
-    const { count } = await this.prisma.bankTransaction.updateMany({
-      where: { id, matchedJournalId: null },
-      data: {
-        matchedJournalId: journalId,
-        status: TransactionStatus.CLEARED,
-        matchMethod: 'MANUAL',
-        ...(readSplit(transaction.metadata) && { metadata: withSplit(transaction.metadata, null) as Prisma.InputJsonObject }),
-      },
+    const { count } = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.bankTransaction.updateMany({
+        where: { id, matchedJournalId: null, status: transaction.status },
+        data: {
+          matchedJournalId: journalId,
+          status: TransactionStatus.CLEARED,
+          matchMethod: 'MANUAL',
+          ...(readSplit(transaction.metadata) && { metadata: withSplit(transaction.metadata, null) as Prisma.InputJsonObject }),
+        },
+      });
+      if (updated.count && transaction.status === TransactionStatus.EXCLUDED) {
+        await this.bankAccountService.applyLines(tx, transaction.bankAccountId, [transaction]);
+      }
+      return updated;
     });
     if (!count) throw new BadRequestException('This line is already in the ledger');
     return this.findById(organizationId, id);
@@ -394,16 +408,17 @@ export class BankTransactionService {
   async exclude(organizationId: string, id: string) {
     const transaction = await this.findById(organizationId, id);
 
-    await this.prisma.bankTransaction.update({
-      where: { id },
-      data: {
-        status: TransactionStatus.EXCLUDED,
-        ...(readSplit(transaction.metadata) && { metadata: withSplit(transaction.metadata, null) as Prisma.InputJsonObject }),
-        merchantName: transaction.merchantName ?? vendorKey(transaction.description ?? ''),
-      },
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.bankTransaction.updateMany({
+        where: { id, status: { not: TransactionStatus.EXCLUDED } },
+        data: {
+          status: TransactionStatus.EXCLUDED,
+          ...(readSplit(transaction.metadata) && { metadata: withSplit(transaction.metadata, null) as Prisma.InputJsonObject }),
+          merchantName: transaction.merchantName ?? vendorKey(transaction.description ?? ''),
+        },
+      });
+      if (count) await this.bankAccountService.applyLines(tx, transaction.bankAccountId, [transaction], -1);
     });
-
-    await this.bankAccountService.updateBalance(transaction.bankAccountId);
 
     return this.findById(organizationId, id);
   }

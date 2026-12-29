@@ -2,6 +2,16 @@ import { Injectable, NotFoundException, BadRequestException } from '@nestjs/comm
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateBankAccountDto, UpdateBankAccountDto } from './dto/banking.dto';
 import { v4 as uuidv4 } from 'uuid';
+import { Prisma } from '@prisma/client';
+
+const DEBT_TYPES = ['CREDIT_CARD', 'LINE_OF_CREDIT'];
+
+type BalanceLine = { transactionType: string; amount: Prisma.Decimal | number };
+
+export function lineEffect(line: BalanceLine): Prisma.Decimal {
+  const amount = new Prisma.Decimal(line.amount).abs();
+  return line.transactionType === 'CREDIT' || line.transactionType === 'DEPOSIT' ? amount : amount.neg();
+}
 
 @Injectable()
 export class BankAccountService {
@@ -17,6 +27,8 @@ export class BankAccountService {
       throw new NotFoundException(`GL Account ${dto.glAccountId} not found`);
     }
 
+    const opening = dto.openingBalance || 0;
+
     return this.prisma.bankAccount.create({
       data: {
         id: uuidv4(),
@@ -27,7 +39,7 @@ export class BankAccountService {
         accountNumber: dto.accountNumberLast4 ?? '',
         routingNumber: dto.routingNumber,
         accountId: dto.glAccountId,
-        currentBalance: dto.openingBalance || 0,
+        currentBalance: DEBT_TYPES.includes(dto.accountType) ? -Math.abs(opening) : opening,
         currency: dto.currency || 'USD',
         isActive: true,
         lastSyncAt: null,
@@ -85,27 +97,13 @@ export class BankAccountService {
     });
   }
 
-  async updateBalance(bankAccountId: string) {
-    const transactions = await this.prisma.bankTransaction.findMany({
-      where: { bankAccountId, status: { not: 'EXCLUDED' } },
+  async applyLines(db: Prisma.TransactionClient, bankAccountId: string, lines: BalanceLine[], direction: 1 | -1 = 1) {
+    const change = lines.reduce((sum, line) => sum.plus(lineEffect(line)), new Prisma.Decimal(0)).times(direction);
+    if (change.isZero()) return;
+    await db.bankAccount.updateMany({
+      where: { id: bankAccountId, plaidItemId: null, plaidAccessToken: null },
+      data: { currentBalance: { increment: change } },
     });
-
-    let balance = 0;
-    for (const txn of transactions) {
-      // CREDIT/DEPOSIT = money into the account; everything else reduces it.
-      if (txn.transactionType === 'CREDIT' || txn.transactionType === 'DEPOSIT') {
-        balance += parseFloat(txn.amount.toString());
-      } else {
-        balance -= parseFloat(txn.amount.toString());
-      }
-    }
-
-    await this.prisma.bankAccount.update({
-      where: { id: bankAccountId },
-      data: { currentBalance: balance },
-    });
-
-    return balance;
   }
 
   async getAccountSummary(organizationId: string) {
@@ -124,8 +122,8 @@ export class BankAccountService {
     };
 
     for (const acc of accounts) {
-      if (acc.accountType === 'CREDIT_CARD' || acc.accountType === 'LINE_OF_CREDIT') {
-        summary.totalCreditCardDebt += parseFloat(acc.currentBalance.toString());
+      if (DEBT_TYPES.includes(acc.accountType)) {
+        summary.totalCreditCardDebt -= parseFloat(acc.currentBalance.toString());
       } else {
         summary.totalCash += parseFloat(acc.currentBalance.toString());
       }

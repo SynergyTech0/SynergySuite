@@ -7,13 +7,14 @@ function setup(existingIds: string[] = []) {
       findMany: jest.fn(async ({ where }: any) =>
         where.externalId.in.filter((id: string) => existingIds.includes(id)).map((externalId: string) => ({ externalId })),
       ),
-      create: jest.fn(async ({ data }: any) => {
-        created.push(data);
-        return data;
+      createMany: jest.fn(async ({ data }: any) => {
+        created.push(...data);
+        return { count: data.length };
       }),
     },
+    $transaction: (work: any) => work(prisma),
   };
-  const bankAccounts: any = { findById: jest.fn(async () => ({ id: 'b1' })), updateBalance: jest.fn(async () => undefined) };
+  const bankAccounts: any = { findById: jest.fn(async () => ({ id: 'b1' })), applyLines: jest.fn(async () => undefined) };
   const queue: any = { add: jest.fn(async () => undefined) };
   const service = new BankTransactionService(prisma, {} as any, bankAccounts, queue);
   return { service, created, bankAccounts, queue };
@@ -37,7 +38,7 @@ describe('statement import', () => {
       [1000, 'CREDIT'],
     ]);
     expect(new Set(created.map((c) => c.externalId)).size).toBe(3);
-    expect(bankAccounts.updateBalance).toHaveBeenCalledTimes(1);
+    expect(bankAccounts.applyLines).toHaveBeenCalledTimes(1);
   });
 
   it('skips rows already imported from the same file', async () => {
@@ -48,7 +49,7 @@ describe('statement import', () => {
     const r = await again.service.importStatement('org1', { bankAccountId: 'b1', rows });
     expect(r.imported).toBe(0);
     expect(r.duplicates).toBe(3);
-    expect(again.bankAccounts.updateBalance).not.toHaveBeenCalled();
+    expect(again.bankAccounts.applyLines).not.toHaveBeenCalled();
   });
 
   it('uses the bank id when the file has one', async () => {
