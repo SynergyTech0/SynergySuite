@@ -15,7 +15,7 @@ export type PaymentFor =
   | 'reimbursement'
   | 'unknown';
 
-export type PaidBy = 'check' | 'ach' | 'wire' | 'cash' | 'card' | 'payment-app' | 'unknown';
+export type PaidBy = 'check' | 'ach' | 'wire' | 'cash' | 'card' | 'payment-app' | 'payment-app-personal' | 'unknown';
 
 export interface PayeePayment {
   source: Source;
@@ -29,6 +29,8 @@ export interface Payee {
   name: string;
   kind: PayeeKind;
   foreign: boolean | null;
+  workedInUs: boolean | null;
+  w8OnFile: boolean;
   hasTin: boolean;
   hasAddress: boolean;
   payments: PayeePayment[];
@@ -60,12 +62,31 @@ const BOX_FOR: Partial<Record<PaymentFor, BoxCode>> = {
 
 const CORPORATION_STILL_REPORTED = new Set<PaymentFor>(['legal-fees', 'legal-settlement', 'medical']);
 
+const WORK = new Set<PaymentFor>(['services', 'legal-fees', 'medical', 'unknown']);
+
 const total = (sources: Source[]): number => sources.reduce((sum, s) => sum + s.cents, 0);
 
 function minimumFor(box: BoxCode, rules: YearRules): number {
   if (box === 'MISC-10') return rules.attorneyProceedsMinimum;
   if (box === 'MISC-2') return rules.royaltiesMinimum;
   return rules.nonemployeeMinimum;
+}
+
+function decideForeign(payee: Payee, inYear: PayeePayment[], decision: PayeeDecision): PayeeDecision {
+  const pay = inYear.filter((p) => p.paidFor !== 'goods' && p.paidFor !== 'reimbursement');
+  if (!pay.length) return { ...decision, reasons: ['Nothing reportable was paid in the year.'] };
+  const questions: string[] = [];
+  if (pay.some((p) => p.paidFor === 'unknown')) questions.push(`What were the unlabeled payments to ${payee.name} for?`);
+  if (pay.some((p) => !WORK.has(p.paidFor))) questions.push(`${payee.name} is outside the U.S. and was paid for more than work. Ask an accountant about Form 1042-S.`);
+  if (payee.workedInUs === null) questions.push(`Did ${payee.name} do any of the work in the U.S.?`);
+  else if (payee.workedInUs) questions.push(`${payee.name} did work in the U.S. That can mean withholding tax and Form 1042-S, which Books does not prepare. Ask an accountant.`);
+  if (!payee.w8OnFile) questions.push(`Get a signed Form W-8BEN from ${payee.name} and keep it on file. A company signs the W-8BEN-E.`);
+  return {
+    ...decision,
+    result: questions.length ? 'needs-answer' : 'no-form',
+    questions,
+    reasons: questions.length ? [] : ['Worked outside the U.S., with a W-8BEN on file.'],
+  };
 }
 
 export function decide1099(payee: Payee, rules: YearRules): PayeeDecision {
@@ -80,12 +101,13 @@ export function decide1099(payee: Payee, rules: YearRules): PayeeDecision {
     leftOut: [],
   };
   const inYear = payee.payments.filter((p) => p.date.startsWith(`${rules.year}-`));
+  if (payee.foreign) return decideForeign(payee, inYear, decision);
   const buckets = new Map<BoxCode, PayeePayment[]>();
   const unclear: PayeePayment[] = [];
 
   for (const p of inYear) {
     if (p.paidBy === 'card' || p.paidBy === 'payment-app') {
-      decision.leftOut.push({ source: p.source, why: 'Paid by card or payment app, which the payment company reports.' });
+      decision.leftOut.push({ source: p.source, why: p.paidBy === 'card' ? 'Paid by card, which the card company reports.' : 'Sent through a payment app as goods or services, which the app reports.' });
     } else if (p.paidFor === 'goods' || p.paidFor === 'reimbursement') {
       decision.leftOut.push({ source: p.source, why: p.paidFor === 'goods' ? 'Paid for goods.' : 'Repaid an expense.' });
     } else if (p.paidFor === 'unknown' || p.paidBy === 'unknown') {
@@ -126,9 +148,6 @@ export function decide1099(payee: Payee, rules: YearRules): PayeeDecision {
     const onlyIfNotCorporation = due.some(([, payments]) => payments.some((p) => !CORPORATION_STILL_REPORTED.has(p.paidFor)));
     if (payee.kind === 'unknown' && onlyIfNotCorporation) decision.questions.push(`Is ${payee.name} a person, a partnership or a corporation? Their W-9 says.`);
     if (payee.foreign === null) decision.questions.push(`Is ${payee.name} a U.S. person or business?`);
-    if (payee.foreign) {
-      decision.questions.push(`${payee.name} is outside the U.S., so a 1099 may be the wrong form. Ask an accountant about Form 1042-S.`);
-    }
     if (!payee.hasTin) decision.blockers.push(`${payee.name} has no tax number on file. Ask for a W-9.`);
     if (!payee.hasAddress) decision.blockers.push(`${payee.name} has no address on file.`);
 

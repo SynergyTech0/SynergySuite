@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useEfile, useEfileAction, type Filing, type PayrollForm, type W2, type Worker } from '../../hooks/useEfile';
+import { formatMoney } from '../../lib/format';
+import { useEfile, useEfileAction, type Filing, type Nc3, type PayrollForm, type W2, type Worker } from '../../hooks/useEfile';
 import { FilingPanel } from './FilingPanel';
-import { LINES_940, LINES_941, W2_BOXES } from './labels';
+import { LINES_940, LINES_941, LINES_944, LINES_NC3, W2_BOXES } from './labels';
 import { AmountAnswer, PaymentsAnswer } from './PaymentsAnswer';
 import { due, FigureRow, Gaps, Loading, Pick, Problem, Section } from './parts';
 import { WorkerForm } from './WorkerForm';
@@ -41,12 +42,68 @@ function Quarter({ year }: { year: number }) {
         </div>
         <PaymentsAnswer key={`d${quarter}`} title="Deposits made to the IRS for this quarter" {...ask} name="deposits" value={answers.data?.deposits} />
         <div key={`a${quarter}`} className="grid md:grid-cols-3 gap-4 mt-3">
-          <AmountAnswer label="People paid for the 12th of the first month" {...ask} name="activeOnThe12th" value={answers.data?.activeOnThe12th} whole />
+          <AmountAnswer label="People paid for the 12th of the last month" {...ask} name="activeOnThe12th" value={answers.data?.activeOnThe12th} whole />
           <AmountAnswer label="Total tax in the lookback year" help={`July ${year - 2} to June ${year - 1}, all four 941s. Decides how often you deposit.`} {...ask} name="lookbackTax" value={answers.data?.lookbackTax} />
           <AmountAnswer label="Total tax last quarter" help="Line 12 of the 941 before this one." {...ask} name="priorQuarterTax" value={answers.data?.priorQuarterTax} />
         </div>
       </Section>
       <FilingPanel key={quarter} form="941" year={year} quarter={q} />
+    </>
+  );
+}
+
+function Yearly({ year }: { year: number }) {
+  const form = useEfile<PayrollForm & { months: number[] }>(`${year}/944`);
+  const answers = useEfile<Record<string, unknown>>(`${year}/answers?form=944`);
+  const ask = { year, form: '944' };
+  const months = (form.data?.months ?? []).map((cents, i) => ({ cents, label: new Date(year, i).toLocaleString('en-US', { month: 'long' }) })).filter((m) => m.cents);
+  return (
+    <>
+      <Section title="Form 944, once a year" note={due(form.data?.dueDate)}>
+        <Problem error={form.error || answers.error} />
+        {LINES_944.map(([code, label]) => (
+          <FigureRow key={code} code={code.replace('-tax', '')} label={label} figure={form.data?.lines[code]} />
+        ))}
+        {months.map((m) => (
+          <div key={m.label} className="flex justify-between text-sm py-1.5 border-b border-gray-100 last:border-0">
+            <span className="text-gray-700">
+              <span className="inline-block w-12 text-gray-400">13</span>Tax for {m.label}
+            </span>
+            <span className="tabular-nums text-gray-900">{formatMoney(m.cents, { cents: true })}</span>
+          </div>
+        ))}
+        <div className="mt-3">
+          <Gaps gaps={form.data?.problems ?? []} />
+        </div>
+        <PaymentsAnswer title="Deposits made to the IRS for this year" {...ask} name="deposits" value={answers.data?.deposits} />
+        <div className="grid md:grid-cols-2 gap-4 mt-3">
+          <AmountAnswer label="Total tax in the lookback year" help={`All payroll tax for ${year - 2}. Enter 0 if there were no wages. Decides how often you deposit.`} {...ask} name="lookbackTax" value={answers.data?.lookbackTax} />
+        </div>
+      </Section>
+      <FilingPanel form="944" year={year} />
+    </>
+  );
+}
+
+function FederalPayrollTax({ year }: { year: number }) {
+  const answers = useEfile<Record<string, unknown>>(`${year}/answers?form=944`);
+  const save = useEfileAction();
+  const yearly = answers.data?.toldToFile === true;
+  return (
+    <>
+      <Section title={`Federal payroll tax form for ${year}`} note="Most companies file Form 941 every quarter. File Form 944 only if an IRS letter tells you to.">
+        <Problem error={answers.error || save.error} />
+        <Pick
+          label="Federal payroll tax form"
+          value={yearly ? '944' : '941'}
+          options={[
+            ['941', 'Form 941, every quarter'],
+            ['944', 'Form 944, once a year'],
+          ]}
+          onChange={(v) => save.mutate({ path: `${year}/answers`, body: { form: '944', quarter: 0, key: 'toldToFile', value: v === '944' } })}
+        />
+      </Section>
+      {yearly ? <Yearly year={year} /> : <Quarter year={year} />}
     </>
   );
 }
@@ -79,6 +136,34 @@ function Unemployment({ year }: { year: number }) {
         <PaymentsAnswer title="Unemployment tax deposits made to the IRS" year={year} form="940" name="deposits" value={answers.data?.deposits} />
       </Section>
       <FilingPanel form="940" year={year} />
+    </>
+  );
+}
+
+function NorthCarolina({ year }: { year: number }) {
+  const form = useEfile<Nc3>(`${year}/nc3`);
+  const answers = useEfile<Record<string, unknown>>(`${year}/answers?form=NC-3`);
+  const months = (form.data?.months ?? []).map((figure, i) => ({ figure, label: new Date(year, i).toLocaleString('en-US', { month: 'long' }) })).filter((m) => m.figure.cents);
+  const ask = { year, form: 'NC-3' };
+  return (
+    <>
+      <Section title="Form NC-3, North Carolina’s yearly form" note={due(form.data?.dueDate)}>
+        <Problem error={form.error || answers.error} />
+        {months.map((m) => (
+          <FigureRow key={m.label} label={`Withheld in ${m.label}`} figure={m.figure} />
+        ))}
+        {LINES_NC3.map(([code, label]) => (
+          <FigureRow key={code} label={label} figure={form.data?.lines?.[code]} />
+        ))}
+        <div className="mt-3">
+          <Gaps gaps={form.data?.problems ?? []} />
+        </div>
+        <div className="grid md:grid-cols-2 gap-4 mt-3">
+          <AmountAnswer label="Tax reported on NC-5 returns" help={`All ${year} NC-5 returns added together.`} {...ask} name="reported" value={answers.data?.reported} />
+          <AmountAnswer label="NC tax withheld on 1099s" help="Enter 0 if there was none." {...ask} name="on1099s" value={answers.data?.on1099s} />
+        </div>
+      </Section>
+      <FilingPanel form="NC-3" year={year} />
     </>
   );
 }
@@ -149,7 +234,8 @@ export function PayrollTab({ year }: { year: number }) {
         })}
       </Section>
       <FilingPanel form="W-2" year={year} />
-      <Quarter year={year} />
+      <NorthCarolina year={year} />
+      <FederalPayrollTax year={year} />
       <Unemployment year={year} />
       {editing && <WorkerForm worker={editing} onClose={() => setEditing(null)} />}
     </>

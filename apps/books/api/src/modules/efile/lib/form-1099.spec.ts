@@ -15,6 +15,8 @@ const payee = (payments: PayeePayment[], over: Partial<Payee> = {}): Payee => ({
   name: 'Sample Payee',
   kind: 'individual',
   foreign: false,
+  workedInUs: null,
+  w8OnFile: false,
   hasTin: true,
   hasAddress: true,
   payments,
@@ -37,6 +39,21 @@ describe('who gets a 1099 for 2026', () => {
     expect(d.result).toBe('no-form');
   });
 
+  it('needs no 1099 for work done outside the U.S. once a W-8BEN is on file', () => {
+    const abroad = { ...payee([paid(900_000, { paidBy: 'payment-app' })]), foreign: true, hasTin: false, hasAddress: false };
+    const first = decide1099(abroad, rules);
+    expect(first.result).toBe('needs-answer');
+    expect(first.questions.join(' ')).toMatch(/work in the U\.S\.\?.*W-8BEN/);
+    const settled = decide1099({ ...abroad, workedInUs: false, w8OnFile: true }, rules);
+    expect(settled).toMatchObject({ result: 'no-form', forms: [], questions: [], blockers: [] });
+    expect(decide1099({ ...abroad, workedInUs: true, w8OnFile: true }, rules).questions[0]).toContain('1042-S');
+    expect(decide1099({ ...abroad, payments: [paid(900_000, { paidFor: 'royalties' })], workedInUs: false, w8OnFile: true }, rules).questions[0]).toContain('1042-S');
+  });
+  it('counts app payments sent as friends and family', () => {
+    const d = decide1099(payee([paid(900_000, { paidBy: 'payment-app-personal' })]), rules);
+    expect(d.result).toBe('form-needed');
+    expect(d.forms[0].boxes['NEC-1a']?.cents).toBe(900_000);
+  });
   it('leaves out card and payment app payments', () => {
     const d = decide1099(payee([paid(900_000, { paidBy: 'card' }), paid(100_000)]), rules);
     expect(d.result).toBe('no-form');

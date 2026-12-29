@@ -36,6 +36,22 @@ export const LINES_941: [string, string][] = [
   ['15a', 'Overpaid'],
 ];
 
+export const LINES_944: [string, string][] = [
+  ['1', 'Wages'],
+  ['2', 'Federal income tax withheld'],
+  ['4a', 'Social Security wages'],
+  ['4a-tax', 'Social Security tax'],
+  ['4c', 'Medicare wages'],
+  ['4c-tax', 'Medicare tax'],
+  ['4d', 'Wages with extra Medicare tax'],
+  ['4d-tax', 'Extra Medicare tax'],
+  ['6', 'Fractions of cents'],
+  ['9', 'Total tax'],
+  ['10', 'Deposits made'],
+  ['11', 'Balance due'],
+  ['12a', 'Overpaid'],
+];
+
 export const LINES_940: [string, string][] = [
   ['3', 'All pay'],
   ['4', 'Exempt pay'],
@@ -47,6 +63,14 @@ export const LINES_940: [string, string][] = [
   ['13', 'Deposits made'],
   ['14', 'Balance due'],
   ['15a', 'Overpaid'],
+];
+
+export const LINES_NC3: [string, string][] = [
+  ['onW2s', 'North Carolina tax on W-2s'],
+  ['on1099s', 'North Carolina tax on 1099s'],
+  ['withheld', 'Total withheld'],
+  ['reported', 'Reported on your NC-5 returns'],
+  ['difference', 'Difference'],
 ];
 
 export const INCOME: [string, string][] = [
@@ -160,5 +184,6 @@ export const PAID_BY: [string, string][] = [
   ['wire', 'Wire'],
   ['cash', 'Cash'],
   ['card', 'Credit or debit card'],
-  ['payment-app', 'PayPal or another payment app'],
+  ['payment-app', 'PayPal or another app, goods and services'],
+  ['payment-app-personal', 'PayPal or another app, friends and family'],
 ];

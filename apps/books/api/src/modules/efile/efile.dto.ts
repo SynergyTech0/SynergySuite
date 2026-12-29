@@ -7,7 +7,7 @@ import type { TinType } from './lib/tax-id';
 
 const KINDS = ['individual', 'partnership', 'corporation', 'tax-exempt', 'unknown'];
 const PAID_FOR = ['services', 'legal-fees', 'legal-settlement', 'medical', 'rent', 'royalties', 'other-income', 'goods', 'reimbursement', 'unknown'];
-const PAID_BY = ['check', 'ach', 'wire', 'cash', 'card', 'payment-app', 'unknown'];
+const PAID_BY = ['check', 'ach', 'wire', 'cash', 'card', 'payment-app', 'payment-app-personal', 'unknown'];
 
 export class AddressDto {
   @IsString() @IsNotEmpty() @MaxLength(60) line1: string;
@@ -33,6 +33,8 @@ export class FilerDto {
 export class PayeeDto {
   @IsIn(KINDS) kind: PayeeKind;
   @ValidateIf((o: PayeeDto) => o.foreign !== null) @IsBoolean() foreign: boolean | null;
+  @IsOptional() @IsBoolean() workedInUs?: boolean | null;
+  @IsOptional() @IsBoolean() w8OnFile?: boolean;
   @IsOptional() @IsIn(PAID_FOR) usualFor?: PaymentFor;
   @IsOptional() @IsIn(PAID_BY) usualBy?: PaidBy;
   @IsOptional() @IsIn(['EIN', 'SSN']) tinType?: TinType;
@@ -71,7 +73,7 @@ export class AccountLineDto {
 }
 
 export class AnswerDto {
-  @IsIn(['941', '940', '1120']) form: '941' | '940' | '1120';
+  @IsIn(['941', '944', '940', 'NC-3', '1120']) form: '941' | '944' | '940' | 'NC-3' | '1120';
   @IsInt() quarter: number;
   @IsString() @IsNotEmpty() key: string;
   @Allow() value: unknown;
@@ -88,7 +90,7 @@ export class PayFileDto {
 }
 
 export class PrepareDto {
-  @IsIn(['1099-NEC', '1099-MISC', 'W-2', '941', '940', '1120']) form: FormName;
+  @IsIn(['1099-NEC', '1099-MISC', 'W-2', '941', '944', '940', 'NC-3', '1120']) form: FormName;
   @IsInt() quarter: number;
   @IsIn(['test', 'production']) system: FilingSystem;
 }

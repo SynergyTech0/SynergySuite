@@ -25,14 +25,31 @@ const quarterOf = (date: string): number => Math.ceil(Number(date.slice(5, 7)) /
 
 const pay = (p: PayStatement, cents: number): Source => ({ kind: p.imported ? 'imported-pay' : 'paycheck', id: p.id, cents, label: p.payDate });
 
-export function buildForm941(input: Form941Input, quarter: 1 | 2 | 3 | 4, rules: YearRules): Form941 {
-  const year = input.statements.filter((p) => p.payDate.startsWith(`${rules.year}-`));
+export interface PayrollTax {
+  wages: Figure;
+  incomeTax: Figure;
+  ssWages: Figure;
+  ssTax: Figure;
+  medicareWages: Figure;
+  medicareTax: Figure;
+  extraWages: Figure;
+  extraTax: Figure;
+  employmentTax: Figure;
+  beforeAdjustments: Figure;
+  adjustments: Figure;
+  total: Figure;
+  liabilities: { date: string; cents: number }[];
+  problems: string[];
+}
+
+export function payrollTax(statements: PayStatement[], included: (p: PayStatement) => boolean, period: string, rules: YearRules): PayrollTax {
+  const year = statements.filter((p) => p.payDate.startsWith(`${rules.year}-`));
   const capped = socialSecurityTaxable(year, rules);
-  const mine = year.filter((p) => quarterOf(p.payDate) === quarter).sort((a, b) => a.payDate.localeCompare(b.payDate));
+  const mine = year.filter(included).sort((a, b) => a.payDate.localeCompare(b.payDate));
   const problems: string[] = [];
 
   const add = (pick: (p: PayStatement) => number | null, label: string): Figure => {
-    if (!mine.length) return missing(`There are no paychecks in quarter ${quarter} of ${rules.year}.`);
+    if (!mine.length) return missing(`There are no paychecks in ${period}.`);
     const gaps = mine.filter((p) => pick(p) === null);
     if (gaps.length) return missing(...gaps.map((p) => `${label} is missing on the paycheck dated ${p.payDate}.`));
     return fromSources(mine.map((p) => pay(p, pick(p) as number)).filter((s) => s.cents !== 0));
@@ -47,29 +64,27 @@ export function buildForm941(input: Form941Input, quarter: 1 | 2 | 3 | 4, rules:
     medicareBefore.set(p.employeeId, after);
   }
 
-  const line2 = add((p) => p.federalWages, 'Federal wages');
-  const line3 = add((p) => p.federalTax, 'Federal income tax');
-  const line5a = add((p) => capped.get(p.id) ?? null, 'Social Security wages');
-  const line5c = add((p) => p.medicareWages, 'Medicare wages');
-  const line5d = add((p) => (p.medicareWages === null ? null : (extra.get(p.id) as number)), 'Medicare wages');
-  const tax5a = derive([line5a], (w) => mulRate(w, rules.socialSecurityRate * 2));
-  const tax5c = derive([line5c], (w) => mulRate(w, rules.medicareRate * 2));
-  const tax5d = derive([line5d], (w) => mulRate(w, rules.additionalMedicareRate));
-  const line5e = sum(tax5a, tax5c, tax5d);
-  const line6 = sum(line3, line5e);
+  const wages = add((p) => p.federalWages, 'Federal wages');
+  const incomeTax = add((p) => p.federalTax, 'Federal income tax');
+  const ssWages = add((p) => capped.get(p.id) ?? null, 'Social Security wages');
+  const medicareWages = add((p) => p.medicareWages, 'Medicare wages');
+  const extraWages = add((p) => (p.medicareWages === null ? null : (extra.get(p.id) as number)), 'Medicare wages');
+  const ssTax = derive([ssWages], (w) => mulRate(w, rules.socialSecurityRate * 2));
+  const medicareTax = derive([medicareWages], (w) => mulRate(w, rules.medicareRate * 2));
+  const extraTax = derive([extraWages], (w) => mulRate(w, rules.additionalMedicareRate));
+  const employmentTax = sum(ssTax, medicareTax, extraTax);
+  const beforeAdjustments = sum(incomeTax, employmentTax);
   const withheld = add((p) => p.socialSecurityTax + p.medicareTax + p.additionalMedicareTax, 'Employee tax');
-  const employeeShare = derive([tax5a, tax5c, tax5d], (a, c, d) => Math.round(a / 2) + Math.round(c / 2) + d);
-  const line7 = minus(withheld, employeeShare);
-  if (line7.cents !== null && Math.abs(line7.cents) > Math.max(10, mine.length * 2)) {
+  const employeeShare = derive([ssTax, medicareTax, extraTax], (a, c, d) => Math.round(a / 2) + Math.round(c / 2) + d);
+  const adjustments = minus(withheld, employeeShare);
+  if (adjustments.cents !== null && Math.abs(adjustments.cents) > Math.max(10, mine.length * 2)) {
     problems.push('Social Security and Medicare tax withheld does not match the wages. Fix the paychecks before filing.');
   }
-  const line10 = sum(line6, line7);
-  const line12 = derive([line10], (x) => Math.max(0, x));
-  const line13 = input.deposits === null ? missing('Books does not know which payroll tax deposits were made this quarter.') : fromSources(input.deposits);
+  const total = derive([sum(beforeAdjustments, adjustments)], (x) => Math.max(0, x));
 
   const liabilities: { date: string; cents: number }[] = [];
-  if (line12.cents !== null) {
-    const employer = (line5e.cents as number) - (employeeShare.cents as number);
+  if (total.cents !== null) {
+    const employer = (employmentTax.cents as number) - (employeeShare.cents as number);
     const base = mine.map((p) => ({ p, weight: mulRate(capped.get(p.id) as number, rules.socialSecurityRate) + mulRate(p.medicareWages as number, rules.medicareRate) }));
     const totalWeight = base.reduce((t, b) => t + b.weight, 0);
     let weight = 0;
@@ -84,10 +99,20 @@ export function buildForm941(input: Form941Input, quarter: 1 | 2 | 3 | 4, rules:
       else liabilities.push({ date: p.payDate, cents });
     }
   }
+
+  return { wages, incomeTax, ssWages, ssTax, medicareWages, medicareTax, extraWages, extraTax, employmentTax, beforeAdjustments, adjustments, total, liabilities, problems };
+}
+
+export const taxInMonth = (liabilities: PayrollTax['liabilities'], month: number): number =>
+  liabilities.filter((l) => Number(l.date.slice(5, 7)) === month).reduce((t, l) => t + l.cents, 0);
+
+export function buildForm941(input: Form941Input, quarter: 1 | 2 | 3 | 4, rules: YearRules): Form941 {
+  const tax = payrollTax(input.statements, (p) => quarterOf(p.payDate) === quarter, `quarter ${quarter} of ${rules.year}`, rules);
+  const { liabilities, problems } = tax;
+  const line12 = tax.total;
+  const line13 = input.deposits === null ? missing('Books does not know which payroll tax deposits were made this quarter.') : fromSources(input.deposits);
   const first = (quarter - 1) * 3 + 1;
-  const months = [0, 1, 2].map((i) =>
-    liabilities.filter((l) => Number(l.date.slice(5, 7)) === first + i).reduce((t, l) => t + l.cents, 0),
-  ) as [number, number, number];
+  const months = [taxInMonth(liabilities, first), taxInMonth(liabilities, first + 1), taxInMonth(liabilities, first + 2)] as [number, number, number];
 
   let schedule: Form941['schedule'] = 'unknown';
   const oneDay = liabilities.some((l) => l.cents >= 10_000_000);
@@ -105,18 +130,18 @@ export function buildForm941(input: Form941Input, quarter: 1 | 2 | 3 | 4, rules:
     dueDate: rules.due.form941[quarter - 1],
     lines: {
       '1': input.activeOnThe12th === null ? missing('Employee count for line 1.') : known(input.activeOnThe12th),
-      '2': line2,
-      '3': line3,
-      '5a': line5a,
-      '5a-tax': tax5a,
-      '5c': line5c,
-      '5c-tax': tax5c,
-      '5d': line5d,
-      '5d-tax': tax5d,
-      '5e': line5e,
-      '6': line6,
-      '7': line7,
-      '10': line10,
+      '2': tax.wages,
+      '3': tax.incomeTax,
+      '5a': tax.ssWages,
+      '5a-tax': tax.ssTax,
+      '5c': tax.medicareWages,
+      '5c-tax': tax.medicareTax,
+      '5d': tax.extraWages,
+      '5d-tax': tax.extraTax,
+      '5e': tax.employmentTax,
+      '6': tax.beforeAdjustments,
+      '7': tax.adjustments,
+      '10': sum(tax.beforeAdjustments, tax.adjustments),
       '12': line12,
       '13': line13,
       '14': derive([line12, line13], (tax, paid) => Math.max(0, tax - paid)),

@@ -17,6 +17,8 @@ function W9Form({ payee, onClose }: { payee: PayeeDetails; onClose: () => void }
   const [f, setF] = useState({
     kind: payee.kind,
     foreign: payee.foreign === null ? '' : payee.foreign ? 'yes' : 'no',
+    workedInUs: typeof payee.workedInUs === 'boolean' ? (payee.workedInUs ? 'yes' : 'no') : '',
+    w8OnFile: payee.w8OnFile ? 'yes' : 'no',
     usualFor: payee.usualFor ?? 'unknown',
     usualBy: payee.usualBy ?? 'unknown',
     tinType: payee.tinType ?? (payee.kind === 'individual' ? 'SSN' : 'EIN'),
@@ -35,6 +37,7 @@ function W9Form({ payee, onClose }: { payee: PayeeDetails; onClose: () => void }
         body: {
           kind: f.kind,
           foreign: f.foreign === '' ? null : f.foreign === 'yes',
+          ...(f.foreign === 'yes' ? { workedInUs: f.workedInUs === '' ? null : f.workedInUs === 'yes', w8OnFile: f.w8OnFile === 'yes' } : {}),
           usualFor: f.usualFor,
           usualBy: f.usualBy,
           tinType: f.tinType,
@@ -61,6 +64,29 @@ function W9Form({ payee, onClose }: { payee: PayeeDetails; onClose: () => void }
             ]}
             onChange={set('foreign')}
           />
+          {f.foreign === 'yes' && (
+            <>
+              <Pick
+                label="Where they did the work"
+                value={f.workedInUs}
+                options={[
+                  ['', 'Not sure yet'],
+                  ['no', 'All of it outside the U.S.'],
+                  ['yes', 'Some or all of it in the U.S.'],
+                ]}
+                onChange={set('workedInUs')}
+              />
+              <Pick
+                label="Signed W-8BEN"
+                value={f.w8OnFile}
+                options={[
+                  ['no', 'Not on file'],
+                  ['yes', 'On file'],
+                ]}
+                onChange={set('w8OnFile')}
+              />
+            </>
+          )}
           <Pick label="Usually paid for" value={f.usualFor} options={PAID_FOR} onChange={set('usualFor')} />
           <Pick label="Usually paid by" value={f.usualBy} options={PAID_BY} onChange={set('usualBy')} />
           <Pick

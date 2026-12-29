@@ -91,6 +91,17 @@ describe('from a vendor payment to the IRS file', () => {
     await filings.saveTemplate('o', '1099-NEC', 2026, TEMPLATE, admin);
   };
 
+  it('lets a vendor be marked as paid by friends and family on a payment app', async () => {
+    const s = await ready();
+    s.store.paymentRows = s.store.paymentRows.map((r) => ({ ...r, method: 'PayPal' }));
+    await answer(s);
+    s.store.answerRows = s.store.answerRows.filter((r) => r.topic !== 'payment');
+    const result = async () => (await s.filings.report1099('o', 2026)).payees.find((p) => p.vendorId === 'v1')?.result;
+    expect(await result()).toBe('no-form');
+    await s.filings.savePayee('o', 'v1', { kind: 'individual', foreign: false, usualFor: 'services', usualBy: 'payment-app-personal' }, admin);
+    expect(await result()).toBe('form-needed');
+  });
+
   it('lists every gap first', async () => {
     const s = await ready();
     const f = await s.filings.prepareFiling('o', '1099-NEC', 2026, 0, 'test', admin);
@@ -252,6 +263,35 @@ describe('from a payroll export to the W-2 file and the 941', () => {
     expect(store.payRows).toEqual([]);
     await filings.importPay('o', STATES.replace('nj,1000.00', 'nj,'), {}, admin);
     expect((await filings.prepareFiling('o', 'W-2', 2026, 0, 'test', admin)).gaps.join(' ')).toContain('NJ wages is missing');
+  });
+
+  it('prepares the 944 or the 941 for a year, never both', async () => {
+    const { filings } = setup();
+    await filings.importPay('o', PAY, {}, admin);
+    await filings.saveFiler('o', filer, admin);
+    expect((await filings.prepareFiling('o', '944', 2026, 0, 'test', admin)).gaps.join(' ')).toContain('told in writing');
+    await expect(filings.saveAnswer('o', '944', 2026, 0, 'toldToFile', 'yes', admin)).rejects.toThrow('Pick one');
+    await filings.saveAnswer('o', '944', 2026, 0, 'toldToFile', true, admin);
+    await filings.saveAnswer('o', '944', 2026, 0, 'deposits', [], admin);
+    await filings.saveAnswer('o', '944', 2026, 0, 'lookbackTax', 0, admin);
+    expect((await filings.prepareFiling('o', '944', 2026, 0, 'test', admin)).gaps).toEqual([]);
+    expect((await filings.prepareFiling('o', '941', 2026, 1, 'test', admin)).gaps.join(' ')).toContain('one Form 944 for 2026');
+  });
+
+  it('asks what the NC-5 returns reported before the NC-3 is ready', async () => {
+    const { filings } = setup();
+    await filings.importPay('o', PAY, {}, admin);
+    await filings.saveFiler('o', filer, admin);
+    const first = (await filings.prepareFiling('o', 'NC-3', 2026, 0, 'test', admin)).gaps.join(' ');
+    expect(first).toContain('NC-5 returns');
+    expect(first).toContain('NC withholding account');
+    await filings.saveFiler('o', { ...filer, ncWithholdingAccount: '600000000' }, admin);
+    await filings.saveAnswer('o', 'NC-3', 2026, 0, 'reported', (await filings.nc3('o', 2026)).lines.onW2s.cents, admin);
+    await filings.saveAnswer('o', 'NC-3', 2026, 0, 'on1099s', 0, admin);
+    const f = await filings.prepareFiling('o', 'NC-3', 2026, 0, 'test', admin);
+    expect(f.gaps).toEqual([]);
+    await filings.approveFiling('o', f.id, f.contentHash, 'Pat Doe', admin);
+    await expect(filings.filesToSend('o', f.id)).rejects.toThrow('ready to copy');
   });
 
   it('asks for the 941 deposits, then shows what is still owed', async () => {
