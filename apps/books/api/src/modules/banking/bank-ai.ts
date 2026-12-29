@@ -48,7 +48,7 @@ For each line give:
 - account: one number from the account list, or "none" unless kind is "business".
 - sure: "high" only when you recognize the vendor and its product fits one account clearly. "medium" when the account is likely but another could fit. "low" for a guess.
 
-A refund from a vendor (money in) goes to the account its purchases go to. Restaurants, coffee, fuel and stores that sell everything are at most "medium". Do not guess at an unknown company name: use "unclear". Answer every line once.`;
+A refund from a vendor (money in) goes to the account its purchases go to. Restaurants, coffee, fuel and stores that sell everything are at most "medium". Computers, servers and furniture are assets that are not on the list: use "unclear". Do not guess at an unknown company name: use "unclear". Answer every line once.`;
 
 export function aiPrompt(accounts: AiAccount[], questions: AiQuestion[]): string {
   const list = accounts.map((a) => `${a.number} ${a.name} (${a.type === 'REVENUE' ? 'income' : 'expense'})`).join('\n');

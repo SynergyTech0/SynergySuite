@@ -7,6 +7,7 @@ const books = (process.env.BOOKS_URL || 'http://books:3055').replace(/\/+$/, '')
 const token = process.env.BOOKS_BANK_AI_TOKEN || '';
 const signIn = process.env.CLAUDE_CODE_OAUTH_TOKEN || '';
 const model = process.env.BANK_AI_MODEL || 'haiku';
+const depth = process.env.BANK_AI_EFFORT || 'medium';
 const every = Number(process.env.BANK_AI_POLL_SECONDS || 30) * 1000;
 const rest = Number(process.env.BANK_AI_REST_MINUTES || 60) * 60_000;
 const home = mkdtempSync(join(tmpdir(), 'bank-ai-'));
@@ -15,7 +16,7 @@ export function cliArgs({ system, schema, model: wanted, effort }) {
   return [
     '-p',
     '--model', wanted || model,
-    ...(effort ? ['--effort', effort] : []),
+    '--effort', effort || depth,
     '--output-format', 'json',
     '--system-prompt', system,
     '--json-schema', JSON.stringify(schema),

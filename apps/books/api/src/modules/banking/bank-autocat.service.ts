@@ -27,7 +27,7 @@ export type Suggestion = {
   asked?: boolean;
 };
 
-type Account = { id: string; accountNumber: string; name: string; accountType: string; isActive?: boolean | null };
+type Account = { id: string; accountNumber: string; name: string; accountType: string; isActive?: boolean | null; parentId?: string | null };
 type Line = {
   id: string;
   description: string;
@@ -155,8 +155,9 @@ export class BankAutoCategorizeService {
 
   private async openQuestions(organizationId: string) {
     const chart = await this.chart(organizationId);
+    const parents = new Set(chart.map((a) => a.parentId));
     const accounts: AiAccount[] = chart
-      .filter((a) => a.accountType === 'EXPENSE' || a.accountType === 'REVENUE')
+      .filter((a) => (a.accountType === 'EXPENSE' || a.accountType === 'REVENUE') && (!parents.has(a.id) || /^other\b/i.test(a.name)))
       .map((a) => ({ number: a.accountNumber, name: a.name, type: a.accountType }));
     const questions = new Map<string, AiQuestion>();
     let count = 0;
@@ -241,7 +242,7 @@ export class BankAutoCategorizeService {
   private chart(organizationId: string): Promise<Account[]> {
     return this.prisma.account.findMany({
       where: { organizationId, isActive: true },
-      select: { id: true, accountNumber: true, name: true, accountType: true, isActive: true },
+      select: { id: true, accountNumber: true, name: true, accountType: true, isActive: true, parentId: true },
       orderBy: { accountNumber: 'asc' },
     });
   }
