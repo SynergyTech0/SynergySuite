@@ -31,7 +31,12 @@ export type InboxReceipt = {
   } | null;
 };
 
-export type ReceiptList = { items: InboxReceipt[]; counts: Record<ReceiptStatus, number>; mailbox: string | null };
+export type ReceiptList = {
+  items: InboxReceipt[];
+  counts: Record<ReceiptStatus, number>;
+  mailbox: string | null;
+  feed?: { mailbox: string; checkedAt: string } | null;
+};
 
 export type MissingLine = {
   id: string;

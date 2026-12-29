@@ -25,7 +25,7 @@ const NOTICE =
 const REFUND = /\b(?:refund(?:ed)?|order cancellation receipt|credit note|credit memo|cancellation invoice)\b/i;
 const RECEIPT =
   /\b(?:receipt|payment (?:confirmation|received|successful|complete)|thank(?:s| you) for your (?:payment|order|purchase)|order confirmation|your .{0,40}order\b|you (?:paid|sent)|purchase confirmation|renewal confirmation|received your .{0,40}payment|direct deposit|:\s+\$[\d.,]+ USD$|was charged|you spent|thank you for subscribing|payment verification|payment to .{1,60} (?:sent|complete))/i;
-const INVOICE = /\b(?:invoice|bill|statement)\b/i;
+const INVOICE = /\b(?:invoice|bill|(?:billing|account|monthly) statement)\b/i;
 const PAID = /\b(?:amount paid|paid on|payment method|charged to|payment successful|your card #|total charged|you paid)\b/i;
 
 const CURRENCY: Record<string, string> = { $: 'USD', '€': 'EUR', '£': 'GBP' };

@@ -4,7 +4,9 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsEmail,
   IsIn,
+  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
@@ -144,4 +146,70 @@ export class ReceiptExpenseDto {
   @IsOptional()
   @IsString()
   paidFromAccountId?: string;
+}
+
+export class MailFileDto {
+  @IsString()
+  @MaxLength(200)
+  fileName: string;
+
+  @IsString()
+  @MaxLength(7_000_000)
+  base64: string;
+}
+
+export class HandedMailDto {
+  @IsString()
+  @MaxLength(400)
+  messageId: string;
+
+  @IsEmail()
+  from: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(320)
+  fromName?: string;
+
+  @IsString()
+  @MaxLength(1000)
+  subject: string;
+
+  @IsString()
+  @MaxLength(200_000)
+  text: string;
+
+  @IsISO8601()
+  receivedAt: string;
+
+  @IsArray()
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => MailFileDto)
+  files: MailFileDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  skipped?: string[];
+}
+
+export class ReceiptFeedDto {
+  @IsString()
+  organizationId: string;
+
+  @IsEmail()
+  mailbox: string;
+
+  @IsArray()
+  @ArrayMaxSize(25)
+  @ValidateNested({ each: true })
+  @Type(() => HandedMailDto)
+  items: HandedMailDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  done?: boolean;
 }

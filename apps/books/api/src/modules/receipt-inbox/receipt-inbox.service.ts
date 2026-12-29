@@ -6,7 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdReason } from '../banking/bank-text';
 import { ExpenseService, RECEIPT_LIMIT, type ExpenseUser } from '../expense/expense.service';
-import type { ChangeReceiptDto, ImportedReceiptDto, PairDto, ReceiptExpenseDto } from './receipt-inbox.dto';
+import type { ChangeReceiptDto, ImportedReceiptDto, PairDto, ReceiptExpenseDto, ReceiptFeedDto } from './receipt-inbox.dto';
 import { FILE_LIMIT, fileType, mailboxConfig, MailboxError, ReceiptMailbox, type MailFile, type MailboxMessage } from './receipt-mailbox';
 import { isReceipt, mayBeReceipt, readMail } from './receipt-mail';
 import { matchReceipts, type MatchLine, type ReceiptKind } from './receipt-match';
@@ -40,15 +40,17 @@ export class ReceiptInboxService {
 
   async list(organizationId: string, status = 'NEW') {
     if (!STATUSES.includes(status as ReceiptStatus)) throw new BadRequestException('Unknown receipt status');
-    const [items, counts, matches] = await Promise.all([
+    const [items, counts, matches, feed] = await Promise.all([
       this.prisma.inboxReceipt.findMany({ where: { organizationId, status }, include, orderBy: { docDate: 'desc' }, take: 500 }),
       this.prisma.inboxReceipt.groupBy({ by: ['status'], where: { organizationId }, _count: { _all: true } }),
       status === 'NEW' ? this.suggest(organizationId) : Promise.resolve(new Map()),
+      this.settings(organizationId).then((x) => (x.receiptFeed as { mailbox: string; checkedAt: string } | undefined) ?? null),
     ]);
     return {
       items: items.map((item) => ({ ...item, suggestion: matches.get(item.id) ?? null })),
       counts: Object.fromEntries(STATUSES.map((s) => [s, counts.find((c) => c.status === s)?._count._all ?? 0])),
       mailbox: mailboxConfig()?.company === organizationId ? mailboxConfig()!.mailbox : null,
+      feed,
     };
   }
 
@@ -269,6 +271,64 @@ export class ReceiptInboxService {
     return totals;
   }
 
+  async handOver(dto: ReceiptFeedDto) {
+    const org = await this.prisma.organization.findUnique({ where: { id: dto.organizationId }, select: { id: true } });
+    if (!org) throw new NotFoundException('Books has no organization with that ID');
+    const totals = { read: 0, added: 0, duplicates: 0, leftOut: 0 };
+    for (const item of dto.items) {
+      totals.read++;
+      const from = item.from.toLowerCase();
+      const skipped = [...(item.skipped ?? [])];
+      const files: MailFile[] = [];
+      for (const f of item.files) {
+        const data = Buffer.from(f.base64, 'base64');
+        const mimeType = fileType(data);
+        if (mimeType && data.length <= FILE_LIMIT) files.push({ fileName: f.fileName, mimeType, data });
+        else skipped.push(f.fileName);
+      }
+      const receipt = mayBeReceipt({ from, subject: item.subject }, dto.mailbox)
+        ? await this.fromMail(
+            org.id,
+            {
+              id: item.messageId,
+              messageId: item.messageId,
+              from,
+              fromName: item.fromName ?? '',
+              subject: item.subject,
+              text: item.text,
+              receivedAt: new Date(item.receivedAt),
+              files,
+              skipped,
+            },
+            dto.mailbox,
+          )
+        : null;
+      if (!receipt) {
+        totals.leftOut++;
+        continue;
+      }
+      const { added, duplicates } = await this.add(org.id, [receipt]);
+      totals.added += added;
+      totals.duplicates += duplicates;
+    }
+    if (dto.done) {
+      const settings = await this.settings(org.id);
+      await this.prisma.organization.update({
+        where: { id: org.id },
+        data: {
+          settings: { ...settings, receiptFeed: { mailbox: dto.mailbox, checkedAt: new Date().toISOString() } } as Prisma.InputJsonObject,
+        },
+      });
+    }
+    return totals;
+  }
+
+  private async settings(organizationId: string): Promise<Record<string, unknown>> {
+    const org = await this.prisma.organization.findUnique({ where: { id: organizationId }, select: { settings: true } });
+    const settings = org?.settings;
+    return settings && typeof settings === 'object' && !Array.isArray(settings) ? (settings as Record<string, unknown>) : {};
+  }
+
   private async fromMail(organizationId: string, mail: MailboxMessage, mailbox: string): Promise<NewReceipt | null> {
     const found = readMail({
       from: mail.from,
@@ -325,14 +385,17 @@ export class ReceiptInboxService {
     let added = 0;
     let duplicates = 0;
     for (const { files, ...data } of items) {
-      const sameNumber =
-        data.docNumber && data.amount !== null
-          ? { docNumber: data.docNumber, amount: data.amount, kind: data.kind, vendorKey: vendorKey(data.vendor) }
-          : null;
-      const known = await this.prisma.inboxReceipt.findFirst({
-        where: { organizationId, OR: [{ sourceKey: data.sourceKey }, ...(sameNumber ? [sameNumber] : [])] },
-        select: { id: true },
-      });
+      const key = vendorKey(data.vendor);
+      const known =
+        (await this.prisma.inboxReceipt.findFirst({ where: { organizationId, sourceKey: data.sourceKey }, select: { id: true } })) ??
+        (data.docNumber && data.amount !== null
+          ? (
+              await this.prisma.inboxReceipt.findMany({
+                where: { organizationId, docNumber: data.docNumber, amount: data.amount, kind: data.kind },
+                select: { vendorKey: true },
+              })
+            ).find((k) => key && k.vendorKey && (key.startsWith(k.vendorKey) || k.vendorKey.startsWith(key)))
+          : null);
       if (known) {
         duplicates++;
         continue;
@@ -343,7 +406,7 @@ export class ReceiptInboxService {
             ...data,
             id: uuidv4(),
             organizationId,
-            vendorKey: vendorKey(data.vendor),
+            vendorKey: key,
             files: {
               create: files.map((f, position) => ({
                 id: uuidv4(),

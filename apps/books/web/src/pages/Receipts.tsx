@@ -34,6 +34,8 @@ const EMPTY: Record<string, string> = {
   MISSING: 'Every payment has a receipt.',
 };
 
+const LATE = 3 * 3_600_000;
+
 type TabKey = ReceiptStatus | 'MISSING';
 
 export function Receipts() {
@@ -75,6 +77,12 @@ export function Receipts() {
         }
       />
 
+      {list.data?.feed && (
+        <p className={`mb-4 text-sm ${Date.now() - Date.parse(list.data.feed.checkedAt) > LATE ? 'text-amber-700' : 'text-gray-500'}`}>
+          New receipts come from {list.data.feed.mailbox}. Last checked{' '}
+          {new Date(list.data.feed.checkedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.
+        </p>
+      )}
       {actions.check.data && (
         <p className="mb-4 text-sm text-gray-700 bg-primary-50 border border-primary-100 rounded-lg px-4 py-2">
           Opened {actions.check.data.read} emails that look like receipts: {actions.check.data.added} new receipts, {actions.check.data.leftOut} left out.
