@@ -24,7 +24,8 @@ function setup() {
       update: async (q: any) => saved.push(q.data.settings),
     },
     inboxReceipt: {
-      findFirst: async ({ where }: any) => kept.find((k) => where.OR?.some((o: any) => o.sourceKey === k.sourceKey)) ?? null,
+      findFirst: async ({ where }: any) => kept.find((k) => where.sourceKey === k.sourceKey) ?? null,
+      findMany: async ({ where }: any) => kept.filter((k) => k.docNumber === where.docNumber && k.amount === where.amount && k.kind === where.kind),
       create: async ({ data }: any) => kept.push(data),
     },
   };
@@ -43,15 +44,25 @@ describe('receipts handed over by another program', () => {
     expect(kept[0].files.create).toHaveLength(1);
   });
 
+  it('knows a receipt it already has under a longer or shorter vendor name', async () => {
+    const { service, kept } = setup();
+    const bill = { subject: 'Your invoice # USA00084689', text: 'Amount due $23.52', files: [] };
+    await service.handOver(send([mail({ ...bill, messageId: '<a@x>', fromName: 'Acme Cloud' })]));
+    expect(await service.handOver(send([mail({ ...bill, messageId: '<b@x>', fromName: 'Acme' })]))).toMatchObject({ duplicates: 1 });
+    expect(await service.handOver(send([mail({ ...bill, messageId: '<c@x>', fromName: 'Other Host' })]))).toMatchObject({ added: 1 });
+    expect(kept).toHaveLength(2);
+  });
+
   it('leaves out anything that is not a receipt, whoever sent it', async () => {
     const { service, kept } = setup();
     const items = [
       mail({ subject: 'Lunch?' }),
+      mail({ subject: 'Statement of Conversion Signed' }),
       mail({ subject: 'Payment failed for your invoice' }),
       mail({ text: 'Amount paid $5.00 for the patient visit' }),
       mail({ from: 'boss@company.example', subject: 'Invoice question' }),
     ];
-    expect(await service.handOver(send(items))).toEqual({ read: 4, added: 0, duplicates: 0, leftOut: 4 });
+    expect(await service.handOver(send(items))).toEqual({ read: 5, added: 0, duplicates: 0, leftOut: 5 });
     expect(kept).toHaveLength(0);
   });
 

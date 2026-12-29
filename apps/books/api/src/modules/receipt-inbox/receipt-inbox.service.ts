@@ -385,14 +385,17 @@ export class ReceiptInboxService {
     let added = 0;
     let duplicates = 0;
     for (const { files, ...data } of items) {
-      const sameNumber =
-        data.docNumber && data.amount !== null
-          ? { docNumber: data.docNumber, amount: data.amount, kind: data.kind, vendorKey: vendorKey(data.vendor) }
-          : null;
-      const known = await this.prisma.inboxReceipt.findFirst({
-        where: { organizationId, OR: [{ sourceKey: data.sourceKey }, ...(sameNumber ? [sameNumber] : [])] },
-        select: { id: true },
-      });
+      const key = vendorKey(data.vendor);
+      const known =
+        (await this.prisma.inboxReceipt.findFirst({ where: { organizationId, sourceKey: data.sourceKey }, select: { id: true } })) ??
+        (data.docNumber && data.amount !== null
+          ? (
+              await this.prisma.inboxReceipt.findMany({
+                where: { organizationId, docNumber: data.docNumber, amount: data.amount, kind: data.kind },
+                select: { vendorKey: true },
+              })
+            ).find((k) => key && k.vendorKey && (key.startsWith(k.vendorKey) || k.vendorKey.startsWith(key)))
+          : null);
       if (known) {
         duplicates++;
         continue;
@@ -403,7 +406,7 @@ export class ReceiptInboxService {
             ...data,
             id: uuidv4(),
             organizationId,
-            vendorKey: vendorKey(data.vendor),
+            vendorKey: key,
             files: {
               create: files.map((f, position) => ({
                 id: uuidv4(),
