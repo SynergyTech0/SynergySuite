@@ -37,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
@@ -154,7 +156,9 @@ fun ExpenseSheet(model: AppModel, expense: Expense, onClose: () -> Unit) {
             }
             if (deciding) {
                 if (sendingBack) {
-                    OutlinedTextField(reason, { reason = it.take(1000) }, Modifier.fillMaxWidth(), label = { Text("What needs fixing?") }, shape = MaterialTheme.shapes.medium)
+                    val field = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { field.requestFocus() }
+                    OutlinedTextField(reason, { reason = it.take(1000) }, Modifier.fillMaxWidth().focusRequester(field), label = { Text("What needs fixing?") }, shape = MaterialTheme.shapes.medium)
                     SmallButton("Send back", { model.reject(expense, reason.trim()); onClose() }, Modifier.fillMaxWidth(), primary = true, enabled = reason.isNotBlank())
                 } else {
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

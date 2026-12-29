@@ -89,7 +89,7 @@ fun BankScreen(model: AppModel) {
         }
     }
     picking?.let { line ->
-        AccountSheet("Category", model.accounts.filter { it.usable }, model.accountFor(line), { model.picks[line.id] = it.id; picking = null }, { picking = null })
+        AccountSheet("Category", model.accountsFor(line), model.accountFor(line), { model.picks[line.id] = it.id; picking = null }, { picking = null })
     }
     leaving?.let { line ->
         Ask(

@@ -114,7 +114,7 @@ private fun NeedsYou(model: AppModel) {
         }
         if (lines > 0) {
             val sure = model.sureLines.size
-            Todo(Icons.Outlined.AccountBalance, "${count(lines, "bank line")} to review", if (sure > 0) "$sure ready to add in one tap" else null) { model.tab = Tab.BANK }
+            Todo(Icons.Outlined.AccountBalance, "${count(lines, "bank line")} to review", if (sure > 1) "$sure ready to add at once" else null) { model.tab = Tab.BANK }
         }
         if (expenses > 0) Todo(Icons.Outlined.Receipt, "${count(expenses, "expense")} to approve", null) { model.tab = Tab.APPROVE }
         if (bills > 0) Todo(Icons.Outlined.Receipt, "${count(bills, "bill")} to approve", null) { model.tab = Tab.APPROVE }

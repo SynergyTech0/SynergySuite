@@ -327,6 +327,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun accountFor(line: BankLine) = picks[line.id] ?: line.categoryAccountId
 
+    fun accountsFor(line: BankLine): List<Account> {
+        val first = if (line.moneyIn) "REVENUE" else "EXPENSE"
+        return accounts.filter { it.usable }.sortedByDescending { it.accountType == first }
+    }
+
     fun addLine(line: BankLine) {
         val account = accountFor(line) ?: return
         act(line.id, "Added to the ledger") {
