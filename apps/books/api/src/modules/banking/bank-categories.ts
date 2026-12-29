@@ -33,7 +33,7 @@ export const CATEGORIES: Category[] = [
 ];
 
 const OUT_RULES: [RegExp, string][] = [
-  [/\b(anthropic|openai|cohere|hugging ?face|pinecone|replicate)\b/i, 'ai'],
+  [/\b(openai|cohere|hugging ?face|pinecone|replicate)\b/i, 'ai'],
   [/\b(aws|amazon web|google cloud|gcp|azure|digitalocean|linode|vultr|hetzner|cloudflare|heroku|netlify|vercel|ionos)\b/i, 'hosting'],
   [/\b(godaddy|namecheap|dnsimple|squarespace|wix|webflow)\b/i, 'domains'],
   [/\b(microsoft|msft|office ?365|adobe|github|gitlab|atlassian|notion|slack|zoom|dropbox|figma|canva|hubspot|salesforce|quickbooks|intuit|1password|zendesk|docusign|calendly|asana|airtable|zapier|twilio|sendgrid|mailgun)\b/i, 'software'],
