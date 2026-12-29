@@ -168,6 +168,23 @@ export class AutoCategorizeDto {
   useAi?: boolean;
 }
 
+export class ConfirmLineDto {
+  @IsString()
+  id: string;
+
+  @IsString()
+  accountId: string;
+}
+
+export class ConfirmLinesDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ConfirmLineDto)
+  lines: ConfirmLineDto[];
+}
+
 export class CategorizeTransactionDto {
   @ApiProperty({ description: 'Expense/Income account ID' })
   @IsString()

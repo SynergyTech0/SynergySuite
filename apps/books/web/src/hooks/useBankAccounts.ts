@@ -117,7 +117,7 @@ export function useUpdateBankFeed() {
           /* one account failing shouldn't abort the rest */
         }
       }
-      const cat = await apiFetch<{ categorized: number; aiCategorized: number; remaining: number }>(
+      const cat = await apiFetch<{ categorized: number; aiCategorized: number; remaining: number; waitingForAi?: number }>(
         `/organizations/${orgId}/bank-transactions/auto-categorize`,
         { method: 'POST', body: JSON.stringify({ useAi: true }) },
       );

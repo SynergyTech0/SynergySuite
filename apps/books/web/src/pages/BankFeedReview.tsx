@@ -6,20 +6,57 @@ import { formatMoney, formatDate } from '../lib/format';
 import { useOrgList, num } from '../hooks/useOrgList';
 import { AccountSelect } from '../components/forms/AccountSelect';
 import { useBankTxnActions, useMatchSuggestions } from '../hooks/useBankFeed';
-import type { BankTxn } from '../hooks/useBankFeed';
+import type { BankSuggestion, BankTxn } from '../hooks/useBankFeed';
 import { useBankAccounts, useUpdateBankFeed } from '../hooks/useBankAccounts';
 
 type TabKey = 'review' | 'categorized' | 'excluded';
 
+const WAITING: Record<string, string> = {
+  person: 'Payment to or from a person',
+  personal: 'Looks personal',
+  transfer: 'Looks like a transfer, card or loan payment',
+  payout: 'Card payout, waiting until it is settled whose money it is',
+  'payout-recorded': 'Card payout. Customer payments are already recorded, so check it is not counted twice',
+  returned: 'Returned payment',
+  health: 'May mention health care, so it was not sent to AI',
+  unclear: 'Not clear what this is',
+  'left-out': 'You left this out last time',
+};
+const FROM: Record<string, string> = { you: 'your last choice', vendor: 'known vendor', ai: 'AI suggestion' };
+
+function SuggestionNote({ line, suggestion, changed }: { line: BankTxn; suggestion?: BankSuggestion; changed: boolean }) {
+  if (changed) return <p className="text-xs text-gray-500 mt-1">Your pick</p>;
+  if (!suggestion) return null;
+  const payout = line.metadata?.payout;
+  if (suggestion.why === 'payout' && line.categoryAccountId) {
+    return (
+      <p className="text-xs text-gray-500 mt-1">
+        {payout
+          ? `Card payout: ${formatMoney(payout.gross / 100)} in sales less ${formatMoney(payout.fees / 100)} in fees`
+          : 'Card payout after fees. The fees are not known, so sales would show too low'}
+      </p>
+    );
+  }
+  if (!line.categoryAccountId) {
+    return <p className="text-xs text-gray-500 mt-1">{WAITING[suggestion.why ?? ''] ?? 'Needs a category from you'}</p>;
+  }
+  const sure = suggestion.sure === 'high' ? 'Sure' : suggestion.sure === 'medium' ? 'Likely' : 'A guess';
+  return (
+    <p className={`text-xs mt-1 ${suggestion.sure === 'high' ? 'text-green-700' : 'text-amber-700'}`}>
+      {sure}, {suggestion.why === 'mixed' ? 'you have used more than one category' : FROM[suggestion.by]}
+    </p>
+  );
+}
+
 export function BankFeedReview() {
   const [tab, setTab] = useState<TabKey>('review');
-  const review = useOrgList<BankTxn>('bank-transactions', { status: 'UNMATCHED' });
+  const review = useOrgList<BankTxn>('bank-transactions', { status: 'UNMATCHED', take: 200 });
   const excluded = useOrgList<BankTxn>('bank-transactions', { status: 'EXCLUDED' });
   const all = useOrgList<BankTxn>('bank-transactions'); // categorized = everything actioned into the books
   const matches = useMatchSuggestions();
   const bankAccountsQ = useBankAccounts();
   const updateFeed = useUpdateBankFeed();
-  const { categorize, exclude, match } = useBankTxnActions();
+  const { categorize, confirm, exclude, match } = useBankTxnActions();
 
   // "Categorized" = anything that's left the review queue and isn't excluded
   // (categorize sets CLEARED, matching sets MATCHED/RECONCILED, etc.).
@@ -29,6 +66,18 @@ export function BankFeedReview() {
   const [picks, setPicks] = useState<Record<string, string>>({});
   const pickFor = (t: BankTxn) => picks[t.id] ?? t.categoryAccountId ?? '';
   const [added, setAdded] = useState<Record<string, boolean>>({});
+  const suggestionFor = (t: BankTxn) => t.metadata?.suggestion;
+  const reviewRows = review.data?.items ?? [];
+  const canSelect = (t: BankTxn) => !!pickFor(t) && !matches.data?.[t.id] && !added[t.id];
+  const isSure = (t: BankTxn) => canSelect(t) && !!matches.data && !picks[t.id] && suggestionFor(t)?.sure === 'high';
+  const [ticked, setTicked] = useState<Record<string, boolean>>({});
+  const sureRows = reviewRows.filter(isSure);
+  const chosen = reviewRows.filter((t) => ticked[t.id] && canSelect(t));
+  const confirmChosen = () =>
+    confirm.mutate(
+      chosen.map((t) => ({ id: t.id, accountId: pickFor(t) })),
+      { onSuccess: () => setTicked({}) },
+    );
   const pendingId = categorize.isPending ? (categorize.variables as { id: string } | undefined)?.id : undefined;
 
   const addRow = (t: BankTxn) => {
@@ -64,12 +113,19 @@ export function BankFeedReview() {
         <div className="mb-4 text-sm text-gray-700 bg-primary-50 border border-primary-100 rounded-lg px-4 py-2">
           Synced {updateFeed.data.linked} account{updateFeed.data.linked === 1 ? '' : 's'} · {updateFeed.data.imported} new
           transaction{updateFeed.data.imported === 1 ? '' : 's'} · {updateFeed.data.categorized + updateFeed.data.aiCategorized} got a
-          suggested category{updateFeed.data.remaining > 0 && ` · ${updateFeed.data.remaining} need one from you`}.
+          suggested category{updateFeed.data.remaining > 0 && ` · ${updateFeed.data.remaining - (updateFeed.data.waitingForAi ?? 0)} need one from you`}
+          {!!updateFeed.data.waitingForAi && ` · AI is looking at ${updateFeed.data.waitingForAi}`}.
         </div>
       )}
-      {(categorize.isError || match.isError || exclude.isError) && (
+      {confirm.data && (
+        <div className="mb-4 text-sm text-gray-700 bg-primary-50 border border-primary-100 rounded-lg px-4 py-2">
+          Added {confirm.data.added} to the ledger.
+          {confirm.data.skipped.length > 0 && ` ${confirm.data.skipped.length} left in review: ${confirm.data.skipped[0].reason}.`}
+        </div>
+      )}
+      {(categorize.isError || confirm.isError || match.isError || exclude.isError) && (
         <div className="mb-4 text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-4 py-2">
-          {((categorize.error || match.error || exclude.error) as Error).message}
+          {((categorize.error || confirm.error || match.error || exclude.error) as Error).message}
         </div>
       )}
       {updateFeed.isError && (
@@ -114,6 +170,25 @@ export function BankFeedReview() {
           <TabBar tabs={tabs} active={tab} onChange={(k) => setTab(k as TabKey)} />
         </div>
 
+        {tab === 'review' && !activeLoading && reviewRows.length > 0 && (
+          <div className="px-4 py-3 flex items-center gap-2 border-b border-gray-100">
+            <button
+              className="btn-secondary text-xs py-1.5 px-3"
+              disabled={sureRows.length === 0}
+              onClick={() => setTicked(Object.fromEntries(sureRows.map((t) => [t.id, true])))}
+            >
+              Select {sureRows.length} sure
+            </button>
+            <button className="btn-primary text-xs py-1.5 px-3" disabled={chosen.length === 0 || confirm.isPending} onClick={confirmChosen}>
+              {confirm.isPending ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Check className="w-3.5 h-3.5 mr-1" />}
+              Add {chosen.length} selected
+            </button>
+            {(review.data?.total ?? 0) > reviewRows.length && (
+              <span className="text-xs text-gray-500">Showing the newest {reviewRows.length}</span>
+            )}
+          </div>
+        )}
+
         {activeLoading ? (
           <div className="px-4 py-12 text-center text-sm text-gray-400">
             <Loader2 className="w-5 h-5 animate-spin inline mr-2" />
@@ -124,6 +199,7 @@ export function BankFeedReview() {
             <table className="min-w-full">
               <thead>
                 <tr className="border-b border-gray-200 text-xs font-semibold uppercase tracking-wider text-gray-500 bg-gray-50">
+                  {tab === 'review' && <th className="pl-4 py-2.5 w-8" />}
                   <th className="px-4 py-2.5 text-left w-28">Date</th>
                   <th className="px-4 py-2.5 text-left">Description</th>
                   {tab === 'review' && <th className="px-4 py-2.5 text-left min-w-[14rem]">Category</th>}
@@ -135,7 +211,7 @@ export function BankFeedReview() {
               <tbody>
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-gray-400">
+                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-gray-400">
                       Nothing here.
                     </td>
                   </tr>
@@ -144,6 +220,17 @@ export function BankFeedReview() {
                     const spent = t.transactionType === 'DEBIT';
                     return (
                       <tr key={t.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
+                        {tab === 'review' && (
+                          <td className="pl-4 py-2.5">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${t.description || 'this line'}`}
+                              checked={!!ticked[t.id] && canSelect(t)}
+                              disabled={!canSelect(t)}
+                              onChange={(e) => setTicked((s) => ({ ...s, [t.id]: e.target.checked }))}
+                            />
+                          </td>
+                        )}
                         <td className="px-4 py-2.5 text-sm text-gray-500 whitespace-nowrap">{formatDate(t.transactionDate)}</td>
                         <td className="px-4 py-2.5 text-sm font-medium text-gray-900">{t.description || '—'}</td>
                         {tab === 'review' && (
@@ -154,6 +241,7 @@ export function BankFeedReview() {
                               onChange={(accountId) => setPicks((p) => ({ ...p, [t.id]: accountId }))}
                               className="w-full max-w-[13rem] px-2 py-1.5 text-sm rounded-md border border-gray-300 bg-white focus:outline-none focus:ring-1 focus:ring-primary-500"
                             />
+                            <SuggestionNote line={t} suggestion={suggestionFor(t)} changed={!!picks[t.id] && picks[t.id] !== t.categoryAccountId} />
                             {matches.data?.[t.id] && (
                               <p className="text-xs text-gray-500 mt-1">
                                 Looks like {matches.data[t.id].reference || matches.data[t.id].entryNumber}, already in the ledger

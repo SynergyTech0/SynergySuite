@@ -16,6 +16,7 @@ import {
   TransactionStatus,
   ImportStatementDto,
   AutoCategorizeDto,
+  ConfirmLinesDto,
 } from './dto/banking.dto';
 
 @ApiTags('bank-transactions')
@@ -44,13 +45,27 @@ export class BankTransactionController {
     @Param('organizationId') organizationId: string,
     @Body() dto: ImportStatementDto,
   ) {
-    return this.bankTransactionService.importStatement(organizationId, dto);
+    const result = await this.bankTransactionService.importStatement(organizationId, dto);
+    if (result.imported) void this.autoCategorizer.runQuietly(organizationId);
+    return result;
   }
 
   @Post('auto-categorize')
   @ApiOperation({ summary: 'Suggest a category for each line in review; nothing posts until a person adds it' })
   async autoCategorize(@Param('organizationId') organizationId: string, @Body() dto: AutoCategorizeDto) {
     return this.autoCategorizer.run(organizationId, dto.useAi);
+  }
+
+  @Post('confirm')
+  @ApiOperation({ summary: 'Add several reviewed lines to the ledger under the accounts given' })
+  async confirm(@Param('organizationId') organizationId: string, @Body() dto: ConfirmLinesDto) {
+    const result = await this.bankTransactionService.confirm(organizationId, dto.lines);
+    await this.learn(organizationId, dto.lines.map((l) => l.id));
+    return result;
+  }
+
+  private async learn(organizationId: string, ids: string[]) {
+    await this.autoCategorizer.relearn(organizationId, await this.bankTransactionService.vendorKeys(organizationId, ids));
   }
 
   @Get('match-suggestions')
@@ -129,7 +144,9 @@ export class BankTransactionController {
     @Param('id') id: string,
     @Body() dto: CategorizeTransactionDto,
   ) {
-    return this.bankTransactionService.categorize(organizationId, id, dto);
+    const line = await this.bankTransactionService.categorize(organizationId, id, dto);
+    await this.learn(organizationId, [id]);
+    return line;
   }
 
   @Post(':id/match')
@@ -152,6 +169,8 @@ export class BankTransactionController {
     @Param('organizationId') organizationId: string,
     @Param('id') id: string,
   ) {
-    return this.bankTransactionService.exclude(organizationId, id);
+    const line = await this.bankTransactionService.exclude(organizationId, id);
+    await this.learn(organizationId, [id]);
+    return line;
   }
 }

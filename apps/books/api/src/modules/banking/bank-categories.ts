@@ -1,3 +1,5 @@
+import { holdReason } from './bank-text';
+
 export type CategoryType = 'EXPENSE' | 'REVENUE';
 export type Category = { key: string; name: string; type: CategoryType; number: string; aliases?: string[] };
 
@@ -5,7 +7,7 @@ export const CATEGORIES: Category[] = [
   { key: 'service-revenue', name: 'Service Revenue', type: 'REVENUE', number: '4020' },
   { key: 'interest-income', name: 'Interest Income', type: 'REVENUE', number: '4510' },
   { key: 'refunds', name: 'Refunds & Reimbursements', type: 'REVENUE', number: '4530', aliases: ['Other Income'] },
-  { key: 'processing-fees', name: 'Merchant Processing Fees', type: 'EXPENSE', number: '5050', aliases: ['Merchant Processing Fees (COGS)'] },
+  { key: 'processing-fees', name: 'Merchant Processing Fees', type: 'EXPENSE', number: '5050', aliases: ['Merchant Processing Fees (COGS)', 'Bank Fees'] },
   { key: 'software', name: 'Software & Subscriptions', type: 'EXPENSE', number: '6410' },
   { key: 'hosting', name: 'Cloud Infrastructure & Hosting', type: 'EXPENSE', number: '6420' },
   { key: 'ai', name: 'AI & Data Services', type: 'EXPENSE', number: '6430' },
@@ -17,7 +19,8 @@ export const CATEGORIES: Category[] = [
   { key: 'interest-expense', name: 'Interest Expense', type: 'EXPENSE', number: '7100' },
   { key: 'rent', name: 'Rent Expense', type: 'EXPENSE', number: '6200', aliases: ['Rent & Lease'] },
   { key: 'equipment', name: 'Equipment & Hardware', type: 'EXPENSE', number: '6450' },
-  { key: 'contractors', name: 'Contractors & Freelancers', type: 'EXPENSE', number: '6610', aliases: ['Contractors & Payroll'] },
+  { key: 'contractors', name: 'Contractors & Freelancers', type: 'EXPENSE', number: '6610', aliases: ['Contractors & Payroll', 'Professional Fees'] },
+  { key: 'payroll-taxes', name: 'Payroll Taxes Expense', type: 'EXPENSE', number: '6110', aliases: ['Payroll Taxes', 'Payroll — Taxes'] },
   { key: 'payroll', name: 'Salaries and Wages', type: 'EXPENSE', number: '6100', aliases: ['Payroll — Wages'] },
   { key: 'marketing', name: 'Advertising and Marketing', type: 'EXPENSE', number: '6700', aliases: ['Advertising & Marketing'] },
   { key: 'domains', name: 'Website & Domains', type: 'EXPENSE', number: '6460' },
@@ -33,17 +36,19 @@ export const CATEGORIES: Category[] = [
 ];
 
 const OUT_RULES: [RegExp, string][] = [
-  [/\b(openai|cohere|hugging ?face|pinecone|replicate)\b/i, 'ai'],
-  [/\b(aws|amazon web|google cloud|gcp|azure|digitalocean|linode|vultr|hetzner|cloudflare|heroku|netlify|vercel|ionos)\b/i, 'hosting'],
+  [/\b(gusto|adp|paychex|rippling|justworks|payroll)\b.*\btax/i, 'payroll-taxes'],
+  [/\bgoogle\s*\*?\s*(workspace|gsuite)/i, 'software'],
+  [/\b(openai|openrouter|cohere|hugging ?face|pinecone|replicate|mistral ai|elevenlabs|perplexity)\b/i, 'ai'],
+  [/\b(aws|amazon web|google\s*\*?\s*cloud|runpod|lambda cloud|gcp|azure|digitalocean|linode|akamai|vultr|hetzner|cloudflare|heroku|netlify|vercel|ovh(?:cloud)?|ionos)\b/i, 'hosting'],
   [/\b(godaddy|namecheap|dnsimple|squarespace|wix|webflow)\b/i, 'domains'],
-  [/\b(microsoft|msft|office ?365|adobe|github|gitlab|atlassian|notion|slack|zoom|dropbox|figma|canva|hubspot|salesforce|quickbooks|intuit|1password|zendesk|docusign|calendly|asana|airtable|zapier|twilio|sendgrid|mailgun)\b/i, 'software'],
+  [/\b(microsoft|msft|office ?365|adobe|github|gitlab|atlassian|notion|slack|zoom|dropbox|figma|canva|hubspot|salesforce|quickbooks|intuit|1password|zendesk|docusign|calendly|asana|airtable|zapier|twilio|sendgrid|mailgun|jetbrains|cursor)\b/i, 'software'],
   [/\b(facebook|meta ads|google ads|adwords|linkedin ads|tiktok ads|mailchimp|klaviyo)\b/i, 'marketing'],
   [/\b(air ?lines|delta air|united air|american air|southwest air|jetblue|expedia|hotel|airbnb|vrbo|marriott|hilton|hyatt|uber|lyft|taxi|hertz|avis|amtrak)\b/i, 'travel'],
   [/\b(restaurant|cafe|coffee|starbucks|dunkin|doordash|uber ?eats|grubhub|pizza|grill|chipotle|mcdonald|bakery)\b/i, 'meals'],
   [/\b(shell|chevron|exxon|sunoco|gas station|fuel|auto ?zone|car wash)\b/i, 'vehicle'],
   [/\b(staples|office depot|officemax|uline)\b/i, 'office'],
   [/\b(usps|fedex|dhl|stamps\.com|postage)\b/i, 'postage'],
-  [/\b(gusto|paychex|rippling|justworks|payroll)\b/i, 'payroll'],
+  [/\b(gusto|adp|paychex|rippling|justworks|payroll)\b/i, 'payroll'],
   [/\b(upwork|fiverr|toptal)\b/i, 'contractors'],
   [/\b(interest charge|finance charge)\b/i, 'interest-expense'],
   [/\b(service charge|overdraft|wire fee|monthly maintenance|nsf|atm fee|foreign transaction fee|bank fee|bill pay fee)\b/i, 'bank-fees'],
@@ -56,37 +61,40 @@ const OUT_RULES: [RegExp, string][] = [
   [/\b(dell|lenovo|newegg|micro center|b&h photo)\b/i, 'equipment'],
   [/\b(membership|chamber of commerce)\b/i, 'dues'],
   [/\b(udemy|coursera|pluralsight)\b/i, 'training'],
-  [/\b(irs|franchise tax|business license|secretary of state)\b/i, 'taxes'],
+  [/\b(irs|franchise tax|business license|secretary of state|sec of state|dept of revenue|division of corporations)\b/i, 'taxes'],
   [/\b(donation|charity)\b/i, 'donations'],
 ];
 
 const IN_RULES: [RegExp, string][] = [
   [/\b(interest (earned|payment|credit|paid)|dividend)\b/i, 'interest-income'],
   [/\b(refund|purchase ret|return|reversal|credit adj)\b/i, 'refunds'],
-  [/\b(stripe|invoice|remittance|customer payment)\b/i, 'service-revenue'],
+  [/\b(invoice|remittance|customer payment)\b/i, 'service-revenue'],
 ];
 
-const TRANSFER = /\b(transfer|xfr|xfer|loan|capital contribution|owner|payment thank you|autopay)\b/i;
+const SURE = new Set(['ai', 'hosting', 'domains', 'software', 'marketing', 'postage', 'payroll', 'payroll-taxes', 'contractors', 'interest-expense', 'bank-fees', 'processing-fees', 'phone', 'interest-income']);
 
 export function suggestCategory(description: string, direction: 'CREDIT' | 'DEBIT'): string | undefined {
-  if (TRANSFER.test(description)) return undefined;
-  return (direction === 'CREDIT' ? IN_RULES : OUT_RULES).find(([re]) => re.test(description))?.[1];
+  if (holdReason(description, direction)) return undefined;
+  if (direction === 'DEBIT') return OUT_RULES.find(([re]) => re.test(description))?.[1];
+  return IN_RULES.find(([re]) => re.test(description))?.[1];
 }
+
+const REFUND = /\b(refund|purchase ret|return|reversal|credit adj|adj)\b/i;
+
+export function refundedCategory(description: string): string | undefined {
+  if (holdReason(description, 'CREDIT') || !REFUND.test(description)) return undefined;
+  return suggestCategory(description, 'DEBIT');
+}
+
+export const isSureCategory = (key: string) => SURE.has(key);
 
 type ChartAccount = { id: string; name: string; accountType: string; accountNumber: string; isActive?: boolean | null };
 
-export function accountFor(category: Category, chart: ChartAccount[]): ChartAccount | undefined {
+export function accountFor<T extends ChartAccount>(category: Category, chart: T[]): T | undefined {
   const usable = chart.filter((a) => a.isActive !== false && a.accountType === category.type);
   for (const name of [category.name, ...(category.aliases ?? [])]) {
     const hit = usable.find((a) => a.name.toLowerCase() === name.toLowerCase());
     if (hit) return hit;
   }
   return undefined;
-}
-
-export function freeNumber(start: string, chart: { accountNumber: string }[]): string {
-  const used = new Set(chart.map((a) => a.accountNumber));
-  let n = Number(start);
-  while (used.has(String(n))) n++;
-  return String(n);
 }

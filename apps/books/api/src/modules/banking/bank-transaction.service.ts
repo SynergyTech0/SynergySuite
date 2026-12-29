@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, HttpException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -14,6 +14,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { JournalSource, JournalType } from '../journal/dto/journal.dto';
+import { CATEGORIES, accountFor } from './bank-categories';
+import { vendorKey } from './bank-text';
 
 type MatchCandidateJournal = Prisma.JournalGetPayload<{ include: { lines: true } }>;
 
@@ -190,27 +192,47 @@ export class BankTransactionService {
     return transaction;
   }
 
-  async categorize(organizationId: string, id: string, dto: CategorizeTransactionDto) {
+  async categorize(organizationId: string, id: string, dto: CategorizeTransactionDto, onlyNew = false) {
     const transaction = await this.findById(organizationId, id);
 
     if (transaction.status === TransactionStatus.RECONCILED) {
       throw new BadRequestException('Cannot modify reconciled transaction');
     }
+    const beingAdded =
+      !transaction.matchedJournalId &&
+      !['UNMATCHED', 'EXCLUDED'].includes(transaction.status) &&
+      Date.now() - transaction.updatedAt.getTime() < 60_000;
+    if (beingAdded || (onlyNew && transaction.matchedJournalId)) {
+      throw new BadRequestException('This line was just added by someone else');
+    }
 
-    // Update transaction category
-    await this.prisma.bankTransaction.update({
-      where: { id },
+    const account = await this.prisma.account.findFirst({ where: { id: dto.accountId, organizationId, isActive: true } });
+    if (!account) throw new BadRequestException('Pick an active account');
+
+    const { count } = await this.prisma.bankTransaction.updateMany({
+      where: { id, matchedJournalId: transaction.matchedJournalId, status: transaction.status },
       data: {
+        ...(!transaction.matchedJournalId && { status: TransactionStatus.CLEARED }),
         categoryAccountId: dto.accountId,
+        category: account.name,
+        merchantName: transaction.merchantName ?? vendorKey(transaction.description ?? ''),
         vendorId: dto.vendorId,
         customerId: dto.customerId,
         description: dto.description || transaction.description,
       },
     });
+    if (!count) throw new BadRequestException('This line was just added by someone else');
 
-    // Create journal entry if not already matched
     if (!transaction.matchedJournalId) {
-      await this.createTransactionJournalEntry(organizationId, id);
+      try {
+        await this.createTransactionJournalEntry(organizationId, id);
+      } catch (e) {
+        await this.prisma.bankTransaction.update({
+          where: { id },
+          data: { status: transaction.status, categoryAccountId: transaction.categoryAccountId, category: transaction.category },
+        });
+        throw e;
+      }
     }
 
     // Create categorization rule if requested
@@ -219,6 +241,39 @@ export class BankTransactionService {
     }
 
     return this.findById(organizationId, id);
+  }
+
+  async confirm(organizationId: string, items: { id: string; accountId: string }[]) {
+    const lines = await this.prisma.bankTransaction.findMany({
+      where: { id: { in: items.map((i) => i.id) }, bankAccount: { organizationId } },
+      include: { bankAccount: { select: { accountId: true } } },
+    });
+    const inLedger = await this.candidates(organizationId, lines.filter((l) => !l.matchedJournalId));
+    const byId = new Map(lines.map((l) => [l.id, l]));
+    const skipped: { id: string; reason: string }[] = [];
+    let added = 0;
+    for (const { id, accountId } of items) {
+      const line = byId.get(id);
+      if (!line || line.status !== 'UNMATCHED' || line.matchedJournalId) skipped.push({ id, reason: 'No longer in review' });
+      else if (inLedger.get(id)?.length) skipped.push({ id, reason: 'It may already be in the ledger, so match it or add it by itself' });
+      else {
+        try {
+          await this.categorize(organizationId, id, { accountId }, true);
+          added++;
+        } catch (e) {
+          skipped.push({ id, reason: e instanceof HttpException ? e.message : 'It could not be added, so try it again' });
+        }
+      }
+    }
+    return { added, skipped };
+  }
+
+  async vendorKeys(organizationId: string, ids: string[]) {
+    const rows = await this.prisma.bankTransaction.findMany({
+      where: { id: { in: ids }, bankAccount: { organizationId } },
+      select: { merchantName: true },
+    });
+    return rows.map((r) => r.merchantName);
   }
 
   async matchToJournal(organizationId: string, id: string, journalId: string) {
@@ -242,7 +297,10 @@ export class BankTransactionService {
 
     await this.prisma.bankTransaction.update({
       where: { id },
-      data: { status: TransactionStatus.EXCLUDED },
+      data: {
+        status: TransactionStatus.EXCLUDED,
+        merchantName: transaction.merchantName ?? vendorKey(transaction.description ?? ''),
+      },
     });
 
     await this.bankAccountService.updateBalance(transaction.bankAccountId);
@@ -350,6 +408,7 @@ export class BankTransactionService {
     const lineDescription = transaction.description ?? undefined;
     // Money out of the bank (DEBIT): debit the category account, credit the bank GL account.
     // Money into the bank: debit the bank GL account, credit the category account.
+    const split = await this.payoutFees(organizationId, transaction);
     const lines = transaction.transactionType === 'DEBIT'
       ? [
           { accountId: transaction.categoryAccountId, debit: amount, description: lineDescription },
@@ -357,19 +416,25 @@ export class BankTransactionService {
         ]
       : [
           { accountId: bankAccount.accountId, debit: amount, description: lineDescription },
-          { accountId: transaction.categoryAccountId, credit: amount, description: lineDescription },
+          ...(split ? [{ accountId: split.accountId, debit: split.fees, description: 'Card processing fees' }] : []),
+          { accountId: transaction.categoryAccountId, credit: split ? split.gross : amount, description: lineDescription },
         ];
 
-    const journal = await this.journalService.create(organizationId, {
+    const entry = {
       date: transaction.transactionDate.toISOString(),
       type: JournalType.GENERAL,
       source: JournalSource.BANK_FEED,
       reference: transaction.reference || undefined,
       description: transaction.description || 'Bank transaction',
       lines,
-    });
-
-    await this.journalService.post(organizationId, journal.id);
+    };
+    const journal = await this.createEntry(organizationId, entry);
+    try {
+      await this.journalService.post(organizationId, journal.id);
+    } catch (e) {
+      await this.journalService.delete(organizationId, journal.id);
+      throw e;
+    }
 
     await this.prisma.bankTransaction.update({
       where: { id: transactionId },
@@ -378,6 +443,29 @@ export class BankTransactionService {
         status: TransactionStatus.CLEARED,
       },
     });
+  }
+
+  private async createEntry(organizationId: string, entry: Parameters<JournalService['create']>[1]) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.journalService.create(organizationId, entry);
+      } catch (e) {
+        if ((e as { code?: string }).code !== 'P2002' || attempt === 5) throw e;
+        await new Promise((resolve) => setTimeout(resolve, 40 * attempt * Math.random()));
+      }
+    }
+  }
+
+  private async payoutFees(
+    organizationId: string,
+    line: { transactionType: string; amount: unknown; metadata: unknown; categoryAccount: { accountType: string } | null },
+  ) {
+    const payout = (line.metadata as { payout?: { gross: number; fees: number } } | null)?.payout;
+    if (!payout || payout.fees <= 0 || line.transactionType !== 'CREDIT' || line.categoryAccount?.accountType !== 'REVENUE') return null;
+    if (payout.gross - payout.fees !== Math.round(Number(line.amount) * 100)) return null;
+    const chart = await this.prisma.account.findMany({ where: { organizationId, isActive: true } });
+    const account = accountFor(CATEGORIES.find((c) => c.key === 'processing-fees')!, chart);
+    return account ? { accountId: account.id, gross: payout.gross / 100, fees: payout.fees / 100 } : null;
   }
 
   private async createCategorizationRule(

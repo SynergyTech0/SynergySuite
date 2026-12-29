@@ -664,6 +664,41 @@ services:
       BOOKS_SVC_TOKEN: ${BOOKS_SVC_TOKEN:-}
       # The shared Stripe service (Synergy-private apps/payments, compose service "payments", port 9090).
       PAYMENTS_URL: ${PAYMENTS_URL:-http://payments:9090}
+      # AI suggestions for bank lines: off, key (BOOKS_AI_*) or worker (books-bank-ai below).
+      # Only the company whose id is in BOOKS_BANK_AI_COMPANY gets them.
+      BOOKS_BANK_AI: ${BOOKS_BANK_AI:-off}
+      BOOKS_BANK_AI_COMPANY: ${BOOKS_BANK_AI_COMPANY:-}
+      BOOKS_BANK_AI_TOKEN: ${BOOKS_BANK_AI_TOKEN:-}
+      BOOKS_AI_PROVIDER: ${BOOKS_AI_PROVIDER:-}
+      BOOKS_AI_BASE_URL: ${BOOKS_AI_BASE_URL:-}
+      BOOKS_AI_API_KEY: ${BOOKS_AI_API_KEY:-}
+      BOOKS_AI_MODEL: ${BOOKS_AI_MODEL:-}
+      # yes suggests service revenue for card payouts. Anything else leaves them in review with no account.
+      BOOKS_PAYOUTS_ARE_INCOME: ${BOOKS_PAYOUTS_ARE_INCOME:-}
+      # Restricted Stripe key that can read payouts and balance transactions, to split card payouts into sales and fees.
+      BOOKS_STRIPE_PAYOUTS_KEY: ${BOOKS_STRIPE_PAYOUTS_KEY:-}
+
+  # Answers Books' bank line questions on the company's own plan. Internal use only: a company that
+  # is not the plan's owner uses BOOKS_BANK_AI=key instead.
+  books-bank-ai:
+    image: ${SYNERGY_REGISTRY:-ghcr.io/synergytech0}/synergysuite-books-bank-ai:${SYNERGY_IMAGE_TAG:-latest}
+    profiles: ["bank-ai"]
+    build:
+      context: ..
+      dockerfile: deploy/books-bank-ai.Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    depends_on: [books]
+    env_file:
+      - path: ${BOOKS_BANK_AI_ENV:-/opt/books-bank-ai/.env}
+        required: false
+    environment:
+      BOOKS_URL: http://books:3055
+      BOOKS_BANK_AI_TOKEN: ${BOOKS_BANK_AI_TOKEN:-}
 
   # Job queue for Books (background tax and bank classification).
   redis:

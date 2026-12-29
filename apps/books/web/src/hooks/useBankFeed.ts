@@ -10,6 +10,14 @@ export type BankTxn = {
   transactionType: string; // DEBIT | CREDIT
   status: string;
   categoryAccountId?: string | null;
+  metadata?: { suggestion?: BankSuggestion; payout?: { gross: number; fees: number } } | null;
+};
+
+export type BankSuggestion = {
+  by: 'you' | 'vendor' | 'ai' | 'none';
+  sure: 'high' | 'medium' | 'low';
+  why?: string;
+  asked?: boolean;
 };
 
 export type MatchSuggestion = {
@@ -44,6 +52,15 @@ export function useBankTxnActions() {
     onSuccess: invalidate,
   });
 
+  const confirm = useMutation({
+    mutationFn: (lines: { id: string; accountId: string }[]) =>
+      apiFetch<{ added: number; skipped: { id: string; reason: string }[] }>(`/organizations/${orgId}/bank-transactions/confirm`, {
+        method: 'POST',
+        body: JSON.stringify({ lines }),
+      }),
+    onSuccess: invalidate,
+  });
+
   const exclude = useMutation({
     mutationFn: (id: string) =>
       apiFetch(`/organizations/${orgId}/bank-transactions/${id}/exclude`, { method: 'POST' }),
@@ -59,5 +76,5 @@ export function useBankTxnActions() {
     onSuccess: invalidate,
   });
 
-  return { categorize, exclude, match };
+  return { categorize, confirm, exclude, match };
 }

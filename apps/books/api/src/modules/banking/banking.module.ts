@@ -7,6 +7,7 @@ import { BankTransactionController } from './bank-transaction.controller';
 import { BankAutoCategorizeService } from './bank-autocat.service';
 import { ReconciliationService } from './reconciliation.service';
 import { ReconciliationController } from './reconciliation.controller';
+import { BankAiController } from './bank-ai.controller';
 import { JournalModule } from '../journal/journal.module';
 import { AccountModule } from '../account/account.module';
 import { TaxClassificationModule } from '../tax-classification/tax-classification.module';
@@ -25,7 +26,8 @@ import { TaxClassificationModule } from '../tax-classification/tax-classificatio
     BankAccountController,
     BankTransactionController,
     ReconciliationController,
+    BankAiController,
   ],
-  exports: [BankAccountService, BankTransactionService, ReconciliationService],
+  exports: [BankAccountService, BankTransactionService, BankAutoCategorizeService, ReconciliationService],
 })
 export class BankingModule {}
