@@ -1,4 +1,5 @@
 import nodemailer, { type Transporter } from "nodemailer";
+import { graphConfig, pollMs, sendMime } from "./graph";
 import { normalizeMessageId } from "./threading";
 
 /**
@@ -10,7 +11,9 @@ import { normalizeMessageId } from "./threading";
  *   Outbound (SMTP):      DESK_SMTP_HOST, DESK_SMTP_USER, DESK_SMTP_PASSWORD, DESK_SMTP_FROM
  *                         [DESK_SMTP_PORT=587]
  *
- * Without SMTP, staff replies are still saved on the ticket, marked as not emailed.
+ * A Microsoft 365 mailbox uses DESK_GRAPH_* for both instead (lib/graph.ts).
+ *
+ * Without either, staff replies are still saved on the ticket, marked as not emailed.
  */
 
 export type ImapConfig = { host: string; port: number; secure: boolean; user: string; pass: string; folder: string; everyMs: number };
@@ -25,7 +28,7 @@ export function imapConfig(env: NodeJS.ProcessEnv = process.env): ImapConfig | n
     user: env.DESK_IMAP_USER,
     pass: env.DESK_IMAP_PASSWORD,
     folder: env.DESK_IMAP_FOLDER || "INBOX",
-    everyMs: Math.max(15, Number(env.DESK_IMAP_POLL_SECONDS) || 120) * 1000,
+    everyMs: pollMs(env),
   };
 }
 
@@ -34,7 +37,8 @@ function smtpArmed(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 export function mailState() {
-  return { inbound: imapConfig() !== null, outbound: smtpArmed() };
+  const graph = graphConfig() !== null;
+  return { inbound: graph || imapConfig() !== null, outbound: graph || smtpArmed() };
 }
 
 const g = globalThis as unknown as { __deskSmtp?: Transporter };
@@ -56,19 +60,26 @@ function transport(): Transporter {
 export type Outgoing = { to: string; subject: string; body: string; inReplyTo?: string | null; references?: string[] };
 export type SendResult = { emailed: boolean; messageId: string | null; reason?: string };
 
-/** Tests swap this out; everything else goes through SMTP. */
+/** Tests swap this out; everything else goes through Microsoft Graph or SMTP. */
 export const outbox: { send: (m: Outgoing) => Promise<SendResult> } = {
   async send(m) {
-    if (!smtpArmed()) return { emailed: false, messageId: null, reason: "email sending isn't set up" };
+    const graph = graphConfig();
+    if (!graph && !smtpArmed()) return { emailed: false, messageId: null, reason: "email sending isn't set up" };
     const refs = (m.references ?? []).filter(Boolean);
-    const info = await transport().sendMail({
-      from: process.env.DESK_SMTP_FROM,
+    const mail = {
+      from: graph ? graph.mailbox : process.env.DESK_SMTP_FROM,
       to: m.to,
       subject: m.subject,
       text: m.body,
       ...(m.inReplyTo ? { inReplyTo: m.inReplyTo } : {}),
       ...(refs.length ? { references: refs.join(" ") } : {}),
-    });
+    };
+    if (graph) {
+      const built = await nodemailer.createTransport({ streamTransport: true, buffer: true, newline: "windows" }).sendMail(mail);
+      await sendMime(graph, built.message as Buffer);
+      return { emailed: true, messageId: normalizeMessageId(built.messageId) };
+    }
+    const info = await transport().sendMail(mail);
     return { emailed: true, messageId: normalizeMessageId(info.messageId) };
   },
 };

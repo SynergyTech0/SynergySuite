@@ -1,12 +1,13 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser, type ParsedMail } from "mailparser";
+import { graphConfig, markRead, source, unread, type GraphConfig } from "./graph";
 import { imapConfig } from "./mailer";
 import { receive, type Inbound } from "./tickets";
 
 /**
  * Checks the support mailbox every couple of minutes and files unread mail as tickets or
  * ticket replies, then marks it read. Started once per server from instrumentation.ts; does
- * nothing unless DESK_IMAP_* is set.
+ * nothing unless DESK_GRAPH_* or DESK_IMAP_* is set.
  */
 
 const g = globalThis as unknown as { __deskPoller?: NodeJS.Timeout | "off" };
@@ -36,9 +37,41 @@ export function toInbound(p: ParsedMail): Inbound {
 
 let running = false;
 
+/** Files one email, unless it's from a robot or from our own mailbox (a reply we sent that came back). */
+async function file(raw: Buffer, mailbox: string): Promise<boolean> {
+  const parsed = await simpleParser(raw);
+  const sender = (firstAddress(parsed)?.address || "").toLowerCase();
+  if (isAutomatic(parsed) || sender === mailbox.toLowerCase()) return false;
+  return (await receive(toInbound(parsed))) !== null;
+}
+
+async function pollGraph(cfg: GraphConfig): Promise<number> {
+  let filed = 0;
+  running = true;
+  try {
+    for (const id of await unread(cfg)) {
+      try {
+        if (await file(await source(cfg, id), cfg.mailbox)) filed++;
+        await markRead(cfg, id);
+      } catch (e) {
+        // Left unread, so the next check tries it again; the rest of the mailbox carries on.
+        console.error("[desk] couldn't file a message:", (e as Error).message);
+      }
+    }
+  } catch (e) {
+    console.error("[desk] mailbox check failed:", (e as Error).message);
+  } finally {
+    running = false;
+  }
+  return filed;
+}
+
 export async function pollOnce(): Promise<number> {
+  if (running) return 0;
+  const graph = graphConfig();
+  if (graph) return pollGraph(graph);
   const cfg = imapConfig();
-  if (!cfg || running) return 0;
+  if (!cfg) return 0;
   running = true;
   let filed = 0;
   const client = new ImapFlow({
@@ -58,14 +91,7 @@ export async function pollOnce(): Promise<number> {
       for (const uid of uids) {
         try {
           const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
-          if (msg && msg.source) {
-            const parsed = await simpleParser(msg.source);
-            const sender = (firstAddress(parsed)?.address || "").toLowerCase();
-            // Skip robots and our own mailbox (a reply we sent that came back to us).
-            if (!isAutomatic(parsed) && sender !== cfg.user.toLowerCase()) {
-              if (await receive(toInbound(parsed))) filed++;
-            }
-          }
+          if (msg && msg.source && (await file(msg.source, cfg.user))) filed++;
           await client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true });
         } catch (e) {
           // Left unread, so the next check tries it again; the rest of the mailbox carries on.
@@ -87,10 +113,10 @@ export async function pollOnce(): Promise<number> {
 
 export function startPoller(): void {
   if (g.__deskPoller) return;
-  const cfg = imapConfig();
+  const cfg = graphConfig() ?? imapConfig();
   if (!cfg) {
     g.__deskPoller = "off";
-    console.log("[desk] email intake is off (DESK_IMAP_HOST/USER/PASSWORD not set)");
+    console.log("[desk] email intake is off (DESK_GRAPH_* or DESK_IMAP_* not set)");
     return;
   }
   g.__deskPoller = setInterval(() => void pollOnce(), cfg.everyMs);
