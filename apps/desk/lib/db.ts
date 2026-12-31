@@ -75,6 +75,36 @@ CREATE TABLE IF NOT EXISTS desk_meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- The support assistant (lib/assist.ts): the latest suggested reply per ticket, for an agent to
+-- check and send. message_id is the customer message it answers.
+CREATE TABLE IF NOT EXISTS ticket_drafts (
+  ticket_id  BIGINT PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+  message_id BIGINT NOT NULL,
+  status     TEXT NOT NULL CHECK (status IN ('writing','ready','failed','skipped','used','dismissed')),
+  body       TEXT NOT NULL DEFAULT '',
+  urgency    TEXT NOT NULL DEFAULT 'normal',
+  note       TEXT NOT NULL DEFAULT '',
+  warnings   TEXT NOT NULL DEFAULT '[]',
+  attempts   INT NOT NULL DEFAULT 1,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Drafts asked for per day: who = '' counts the whole desk, otherwise one requester.
+CREATE TABLE IF NOT EXISTS assist_usage (
+  day DATE NOT NULL,
+  who TEXT NOT NULL,
+  n   INT NOT NULL,
+  PRIMARY KEY (day, who)
+);
+CREATE TABLE IF NOT EXISTS assist_alerts (
+  ticket_id  BIGINT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  message_id BIGINT NOT NULL,
+  kind       TEXT NOT NULL,
+  sent_to    TEXT NOT NULL,
+  sent_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (ticket_id, message_id, kind, sent_to)
+);
+
 -- Once, when agents arrive on an existing desk: everyone who already worked as staff becomes an agent.
 INSERT INTO agents (email, added_by)
   SELECT DISTINCT lower(e), 'existing staff' FROM (

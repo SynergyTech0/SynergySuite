@@ -3,6 +3,7 @@ import { ArrowLeft, Lock, Mail, MessageSquareText, Send, StickyNote } from "luci
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PRIORITIES, STATUSES, type Canned, type Message, type TicketDetail } from "@/lib/types";
 import type { MailState, Me } from "./DeskApp";
+import { DraftCard } from "./DraftCard";
 import { api, cap, hue, initials, mailUrl, stamp } from "./client";
 
 const SOURCE: Record<string, string> = { manual: "Created by staff", email: "By email", api: "From another app" };
@@ -30,7 +31,10 @@ export function TicketPane({ id, me, mail, canned, onBack, onChanged, say }: {
     if (agent) void api<string[]>("/api/assignees").then(setAssignees).catch(() => {});
   }, [load, agent]);
 
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [t?.messages.length]);
+  useEffect(() => {
+    // Newer browsers return a promise here, which an effect must not hand back to React.
+    void endRef.current?.scrollIntoView({ block: "end" });
+  }, [t?.messages.length]);
 
   const patch = async (p: Record<string, string>) => {
     try {
@@ -102,6 +106,8 @@ export function TicketPane({ id, me, mail, canned, onBack, onChanged, say }: {
         ticket={t}
         mail={mail}
         canned={canned}
+        onChanged={onChanged}
+        say={say}
         onSent={async (internal, emailed, reason) => {
           await load();
           onChanged();
@@ -159,8 +165,8 @@ function Bubble({ m, requester }: { m: Message; requester: string }) {
   );
 }
 
-function Composer({ ticket, mail, canned, onSent }: {
-  ticket: TicketDetail; mail: MailState; canned: Canned[];
+function Composer({ ticket, mail, canned, onChanged, say, onSent }: {
+  ticket: TicketDetail; mail: MailState; canned: Canned[]; onChanged: () => void; say: (t: string) => void;
   onSent: (internal: boolean, emailed: boolean, reason?: string) => Promise<void>;
 }) {
   const [internal, setInternal] = useState(false);
@@ -194,7 +200,15 @@ function Composer({ ticket, mail, canned, onSent }: {
     }
   };
 
+  const applyDraft = (text: string) => {
+    setInternal(false);
+    setBody((b) => (b.trim() ? `${b.replace(/\s+$/, "")}\n\n${text}` : text));
+    area.current?.focus();
+  };
+
   return (
+    <>
+    <DraftCard ticketId={ticket.id} version={ticket.messages.length} onUse={applyDraft} onChanged={onChanged} say={say} />
     <div className={`composer${internal ? " isnote" : ""}`}>
       <div className="ctabs" role="tablist">
         <button role="tab" aria-selected={!internal} className={!internal ? "on" : ""} onClick={() => setInternal(false)}>
@@ -244,5 +258,6 @@ function Composer({ ticket, mail, canned, onSent }: {
         </button>
       </div>
     </div>
+    </>
   );
 }

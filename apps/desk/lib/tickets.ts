@@ -1,4 +1,4 @@
-import { seesNotes, ticketVisible, type Viewer } from "./agents";
+import { isAgent, seesNotes, ticketVisible, type Viewer } from "./agents";
 import { holdChecker, policy } from "./compliance";
 import { q, tx, type Tq } from "./db";
 import { outbox } from "./mailer";
@@ -52,7 +52,9 @@ const LAST_JOIN = `LEFT JOIN LATERAL (
   WHERE m.ticket_id = t.id AND m.direction <> 'note' ORDER BY m.id DESC LIMIT 1
 ) last ON true`;
 
-export type View = Status | "all" | "mine" | "unassigned";
+export type View = Status | "all" | "mine" | "unassigned" | "drafts";
+
+const HAS_DRAFT = "t.status = 'open' AND EXISTS (SELECT 1 FROM ticket_drafts d WHERE d.ticket_id = t.id AND d.status = 'ready')";
 
 function like(s: string): string {
   return `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -66,6 +68,7 @@ export async function list(v: Viewer, opts: { view?: string; q?: string } = {}):
   if ((STATUSES as readonly string[]).includes(view)) where.push(`t.status = $${params.push(view)}`);
   else if (view === "mine") where.push(`t.assignee = $${params.push(v.email)} AND t.status IN ('open','pending')`);
   else if (view === "unassigned") where.push(`t.assignee = '' AND t.status IN ('open','pending')`);
+  else if (view === "drafts") where.push(isAgent(v) ? HAS_DRAFT : "FALSE");
   const search = text(opts.q, 200);
   if (search) {
     const p = params.push(like(search));
@@ -92,7 +95,8 @@ export async function counts(v: Viewer): Promise<Record<View, number>> {
             count(*) FILTER (WHERE status = 'closed')::int AS closed,
             count(*)::int AS "all",
             count(*) FILTER (WHERE assignee = $1 AND status IN ('open','pending'))::int AS mine,
-            count(*) FILTER (WHERE assignee = '' AND status IN ('open','pending'))::int AS unassigned
+            count(*) FILTER (WHERE assignee = '' AND status IN ('open','pending'))::int AS unassigned,
+            count(*) FILTER (WHERE ${isAgent(v) ? HAS_DRAFT : "FALSE"})::int AS drafts
      FROM tickets t WHERE ${visible}`,
     params,
   );
@@ -244,6 +248,8 @@ export async function reply(
          solved_at = CASE WHEN $2 THEN solved_at ELSE NULL END, updated_at = now() WHERE id = $1`,
       [id, internal],
     );
+    // The customer has been answered, so a suggested reply is no longer waiting for anyone.
+    if (!internal) await tq("UPDATE ticket_drafts SET status = 'used', updated_at = now() WHERE ticket_id = $1 AND status <> 'dismissed'", [id]);
     return m;
   });
   return { message: toMessage(msg), emailed: sent.emailed, ...(sent.reason ? { reason: sent.reason } : {}) };
