@@ -17,6 +17,7 @@ describe('one vendor written in different ways', () => {
     ['Zelle payment to MORGAN EXAMPLE Conf# a1b2c3', 'Zelle payment to MORGAN EXAMPLE for "rent"; Conf# z9y8x7'],
     ['Wire to MORGAN EXAMPLE', 'Intl wire to Morgan T. Example'],
     ['Wire to MORGAN EXAMPLE', 'WIRE TYPE:WIRE OUT DATE:260504 TIME:1201 ET TRN:2026050400 BNF:MORGAN EXAMPLE ID:12345678 BNF BK:FIRST BANK PMT DET:INV 12'],
+    ['Contractor direct deposit to Morgan Example', 'Wire to MORGAN EXAMPLE'],
     ['ONLINE PAYMENT TO LAKESIDE POWER', 'SPI*LAKESIDE-POWER 0801'],
     ['Electronic Withdrawal To Harbor Hosting', 'HARBOR HOSTING 0412'],
   ])('%s = %s', (a, b) => expect(same(a, b)).toBe(true));
@@ -36,6 +37,8 @@ describe('one vendor written in different ways', () => {
     ['Wire to NORTHGATE HEALTH NETWORK', 'Wire to NORTHGATE HEALTH CLINIC'],
     ['Intl wire to MORGAN EXAMPLE', 'Intl wire to ALEX MARTIN'],
     ['ACH to MORGAN EXAMPLE', 'ACH to MORGAN SAMPLE'],
+    ['Contractor direct deposit to Morgan Example', 'Contractor direct deposit to Casey Other'],
+    ['Payroll direct deposit to Morgan Example', 'Payroll direct deposit to Casey Other'],
     ['Wire to MORGAN EXAMPLE', 'Wire fee'],
     ['WIRE IN REF 261130XXXX0085', 'WIRE IN REF 261130XXXX0086'],
     ['CHECK 1021', 'CHECK 1022'],
