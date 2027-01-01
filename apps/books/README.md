@@ -128,7 +128,9 @@ gets one ledger line per part, and Undo voids the whole entry. The home office s
 the company's settings, is suggested as a split on bills from the companies listed with it: the company's
 part under the bill's account and the rest under the owner's. Those lines stay out of Similar charges, and
 changing the share changes only what is still in review. For a 1099, only the parts under expense accounts
-count as paid by the company. A client that sends just the suggested `accountId` gets the suggested split;
+count as paid by the company, and a part booked to a wages account is listed as employee pay, which goes on a
+W-2. A wages account is the one chosen in payroll settings, or one named for salaries, wages or officer
+compensation. A client that sends just the suggested `accountId` gets the suggested split;
 `whole: true` puts the full amount under one account.
 
 - `key` calls a model with `BOOKS_AI_API_KEY`. Use this for any company other than the plan's owner.

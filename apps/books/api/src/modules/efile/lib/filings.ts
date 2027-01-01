@@ -120,11 +120,18 @@ export interface UntiedMerchant {
   answer: 'not-reportable' | null;
 }
 
+export interface EmployeePay {
+  name: string;
+  cents: number;
+  payments: Source[];
+}
+
 export interface Report1099 {
   year: number;
   dueDate: { nec: string; misc: string };
   payees: PayeeDecision[];
   untied: UntiedMerchant[];
+  employees: EmployeePay[];
   bankLinesInReview: number;
   gaps: string[];
 }
@@ -327,12 +334,20 @@ export class Filings {
       this.store.bankLinesInReview(org, year),
     ]);
     const tied = (r: VendorPaymentRow): string | null => r.vendorId ?? (merchants.get(r.merchant) as { vendorId: string | null } | undefined)?.vendorId ?? null;
-    const rows = all.map((r) => ({ ...r, vendorId: tied(r) }));
+    const isPay = (r: VendorPaymentRow): boolean => !!r.wages && !r.vendorId;
+    const rows = all.filter((r) => !isPay(r)).map((r) => ({ ...r, vendorId: tied(r) }));
     const source = (r: VendorPaymentRow): Source => ({ kind: r.kind, id: r.id, cents: r.cents, label: `${r.date} ${r.label}`.trim() });
+    const total = (list: VendorPaymentRow[]): number => list.reduce((t, r) => t + r.cents, 0);
+    const pay = all.filter(isPay);
+    const employees = [...new Set(pay.map((r) => r.merchant))]
+      .map((name): EmployeePay => {
+        const mine = pay.filter((r) => r.merchant === name);
+        return { name, cents: total(mine), payments: mine.map(source) };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
     const untied: UntiedMerchant[] = [...new Set(rows.filter((r) => !r.vendorId).map((r) => r.merchant))]
       .map((merchant): UntiedMerchant => {
         const mine = rows.filter((r) => !r.vendorId && r.merchant === merchant);
-        const total = (list: VendorPaymentRow[]): number => list.reduce((t, r) => t + r.cents, 0);
         return {
           merchant,
           cents: total(mine),
@@ -375,7 +390,7 @@ export class Filings {
       ...open.map((u) => `Was ${u.merchant} a contractor, landlord or lawyer? Pick the vendor or say no.`),
       ...(bankLinesInReview ? [`${bankLinesInReview} bank ${bankLinesInReview === 1 ? 'payment is' : 'payments are'} still waiting in bank review for ${year}.`] : []),
     ];
-    return { year, dueDate: { nec: rules.due.form1099Nec, misc: rules.due.form1099MiscElectronic }, payees: decisions, untied, bankLinesInReview, gaps };
+    return { year, dueDate: { nec: rules.due.form1099Nec, misc: rules.due.form1099MiscElectronic }, payees: decisions, untied, employees, bankLinesInReview, gaps };
   }
 
   async w2s(org: string, year: number): Promise<W2[]> {
