@@ -95,7 +95,7 @@ export class PrismaEfileStore implements EfileStore {
         kind: 'bank-line',
         id: t.id,
         vendorId: t.vendorId,
-        merchant: t.merchantName ?? vendorKey(t.description ?? '') ?? t.description ?? 'No description',
+        merchant: (vendorKey(t.description ?? '') ?? t.description) || t.merchantName || 'No description',
         date: day(t.transactionDate),
         cents: companyPaid(t),
         method: t.originalDescription ?? t.description,

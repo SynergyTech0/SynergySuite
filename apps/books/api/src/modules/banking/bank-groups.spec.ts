@@ -15,6 +15,10 @@ describe('one vendor written in different ways', () => {
     ['MOBILE PURCHASE 0401 7-ELEVEN 36101 WILMINGTON NC', 'CHECKCARD 0402 7-ELEVEN 21874 LELAND NC'],
     ['SQ *NORTHGATE BAGEL CO', 'NORTHGATE BAGEL WILMINGTON NC'],
     ['Zelle payment to MORGAN EXAMPLE Conf# a1b2c3', 'Zelle payment to MORGAN EXAMPLE for "rent"; Conf# z9y8x7'],
+    ['Wire to MORGAN EXAMPLE', 'Intl wire to Morgan T. Example'],
+    ['Wire to MORGAN EXAMPLE', 'WIRE TYPE:WIRE OUT DATE:260504 TIME:1201 ET TRN:2026050400 BNF:MORGAN EXAMPLE ID:12345678 BNF BK:FIRST BANK PMT DET:INV 12'],
+    ['ONLINE PAYMENT TO LAKESIDE POWER', 'SPI*LAKESIDE-POWER 0801'],
+    ['Electronic Withdrawal To Harbor Hosting', 'HARBOR HOSTING 0412'],
   ])('%s = %s', (a, b) => expect(same(a, b)).toBe(true));
 
   it.each([
@@ -25,6 +29,15 @@ describe('one vendor written in different ways', () => {
     ['TIDEWATER PLUMBING LLC', 'TIDEWATER YOGA STUDIO'],
     ['Zelle payment to MORGAN EXAMPLE Conf# a1', 'Zelle payment to MORGAN SAMPLE Conf# b2'],
     ['Zelle payment to ALEX MARTIN Conf# a1', 'Zelle payment to ALEX MARTINEZ Conf# b2'],
+    ['Wire to MORGAN EXAMPLE', 'Wire to ALEX MARTIN'],
+    ['Wire to MORGAN EXAMPLE', 'Wire to MORGAN SAMPLE'],
+    ['Wire to ALEX MARTIN', 'Wire to ALEX MARTINEZ'],
+    ['Wire to MARIA DEL MAR EXAMPLE', 'Wire to MARIA DEL SOL EXAMPLE'],
+    ['Wire to NORTHGATE HEALTH NETWORK', 'Wire to NORTHGATE HEALTH CLINIC'],
+    ['Intl wire to MORGAN EXAMPLE', 'Intl wire to ALEX MARTIN'],
+    ['ACH to MORGAN EXAMPLE', 'ACH to MORGAN SAMPLE'],
+    ['Wire to MORGAN EXAMPLE', 'Wire fee'],
+    ['WIRE IN REF 261130XXXX0085', 'WIRE IN REF 261130XXXX0086'],
     ['CHECK 1021', 'CHECK 1022'],
   ])('%s is not %s', (a, b) => expect(same(a, b)).toBe(false));
 });
@@ -63,6 +76,13 @@ describe('groups', () => {
     const paid: Pick[] = Array(3).fill({ description: 'Transfer STRIPE PAYMENTS COMPANY ; "ST-A1B2C3D4E5 EXAMPLE"', direction: 'CREDIT', accountId: 'sales' });
     const lines = [line('d', 'STRIPE DES:TRANSFER ID:ST-Z9Y8X7W6V5', { direction: 'CREDIT' }), line('o', 'STRIPE DES:TRANSFER ID:ST-Q9Y8X7W6V5'), line('r', 'STRIPE DES:TRANSFER ID:ST-R9Y8X7W6V5', { direction: 'CREDIT', recorded: true })];
     expect(groupLines(paid, lines, 3).groups).toEqual([expect.objectContaining({ name: 'Stripe Deposits', lines: ['d'], aside: [{ id: 'r', why: 'payout-recorded' }] })]);
+  });
+
+  it('keep wires to different people apart', () => {
+    const wages = ['MORGAN EXAMPLE', 'ALEX MARTIN', 'RILEY SAMPLE'].map((n) => pick(`Wire to ${n}`, 'wages'));
+    expect(groupLines(wages, [line('w', 'Wire to CASEY OTHER')], 2)).toEqual({ groups: [], mixed: [] });
+    const paid = Array(3).fill(pick('Wire to MORGAN EXAMPLE', 'wages'));
+    expect(groupLines(paid, [line('w', 'Wire to CASEY OTHER'), line('m', 'Wire to MORGAN EXAMPLE')], 3).groups).toEqual([expect.objectContaining({ name: 'Morgan Example', lines: ['m'], aside: [] })]);
   });
 
   it('read the setting and ignore odd values', () => {

@@ -37,6 +37,51 @@ const PERSON = /\b(?:zelle|venmo|cash ?app)\b/i;
 export const isPersonPayment = (description: string) => PERSON.test(description);
 const RESELLER = /^(?:sq|tst|sp|spi|pp|paypal|py|fs|in|ic|dd|clv|google pay|apple pay)\s*\*\s*/i;
 
+const TO_FROM = String.raw`(?:to|from)\b\s*:?\s*(.+)$`;
+const WIRE_TO = new RegExp(String.raw`\b(?:wire|wt|fedwire)\b(?:\s+(?:transfer|xfer|payment|pmt|sent|received|out|in|outgoing|incoming))*\s+${TO_FROM}`, 'i');
+const SENT_TO = new RegExp(
+  String.raw`^\s*(ach|electronic|instant|rtp|real[- ]?time|fednow|online|mobile|internet|bill ?pay|direct)\b(?:\s+(?:ach|online|banking|transfer|xfer|payment|pmt|withdrawal|deposit|debit|credit|sent|received))*\s+${TO_FROM}`,
+  'i',
+);
+const WIRE = /^\s*(?:[a-z.]+\s+){0,3}?(?:wire|wt|fedwire)\b(?=\s*(?:$|type\b|transfer\b|out\b|in\b|credit\b|debit\b|fed|to\b|from\b|ref\b|via\b|[^a-z&\s]))/i;
+const WIRE_IN = /\b(?:wire|wt)\s+(?:transfer\s+)?(?:in|from|credit|received)\b|\bincoming\b|\bfedwire credit\b/i;
+const PAID_TO = /(?:\b(?:bnf|beneficiary)\b(?!\s*b(?:k|ank)\b)(?:\s+name)?|\ba\/c)\s*[:=]?\s*(.+)$/i;
+const PAID_BY = /(?:\b(?:org|orig|originator)\b(?!\s*b(?:k|ank)\b)(?:\s+name)?|\bb\/o)\s*[:=]?\s*(.+)$/i;
+const NAME_ENDS = /\s*(?:[;"(/]|\b(?:id|date|time|trn|obi|memo|det|srf|imad|omad|conf(?:irmation)?|ref(?:erence)?|service ref|snd bk|pmt det|(?:bnf|org) b(?:k|ank))\s*[:=#]|\b(?:ref|conf|memo)\s+\S*\d|\bon\s+\d).*$/i;
+const UNNAMED = new Set('WIRE TRANSFER XFER PAYMENT PMT OUT IN OUTGOING INCOMING DOMESTIC INTERNATIONAL FOREIGN INTL CREDIT DEBIT VIA'.split(' '));
+const OWN_ACCOUNT = /^(?:my|your|own|account|acct|chk|checking|sav|savings|card|credit card|debit card|loan|line of credit)\b/i;
+const COMPANY =
+  /\b(?:inc|llc|llp|pllc|ltd|limited|corp|corporation|co|company|companies|gmbh|group|grp|holdings?|partners|partnership|associates|assoc|network|systems?|services?|svcs?|solutions|technolog(?:y|ies)|tech|software|labs?|media|marketing|consulting|construction|properties|realty|rentals?|management|mgmt|enterprises?|industries|international|bank|credit union|insurance|agency|foundation|trust|fund|capital|ventures|studios?|design|supply|security|logistics|university|college|school|church|city of|county|state of|department|dept|clinics?|health|healthcare|medical|hospital|law|legal|cpa|accounting)\b/i;
+
+export type Payee = { words: string[]; person: boolean; loose: boolean };
+
+export function payeeOf(description: string): Payee | null {
+  if (PERSON.test(description) || /\bfees?\b/i.test(description)) return null;
+  const text = description.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
+  const wire = WIRE.test(text) || WIRE_TO.test(text);
+  let name: string | undefined;
+  let channel = '';
+  if (wire) {
+    const labels = WIRE_IN.test(text) ? [PAID_BY, PAID_TO] : [PAID_TO, PAID_BY];
+    name = labels.map((re) => re.exec(text)?.[1]).find(Boolean) ?? WIRE_TO.exec(text)?.[1] ?? text.replace(WIRE, ' ').replace(/^\s*(?:type\s*:\s*wire\s+)?(?:transfer\s+)?(?:out|in|credit|debit)?\b/i, ' ');
+  } else {
+    const sent = SENT_TO.exec(text);
+    if (!sent) return null;
+    channel = sent[1].toLowerCase();
+    name = sent[2];
+  }
+  if (!wire && OWN_ACCOUNT.test(name.trim())) return null;
+  name = name.trim().replace(NAME_ENDS, '');
+  const words = name
+    .toUpperCase()
+    .replace(/['.]/g, '')
+    .split(/[^A-Z0-9&]+/)
+    .filter((w) => /[A-Z]{2}/.test(w) && !/\d{3}/.test(w) && !['THE', 'INC', 'LLC', 'CO', 'CORP', 'LTD', 'REF'].includes(w))
+    .slice(0, 6);
+  if (words.every((w) => UNNAMED.has(w))) words.length = 0;
+  return { words, person: wire && words.length > 0 && !COMPANY.test(name), loose: channel === 'electronic' };
+}
+
 export function vendorKey(description: string): string | null {
   if (PERSON.test(description)) {
     const who = cleanText(description)
@@ -45,6 +90,8 @@ export function vendorKey(description: string): string | null {
       .filter((w) => w.length > 1 && !['PAYMENT', 'TO', 'FROM', 'INST', 'PMNT', 'RCVD', 'SENT', 'FOR'].includes(w));
     return who.length > 1 ? who.slice(0, 5).join(' ') : null;
   }
+  const payee = processorOf(description) ? null : payeeOf(description);
+  if (payee) return payee.words.join(' ') || null;
   const text = cleanText(description).replace(RESELLER, '').toUpperCase();
   const words = text
     .replace(/['.]/g, '')
@@ -79,6 +126,7 @@ export function holdReason(description: string, direction: Direction): HoldReaso
   if (HEALTH.test(description)) return 'health';
   if (TRANSFER.test(description)) return 'transfer';
   if (direction === 'DEBIT' && PERSONAL.test(description)) return 'personal';
+  if (payeeOf(description)?.person) return 'person';
   if (!vendorKey(description)) return 'unclear';
   return null;
 }

@@ -378,9 +378,9 @@ export class BankTransactionService {
   async vendorKeys(organizationId: string, ids: string[]) {
     const rows = await this.prisma.bankTransaction.findMany({
       where: { id: { in: ids }, bankAccount: { organizationId } },
-      select: { merchantName: true },
+      select: { description: true },
     });
-    return rows.map((r) => r.merchantName);
+    return rows.map((r) => vendorKey(r.description ?? ''));
   }
 
   async matchToJournal(organizationId: string, id: string, journalId: string) {

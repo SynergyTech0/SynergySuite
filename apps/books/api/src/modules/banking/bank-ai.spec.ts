@@ -1,5 +1,6 @@
 import { aiCompany, aiKeyConfig, aiPrompt, aiSource, questionFor, readAnswers } from './bank-ai';
 import { cleanText, holdReason, isPayout, vendorKey } from './bank-text';
+import { suggestCategory } from './bank-categories';
 import { pairPayouts, payoutSplits, payoutsAreIncome, splitOf } from './stripe-payouts';
 
 const accounts = [
@@ -22,6 +23,9 @@ describe('what leaves Books for the AI', () => {
 
   it('holds back people, health, transfers and returned items', () => {
     expect(holdReason('Zelle payment to PAT EXAMPLE', 'DEBIT')).toBe('person');
+    expect(holdReason('Wire to PAT EXAMPLE', 'DEBIT')).toBe('person');
+    expect(holdReason('Wire to NORTHGATE SYSTEMS LLC', 'DEBIT')).toBeNull();
+    expect(suggestCategory('International wire fee', 'DEBIT')).toBe('bank-fees');
     expect(holdReason('EXAMPLE FAMILY DENTAL', 'DEBIT')).toBe('health');
     expect(holdReason('ONLINE TRANSFER TO SAV', 'DEBIT')).toBe('transfer');
     expect(holdReason('RETURN OF POSTED CHECK / ITEM', 'CREDIT')).toBe('returned');
@@ -38,6 +42,11 @@ describe('vendor memory', () => {
 
   it('keeps different people apart', () => {
     expect(vendorKey('Zelle payment to PAT EXAMPLE')).not.toBe(vendorKey('Zelle payment to SAM EXAMPLE'));
+    expect(vendorKey('Wire to PAT EXAMPLE')).toBe('PAT EXAMPLE');
+    expect(vendorKey('Wire to SAM EXAMPLE')).toBe('SAM EXAMPLE');
+    expect(vendorKey('WIRE IN ORG=NORTHGATE SYSTEMS LTD OBI=INV 1042')).toBe('NORTHGATE SYSTEMS');
+    for (const unnamed of ['WIRE TRANSFER', 'WIRE IN REF 261130XXXX0085', 'Incoming wire']) expect(vendorKey(unnamed)).toBeNull();
+    expect(vendorKey('BARBED WIRE BBQ')).toBe('BARBED WIRE');
   });
 });
 

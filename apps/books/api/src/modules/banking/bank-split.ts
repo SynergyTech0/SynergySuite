@@ -67,7 +67,8 @@ export function isHomeShare(parts: SplitPart[], office: HomeOffice | null): bool
 
 export function billName(description: string): string | null {
   if (isPersonPayment(description) || processorOf(description)) return null;
-  return vendorName(description)?.text ?? null;
+  const name = vendorName(description);
+  return name && !name.person ? name.text : null;
 }
 
 export function homeBillFor(line: { description: string; direction: Direction }, bills: HomeBill[]): HomeBill | null {

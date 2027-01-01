@@ -1,4 +1,4 @@
-import { cleanText, isPersonPayment } from './bank-text';
+import { cleanText, isPersonPayment, payeeOf } from './bank-text';
 
 const STATES = new Set(
   'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' '),
@@ -70,7 +70,7 @@ export function vendorWords(text: string): string[] {
   return kept.length ? kept : words;
 }
 
-export type VendorName = { text: string; words: string[]; person: boolean };
+export type VendorName = { text: string; words: string[]; person: boolean; exact?: boolean };
 
 const PERSON_WORDS = new Set('PAYMENT TO FROM INST PMNT RCVD SENT VISA DIRECT ADD MEMO ZELLE VENMO CASH APP CASHAPP TRANSFER'.split(' '));
 
@@ -86,6 +86,10 @@ function personName(description: string): VendorName | null {
 
 export function vendorName(description: string, hint?: string | null): VendorName | null {
   if (isPersonPayment(description)) return personName(description);
+  const payee = payeeOf(description);
+  if (payee && !payee.words.length) return null;
+  if (payee && !payee.loose) return { text: payee.words.join(' '), words: payee.words, person: payee.person, exact: true };
+  if (payee) return vendorName(payee.words.join(' '), hint);
   const via = /^paypal\s+des:.*?\bid:([a-z][a-z .&'-]{2,}?)\s+indn:/i.exec(description)?.[1];
   const cleaned = cleanText(
     (via ?? description).replace(/(\S.*?)\s+des:.*$/i, '$1').replace(/([a-z]{3})(\d{5,})/gi, '$1 $2'),
@@ -104,6 +108,7 @@ const samePerson = (a: string[], b: string[]) => {
 const alike = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)));
 
 export function sameVendor(a: VendorName, b: VendorName): boolean {
+  if (a.exact || b.exact) return a.words.join(' ') === b.words.join(' ') && (a.exact === b.exact || !(a.person || b.person));
   if (a.person || b.person) return a.person && b.person && samePerson(a.words, b.words);
   const x = a.words.join('');
   const y = b.words.join('');
