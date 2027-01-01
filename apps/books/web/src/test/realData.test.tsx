@@ -8,8 +8,8 @@ import { initials } from '../lib/format';
 
 const user = {
   id: 'u1',
-  email: 'shane@example.com',
-  firstName: 'Shane',
+  email: 'casey@example.com',
+  firstName: 'Casey',
   lastName: 'Owner',
   role: 'ADMIN',
   organizationId: 'org1',
@@ -49,7 +49,7 @@ afterEach(() => {
 
 describe('initials', () => {
   it('uses the first and last name', () => {
-    expect(initials('Shane Owner')).toBe('SO');
+    expect(initials('Casey Owner')).toBe('CO');
     expect(initials('Mary Ann de Vries')).toBe('MV');
     expect(initials('acme')).toBe('A');
     expect(initials('  ')).toBe('');
@@ -60,8 +60,8 @@ describe('TopBar', () => {
   it('shows the signed-in user, not a sample person', async () => {
     vi.stubGlobal('fetch', fakeApi());
     renderWithProviders(<TopBar onMenuClick={() => {}} />);
-    expect(screen.getByText('Shane Owner')).toBeInTheDocument();
-    expect(screen.getByText('SO')).toBeInTheDocument();
+    expect(screen.getByText('Casey Owner')).toBeInTheDocument();
+    expect(screen.getByText('CO')).toBeInTheDocument();
     expect(screen.queryByText('Jane Doe')).not.toBeInTheDocument();
   });
 });

@@ -30,15 +30,15 @@ describe('reading a bank line', () => {
 
   it('knows a vendor the bank cut short, but not from a general word', () => {
     expect(sameVendor('National Paper Market', 'CHECKCARD 1002 NATIONAL PAPER MAR')).toBe(true);
-    expect(sameVendor('Google Play (LinkedIn Corporation)', 'GOOGLE *Linked Mountain View')).toBe(true);
-    expect(sameVendor('Google Play (Other Games)', 'GOOGLE *Linked Mountain View')).toBe(false);
+    expect(sameVendor('Google Play (Paperleaf Corporation)', 'GOOGLE *Paperl Mountain View')).toBe(true);
+    expect(sameVendor('Google Play (Other Games)', 'GOOGLE *Paperl Mountain View')).toBe(false);
     expect(sameVendor('Payment Services Inc', 'PAYMENT SERVICES')).toBe(false);
     expect(sameVendor('NC DMV', 'GOV*NC DMV RALEIGH')).toBe(true);
   });
 
   it('finds the part of an order number the bank shows', () => {
-    expect(sameNumber('4204912182', 'ACME#XXXXX1218 AZ')).toBe(true);
-    expect(sameNumber('4204912182', 'ACME#XXXXX7611 AZ')).toBe(false);
+    expect(sameNumber('5550123456', 'ACME#XXXXX2345 TX')).toBe(true);
+    expect(sameNumber('5550123456', 'ACME#XXXXX9870 TX')).toBe(false);
     expect(sameNumber('123', 'ACME#1234')).toBe(false);
   });
 
@@ -48,7 +48,7 @@ describe('reading a bank line', () => {
     expect(sameCard('Visa ending 34', text)).toBe(true);
     expect(sameCard('Visa ending 9999', text)).toBe(false);
     expect(sameCard('Cash App Card', text)).toBe(false);
-    expect(sameCard('Cash App: debit card', 'PMNT SENT 1015 CASH APP*ANA')).toBe(null);
+    expect(sameCard('Cash App: debit card', 'PMNT SENT 0604 CASH APP*ANA')).toBe(null);
     expect(sameCard(null, text)).toBe(null);
   });
 });
