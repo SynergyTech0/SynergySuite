@@ -24,6 +24,7 @@ describe('what leaves Books for the AI', () => {
   it('holds back people, health, transfers and returned items', () => {
     expect(holdReason('Zelle payment to PAT EXAMPLE', 'DEBIT')).toBe('person');
     expect(holdReason('Wire to PAT EXAMPLE', 'DEBIT')).toBe('person');
+    expect(holdReason('Contractor direct deposit to PAT EXAMPLE', 'DEBIT')).toBe('person');
     expect(holdReason('Wire to NORTHGATE SYSTEMS LLC', 'DEBIT')).toBeNull();
     expect(suggestCategory('International wire fee', 'DEBIT')).toBe('bank-fees');
     expect(holdReason('EXAMPLE FAMILY DENTAL', 'DEBIT')).toBe('health');
@@ -46,6 +47,8 @@ describe('vendor memory', () => {
     expect(vendorKey('Wire to SAM EXAMPLE')).toBe('SAM EXAMPLE');
     expect(vendorKey('WIRE IN ORG=NORTHGATE SYSTEMS LTD OBI=INV 1042')).toBe('NORTHGATE SYSTEMS');
     for (const unnamed of ['WIRE TRANSFER', 'WIRE IN REF 261130XXXX0085', 'Incoming wire']) expect(vendorKey(unnamed)).toBeNull();
+    expect(vendorKey('Payroll direct deposit to PAT EXAMPLE')).toBe('PAT EXAMPLE');
+    expect(vendorKey('CONTRACTOR SUPPLY HOUSE')).toBe('CONTRACTOR SUPPLY');
     expect(vendorKey('BARBED WIRE BBQ')).toBe('BARBED WIRE');
   });
 });

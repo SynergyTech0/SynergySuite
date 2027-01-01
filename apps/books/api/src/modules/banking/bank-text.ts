@@ -40,7 +40,7 @@ const RESELLER = /^(?:sq|tst|sp|spi|pp|paypal|py|fs|in|ic|dd|clv|google pay|appl
 const TO_FROM = String.raw`(?:to|from)\b\s*:?\s*(.+)$`;
 const WIRE_TO = new RegExp(String.raw`\b(?:wire|wt|fedwire)\b(?:\s+(?:transfer|xfer|payment|pmt|sent|received|out|in|outgoing|incoming))*\s+${TO_FROM}`, 'i');
 const SENT_TO = new RegExp(
-  String.raw`^\s*(ach|electronic|instant|rtp|real[- ]?time|fednow|online|mobile|internet|bill ?pay|direct)\b(?:\s+(?:ach|online|banking|transfer|xfer|payment|pmt|withdrawal|deposit|debit|credit|sent|received))*\s+${TO_FROM}`,
+  String.raw`^\s*(ach|electronic|instant|rtp|real[- ]?time|fednow|online|mobile|internet|bill ?pay|direct|payroll|paycheck|salary|wages|contractor|employee|vendor|supplier)\b(?:\s+(?:ach|direct|online|banking|transfer|xfer|payment|pmt|withdrawal|deposit|debit|credit|sent|received))*\s+${TO_FROM}`,
   'i',
 );
 const WIRE = /^\s*(?:[a-z.]+\s+){0,3}?(?:wire|wt|fedwire)\b(?=\s*(?:$|type\b|transfer\b|out\b|in\b|credit\b|debit\b|fed|to\b|from\b|ref\b|via\b|[^a-z&\s]))/i;
@@ -49,6 +49,7 @@ const PAID_TO = /(?:\b(?:bnf|beneficiary)\b(?!\s*b(?:k|ank)\b)(?:\s+name)?|\ba\/
 const PAID_BY = /(?:\b(?:org|orig|originator)\b(?!\s*b(?:k|ank)\b)(?:\s+name)?|\bb\/o)\s*[:=]?\s*(.+)$/i;
 const NAME_ENDS = /\s*(?:[;"(/]|\b(?:id|date|time|trn|obi|memo|det|srf|imad|omad|conf(?:irmation)?|ref(?:erence)?|service ref|snd bk|pmt det|(?:bnf|org) b(?:k|ank))\s*[:=#]|\b(?:ref|conf|memo)\s+\S*\d|\bon\s+\d).*$/i;
 const UNNAMED = new Set('WIRE TRANSFER XFER PAYMENT PMT OUT IN OUTGOING INCOMING DOMESTIC INTERNATIONAL FOREIGN INTL CREDIT DEBIT VIA'.split(' '));
+const STAFF = /^(?:payroll|paycheck|salary|wages|contractor|employee)$/;
 const OWN_ACCOUNT = /^(?:my|your|own|account|acct|chk|checking|sav|savings|card|credit card|debit card|loan|line of credit)\b/i;
 const COMPANY =
   /\b(?:inc|llc|llp|pllc|ltd|limited|corp|corporation|co|company|companies|gmbh|group|grp|holdings?|partners|partnership|associates|assoc|network|systems?|services?|svcs?|solutions|technolog(?:y|ies)|tech|software|labs?|media|marketing|consulting|construction|properties|realty|rentals?|management|mgmt|enterprises?|industries|international|bank|credit union|insurance|agency|foundation|trust|fund|capital|ventures|studios?|design|supply|security|logistics|university|college|school|church|city of|county|state of|department|dept|clinics?|health|healthcare|medical|hospital|law|legal|cpa|accounting)\b/i;
@@ -79,7 +80,7 @@ export function payeeOf(description: string): Payee | null {
     .filter((w) => /[A-Z]{2}/.test(w) && !/\d{3}/.test(w) && !['THE', 'INC', 'LLC', 'CO', 'CORP', 'LTD', 'REF'].includes(w))
     .slice(0, 6);
   if (words.every((w) => UNNAMED.has(w))) words.length = 0;
-  return { words, person: wire && words.length > 0 && !COMPANY.test(name), loose: channel === 'electronic' };
+  return { words, person: (wire || STAFF.test(channel)) && words.length > 0 && !COMPANY.test(name), loose: channel === 'electronic' };
 }
 
 export function vendorKey(description: string): string | null {
