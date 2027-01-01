@@ -147,3 +147,6 @@ CREATE TABLE IF NOT EXISTS channel_hooks (
     last_error  TEXT
 );
 CREATE INDEX IF NOT EXISTS channel_hooks_channel_idx ON channel_hooks (channel_id);
+
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS drive_library TEXT;
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS drive_synced TEXT;

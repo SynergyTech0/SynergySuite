@@ -58,15 +58,11 @@ export const api = {
   hookAddress: (id, hook) => req('POST', `/api/hooks/channels/${id}/${hook}/address`),
   hookRemove: (id, hook) => req('DELETE', `/api/hooks/channels/${id}/${hook}`),
   plannerCreate: (id, card) => req('POST', `/api/planner/channels/${id}/cards`, card),
-  // Upload an attachment; the server stores it in SynergyDrive and returns
-  // { id, name, size, url }. Uses FormData so the browser sets the multipart
-  // boundary — do NOT set Content-Type by hand here.
-  upload: async file => {
-    const fd = new FormData();
-    fd.append('file', file);
-    const headers = {};
+  fileUrl: (id, file) => `/api/channels/${id}/files/${file}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
+  upload: async (id, file) => {
+    const headers = { 'Content-Type': 'application/octet-stream' };
     if (DEV_AS) headers['x-dev-user'] = DEV_AS;
-    const res = await fetch('/api/upload', { method: 'POST', headers, body: fd, credentials: 'same-origin' });
+    const res = await fetch(`/api/channels/${id}/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers, body: file, credentials: 'same-origin' });
     if (!res.ok) {
       let msg = res.statusText;
       try { msg = (await res.json()).error || msg; } catch {}

@@ -57,6 +57,19 @@ Planner's own board access applies.
 `PLANNER_INTERNAL_URL` (default `http://planner:3600`, or `http://localhost:3600` outside production)
 and `PLANNER_POLL_MS` (default 5000) are optional.
 
+## Files
+
+Files shared in a channel are kept in Drive (`server/files.js`). A channel gets its own Drive library with its first
+file, and the library's members follow the channel's. Pictures, video and audio play in the message. Opening one
+through Chat needs channel membership. Files can be up to `CHAT_MAX_FILE_MB` (default 250). `DRIVE_INTERNAL_URL` is
+where Chat reaches Drive (default `http://drive:3180`).
+
+An agent posts a file by sending it to its webhook address, with `text` and `thread` optional:
+
+```
+curl -H 'Content-Type: application/octet-stream' --data-binary @demo.mp4 '<address>?name=demo.mp4&text=First%20cut'
+```
+
 ## Agents and webhooks in channels
 
 `server/hooks.js` gives a channel named agents (channel menu, "Agents and webhooks"). Each has its own

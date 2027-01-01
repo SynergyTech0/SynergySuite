@@ -4,6 +4,7 @@ const db = require('./db');
 const hub = require('./ws');
 const compliance = require('./compliance');
 const outbound = require('./outbound');
+const files = require('./files');
 const { appUrl } = require('@synergy/config');
 
 const wrap = fn => (req, res, next) => fn(req, res).catch(next);
@@ -35,20 +36,27 @@ async function insert(channelId, userId, body, parentId) {
   return message;
 }
 
+async function rootOf(h, thread) {
+  if (thread == null || thread === '') return null;
+  const id = Number(thread);
+  const p = Number.isSafeInteger(id) && (await db.q(
+    'SELECT COALESCE(parent_id, id) AS root FROM messages WHERE id = $1 AND channel_id = $2 AND deleted_at IS NULL', [id, h.channel_id])).rows[0];
+  if (!p) throw fail(400, 'That thread isn’t in this channel.');
+  return Number(p.root);
+}
+
+async function allowedHere(h, text, parentId) {
+  const dlp = await compliance.checkMessageDlp(
+    { id: h.created_by, email: h.creator_email }, { channelId: Number(h.channel_id), text, reply: !!parentId });
+  if (dlp.refuse) throw fail(422, 'Your organization’s rules don’t allow that message.');
+  return dlp;
+}
+
 async function say(h, text, thread) {
   const body = String(text ?? '').slice(0, 8000).trim();
   if (!body) throw fail(400, 'Send JSON with a "text" field.');
-  let parentId = null;
-  if (thread != null && thread !== '') {
-    const id = Number(thread);
-    const p = Number.isSafeInteger(id) && (await db.q(
-      'SELECT COALESCE(parent_id, id) AS root FROM messages WHERE id = $1 AND channel_id = $2 AND deleted_at IS NULL', [id, h.channel_id])).rows[0];
-    if (!p) throw fail(400, 'That thread isn’t in this channel.');
-    parentId = Number(p.root);
-  }
-  const dlp = await compliance.checkMessageDlp(
-    { id: h.created_by, email: h.creator_email }, { channelId: Number(h.channel_id), text: body, reply: !!parentId });
-  if (dlp.refuse) throw fail(422, 'Your organization’s rules don’t allow that message.');
+  const parentId = await rootOf(h, thread);
+  const dlp = await allowedHere(h, body, parentId);
   const m = await insert(h.channel_id, h.user_id, body, parentId);
   dlp.report(m.id);
   dispatch(m.id);
@@ -70,12 +78,25 @@ incoming.post('/:token', wrap(async (req, res) => {
   if (!h) throw fail(404, 'This webhook address isn’t in use.');
   if (!h.here) throw fail(403, 'The person who added this webhook left the channel.');
   if (tooMany(Number(h.id))) { res.set('Retry-After', '60'); throw fail(429, 'Too many messages. Try again in a minute.'); }
-  const b = req.body || {};
-  const m = await say(h, b.text, b.thread);
+  let { text, thread } = req.body || {};
+  const name = req.query.name && files.cleanFileName(req.query.name);
+  if (name) {
+    if (req.is('json')) throw fail(415, 'Send the file with the content type application/octet-stream.');
+    thread = req.query.thread;
+    const caption = String(req.query.text ?? '').slice(0, 7000).trim();
+    await allowedHere(h, `${name}\n${caption}`, await rootOf(h, thread));
+    const email = (await db.q('SELECT email FROM users WHERE id = $1', [h.user_id])).rows[0].email;
+    text = files.messageFor(await files.store({ email, name: h.name }, Number(h.channel_id), name, req, Number(req.headers['content-length']) || 0), caption);
+  }
+  const m = await say(h, text, thread);
   res.json({ ok: true, id: Number(m.id), thread: Number(m.parent_id || m.id) });
 }));
 incoming.all('*', (req, res) => res.status(req.method === 'POST' ? 404 : 405).json({ error: 'Send a POST request with JSON like {"text": "Hello"}.' }));
-incoming.use((err, req, res, next) => err.status ? res.status(err.status).json({ error: err.message }) : next(err));
+incoming.use((err, req, res, next) => {
+  if (!err.status) return next(err);
+  if (!req.readableEnded) res.set('Connection', 'close');
+  res.status(err.status).json({ error: err.message });
+});
 
 // ---- outgoing ----
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

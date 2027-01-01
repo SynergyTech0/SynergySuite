@@ -6,40 +6,12 @@ const suiteSearch = require('./search');
 const whiteboard = require('./whiteboard');
 const planner = require('./planner');
 const hooks = require('./hooks');
+const files = require('./files');
 const { SearchInputError } = require('@synergy/search');
 const { appUrl } = require('@synergy/config');
 
 const router = express.Router();
 const wrap = fn => (req, res, next) => fn(req, res).catch(next);
-
-// ---- SynergyDrive integration: attachments are stored in the user's Drive ----
-// We relay the raw multipart upload to the Drive auth-shim, passing the signed-in
-// email; the shim mints the Drive identity (uuid5 of email + domain tenant) and
-// forwards to the Drive API. So chat files land in the exact same Drive the user
-// sees at drive.<SUITE_DOMAIN> — no separate blob store, no duplicated auth.
-const DRIVE_UPLOAD_URL = process.env.DRIVE_UPLOAD_URL || 'http://shim:8012';
-const DRIVE_PUBLIC_URL = process.env.DRIVE_PUBLIC_URL || `https://drive.${process.env.SUITE_DOMAIN}`;
-
-router.post('/upload', express.raw({ type: () => true, limit: '64mb' }), wrap(async (req, res) => {
-  const body = req.body;
-  if (!Buffer.isBuffer(body) || body.length === 0) return res.status(400).json({ error: 'Empty upload' });
-  const ct = req.headers['content-type'] || 'application/octet-stream';
-  let r;
-  try {
-    r = await fetch(`${DRIVE_UPLOAD_URL}/files/upload`, {
-      method: 'POST',
-      headers: { 'Content-Type': ct, 'X-Auth-Request-Email': req.user.email },
-      body,
-    });
-  } catch (e) {
-    return res.status(502).json({ error: 'Could not reach SynergyDrive: ' + (e.message || e) });
-  }
-  const text = await r.text();
-  if (!r.ok) return res.status(502).json({ error: 'Drive rejected the upload', detail: text.slice(0, 300) });
-  let f;
-  try { f = JSON.parse(text); } catch { return res.status(502).json({ error: 'Bad response from Drive' }); }
-  res.json({ id: f.id, name: f.name, size: f.size_bytes ?? null, mimetype: f.mimetype, url: `${DRIVE_PUBLIC_URL}/preview/${f.id}` });
-}));
 
 const MSG_COLS = `m.id, m.channel_id, m.user_id, m.parent_id, m.body,
   m.created_at, m.edited_at, m.deleted_at,
@@ -70,7 +42,7 @@ router.get('/me', wrap(async (req, res) => {
     [me.id])).rows;
   const plannerUrl = appUrl('planner');
   if (!workspaces.length) {
-    return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, apps, plannerUrl, channels: [], browsable: [], online });
+    return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, apps, plannerUrl, driveUrl: appUrl('drive'), channels: [], browsable: [], online });
   }
   let wsId = Number(req.query.ws) || 0;
   if (!workspaces.some(w => Number(w.id) === wsId)) wsId = Number(workspaces[0].id);
@@ -103,7 +75,7 @@ router.get('/me', wrap(async (req, res) => {
        (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = $1)
      ORDER BY lower(c.name)`, [me.id, wsId])).rows;
 
-  res.json({ me, workspaces, activeWorkspace: wsId, users, directory, apps, plannerUrl, channels, browsable, online });
+  res.json({ me, workspaces, activeWorkspace: wsId, users, directory, apps, plannerUrl, driveUrl: appUrl('drive'), channels, browsable, online });
 }));
 
 // ---- workspaces ----
@@ -148,6 +120,7 @@ router.post('/channels/:id/join', wrap(async (req, res) => {
     `INSERT INTO channel_members (channel_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
     [chId, req.user.id]);
   hub.broadcastChannel(chId, { type: 'member.joined', channelId: chId, userId: Number(req.user.id) });
+  files.changed(chId);
   res.json({ ok: true });
 }));
 
@@ -167,12 +140,14 @@ router.post('/channels/:id/invite', wrap(async (req, res) => {
     [chId, userId]);
   hub.sendTo(userId, { type: 'channel.invited', channel: ch });
   hub.broadcastChannel(chId, { type: 'member.joined', channelId: chId, userId });
+  files.changed(chId);
   res.json({ ok: true });
 }));
 
 router.post('/channels/:id/leave', wrap(async (req, res) => {
   const chId = Number(req.params.id);
   await db.q('DELETE FROM channel_members WHERE channel_id = $1 AND user_id = $2', [chId, req.user.id]);
+  await files.changed(chId);
   res.json({ ok: true });
 }));
 
@@ -207,6 +182,7 @@ router.delete('/channels/:id', wrap(async (req, res) => {
       return res.status(409).json({ error: 'Someone in this channel is under a legal hold, so it has to stay.' });
     }
   }
+  await files.drop(chId);
   const members = await db.memberIds(chId);
   await db.q('DELETE FROM channels WHERE id = $1', [chId]);
   for (const uid of members) hub.sendTo(Number(uid), { type: 'channel.removed', channelId: chId });

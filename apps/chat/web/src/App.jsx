@@ -194,6 +194,45 @@ function PlannerCard({ id }) {
   );
 }
 
+// ---------- Files in Drive ----------
+const FILE_MESSAGE = /^📎 \[([^\]]*)\]\((\S+?)\)/u;
+const FILE_KINDS = [['image', /\.(png|jpe?g|gif|webp|avif|bmp)$/i], ['video', /\.(mp4|m4v|webm|ogv)$/i], ['audio', /\.(mp3|wav|ogg|oga|m4a|flac)$/i]];
+let driveBase = '';
+
+function fileIn(body) {
+  const m = FILE_MESSAGE.exec(body || '');
+  const kind = m && FILE_KINDS.find(([, re]) => re.test(m[1]))?.[0];
+  if (!kind) return null;
+  try {
+    const u = new URL(m[2]);
+    const id = u.searchParams.get('preview') || '';
+    return u.origin === driveBase && /^[0-9a-f-]{36}$/i.test(id) ? { kind, id, name: m[1], url: m[2] } : null;
+  } catch { return null; }
+}
+
+function keepAtEnd(e) {
+  const list = e.target.closest('.msg-list');
+  if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 400) list.scrollTop = list.scrollHeight;
+}
+
+function FileEmbed({ channelId, file }) {
+  const [gone, setGone] = useState(false);
+  if (gone) return null;
+  const src = api.fileUrl(channelId, file.id);
+  const onError = () => setGone(true);
+  if (file.kind === 'image') {
+    return (
+      <a className="file-embed" href={file.url} target="_blank" rel="noopener noreferrer">
+        <img src={src} alt={file.name} onLoad={keepAtEnd} onError={onError} />
+      </a>
+    );
+  }
+  if (file.kind === 'video') {
+    return <video className="file-embed" src={src} controls playsInline preload="metadata" aria-label={file.name} onLoadedMetadata={keepAtEnd} onError={onError} />;
+  }
+  return <audio className="file-embed" src={src} controls preload="metadata" aria-label={file.name} onError={onError} />;
+}
+
 const PLANNER_EVENTS = [
   ['created', 'Cards created'],
   ['moved', 'Cards moved'],
@@ -524,6 +563,9 @@ export default function App() {
 
   const mentionable = id => [...users, ...apps.filter(a => Number(a.channel_id) === Number(id))];
   const usersById = useMemo(() => Object.fromEntries([...apps, ...users].map(u => [u.id, u])), [apps, users]);
+  const knownRef = useRef(usersById);
+  useEffect(() => { knownRef.current = usersById; }, [usersById]);
+  const askedRef = useRef(new Map());
 
   const flashError = useCallback(e => {
     setError(String(e.message || e));
@@ -536,11 +578,19 @@ export default function App() {
     const target = wsId ?? activeWsRef.current ?? undefined;
     const d = await api.me(target);
     plannerBase = d.plannerUrl || '';
+    driveBase = d.driveUrl || '';
     setMe(d.me); setUsers(d.users); setDirectory(d.directory || []); setApps(d.apps || []);
     setChannels(d.channels); setBrowsable(d.browsable); setOnline(new Set(d.online));
     setWorkspaces(d.workspaces || []); setActiveWs(d.activeWorkspace);
     return d;
   }, []);
+
+  const meetUser = useCallback(id => {
+    const key = Number(id);
+    if (!key || knownRef.current[key] || Date.now() - (askedRef.current.get(key) || 0) < 30000) return;
+    askedRef.current.set(key, Date.now());
+    loadMe().catch(() => {});
+  }, [loadMe]);
 
   const switchWorkspace = useCallback(async wsId => {
     if (Number(wsId) === Number(activeWsRef.current)) return;
@@ -567,6 +617,7 @@ export default function App() {
       case 'message.new': {
         const m = ev.message;
         const chId = Number(m.channel_id);
+        meetUser(m.user_id);
         if (m.parent_id) {
           const t = threadRef.current;
           if (t && Number(m.parent_id) === t.rootId) {
@@ -630,9 +681,10 @@ export default function App() {
         setChannels(prev => prev.map(c => Number(c.id) === Number(ev.channelId)
           ? { ...c, member_count: (c.member_count || 0) + 1, member_ids: [...(c.member_ids || []), ev.userId] }
           : c));
+        meetUser(ev.userId);
         break;
     }
-  }, [loadMe]);
+  }, [loadMe, meetUser]);
 
   // Deep link from suite search: /?ws=<id>&channel=<id>&msg=<id>[&thread=<root id>].
   // From Phone's call history: /?dm=<email> opens a direct message with that person.
@@ -1127,9 +1179,8 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
     if (!file) return;
     setUploading(true);
     try {
-      const f = await api.upload(file);
-      const kb = f.size ? ` · ${f.size < 1024 * 1024 ? Math.max(1, Math.round(f.size / 1024)) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB'}` : '';
-      await api.send(chId, `📎 [${f.name}](${f.url})${kb}`);
+      const f = await api.upload(chId, file);
+      await sendGuarded(o => api.send(chId, f.body, undefined, o));
     } catch (e) { flashError(e); }
     finally { setUploading(false); }
   }
@@ -1363,6 +1414,7 @@ function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCar
             ) : (
               <div className="msg-text" dangerouslySetInnerHTML={{ __html: renderBody(m.body, users) }} />
             )}
+            {editing !== m.id && fileIn(m.body) && <FileEmbed channelId={m.channel_id} file={fileIn(m.body)} />}
             {editing !== m.id && loopComponentsIn(m.body).map(id => <LoopEmbed key={id} id={id} />)}
             {editing !== m.id && (!u?.is_app || m.planner?.created) && plannerCardsIn(m.body).map(id => <PlannerCard key={id} id={id} />)}
             <div className="rx-row">

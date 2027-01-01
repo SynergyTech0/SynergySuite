@@ -16,6 +16,6 @@ export const PUT = route(async (me, req) => {
     url.searchParams.get("path") ?? "",
     req.body,
     len ? Number(len) : undefined,
-    { modifiedAt: modifiedAt ? new Date(modifiedAt) : null },
+    { modifiedAt: modifiedAt ? new Date(modifiedAt) : null, keepBoth: url.searchParams.get("keepBoth") === "1" },
   );
 });

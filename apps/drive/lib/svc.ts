@@ -33,9 +33,9 @@ export function svcRoute<A extends unknown[]>(fn: (req: Request, ...rest: A) => 
 
 /* ---------------------------------------------------------- team libraries */
 
-const SOURCE = /^groups:[0-9a-f-]{36}$/;
+const SOURCE = /^(groups:[0-9a-f-]{36}|chat:[1-9]\d{0,17})$/;
 
-/** A source key as Groups sends it ("groups:<group id>"); anything else is refused. */
+/** A source key: "groups:<group id>" or "chat:<channel id>"; anything else is refused. */
 export function source(raw: unknown): string {
   let s = String(raw ?? "");
   try {

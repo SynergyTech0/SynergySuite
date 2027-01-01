@@ -137,6 +137,20 @@ describe.skipIf(!base)("drive service api", async () => {
     expect(res.status).toBe(404);
   });
 
+  it("keeps a chat channel's library, and same-named files apart", async () => {
+    const src = "chat:42";
+    const res = await put({ name: "general (chat files)", members: [{ email: alice.email, role: "editor" }, { email: "hook-1@apps.invalid", role: "editor" }] }, src);
+    expect(res.status).toBe(200);
+    const library = String(res.body.id);
+    const at = { parent: null, library };
+    const names = await Promise.all(["one", "two", "three"].map((b) => drive.upload(alice, at, "shot.png", bytes(b), undefined, { keepBoth: true }).then((f) => f.name)));
+    expect(names.sort()).toEqual(["shot (1).png", "shot (2).png", "shot.png"]);
+    await expect(drive.upload(bob, at, "x.txt", bytes("x"))).rejects.toThrow();
+    for (const bad of ["chat:0", "chat:x", "chat:1/2", "chat:"]) expect((await put({ name: "x", members: [] }, bad)).status).toBe(400);
+    await q("DELETE FROM items WHERE library_id = $1", [library]);
+    await q("DELETE FROM libraries WHERE id = $1", [library]);
+  });
+
   it("refuses sources that are not a group, and bad bodies", async () => {
     for (const src of ["groups:nope", "l:123", "groups:0b6c3c52-6f3e-4b1e-9d55-1f2a3b4c5d6e/x", "GROUPS:0b6c3c52-6f3e-4b1e-9d55-1f2a3b4c5d6e"]) {
       expect((await put({ name: "X", members: [] }, src)).status).toBe(400);

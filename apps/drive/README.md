@@ -22,7 +22,7 @@ Downloads and previews are served with `nosniff` and a sandbox CSP, and HTML, SV
 
 ## Team libraries
 
-Groups (apps/groups) gives each team a library and keeps it in step over a server-to-server API under `/api/svc/` (`lib/svc.ts`). Calls must carry `x-proxy-auth-secret: $PROXY_SHARED_SECRET`; anything else gets a 404, and the gateway never forwards `/api/svc/`.
+Groups (apps/groups) gives each team a library, Chat (apps/chat) gives each channel that shares files one (`chat:<channel id>` in place of `groups:<id>`), and both keep them in step over a server-to-server API under `/api/svc/` (`lib/svc.ts`). Calls must carry `x-proxy-auth-secret: $PROXY_SHARED_SECRET`; anything else gets a 404, and the gateway never forwards `/api/svc/`.
 
 | Route | Does |
 |---|---|

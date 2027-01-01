@@ -421,6 +421,11 @@ button { font-family: inherit; }
 
 /* ---------- Planner ---------- */
 .msg-app { font-size: 10.5px; font-weight: 700; color: var(--muted); background: #ececec; border-radius: 4px; padding: 1px 5px; }
+.file-embed { display: block; width: fit-content; max-width: 100%; margin-top: 6px; border-radius: 10px; }
+.file-embed img, video.file-embed { display: block; max-width: min(480px, 100%); max-height: 360px; border-radius: 10px; border: 1px solid var(--line, #d2d2d7); }
+video.file-embed { background: #000; }
+audio.file-embed { width: min(420px, 100%); }
+a.file-embed:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .planner-card {
   display: flex; flex-direction: column; gap: 4px; width: fit-content; min-width: 240px; max-width: min(480px, 100%);
   margin: 6px 0 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius);
