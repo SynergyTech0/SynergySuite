@@ -9,6 +9,7 @@ import { approve, assertCanSend, FilingError, markAnswered, markSent, prepare, t
 import { fillIrisTemplate, type FilingParty, type PostalAddress } from './iris-csv';
 import { ledgerActivity } from './ledger';
 import { buildNc3, type Nc3Figures } from './nc3';
+import { fillOfficialForm, OFFICIAL_FORMS, type OfficialFormInput, type OfficialFormName } from './official-forms';
 import { readPayFile, type PayColumn, type PayImport } from './pay-import';
 import { rulesFor } from './rules';
 import type { EfileStore, PaymentLabel, ProfileKind, StoredFiling, StoredProfile, VendorPaymentRow } from './store';
@@ -606,6 +607,19 @@ export class Filings {
     }
     if (system === 'production' && this.lastDay(form, year, quarter) >= today()) gaps.push('The period is not over yet.');
     return { content, gaps: [...new Set(gaps)] };
+  }
+
+  async officialForm(org: string, form: string, year: number, quarter: number): Promise<{ name: string; data: Uint8Array; draft: boolean }> {
+    const name = OFFICIAL_FORMS.find((f) => f === form) as OfficialFormName;
+    if (!name) this.refuse('Books does not fill in that form.');
+    if (name === '941' && ![1, 2, 3, 4].includes(quarter)) this.refuse('Pick a quarter.');
+    const q = name === '941' ? quarter : 0;
+    const { content, gaps } = await this.content(org, name, year, q, 'production');
+    const [profile] = await this.store.profiles(org, 'filer');
+    const filer = { name: '', address: { line1: '', city: '', state: '', zip: '' }, contactName: '', contactPhone: '', ...(profile?.data as Partial<FilerInput> | undefined), ein: this.secrets(profile).tin ?? '' };
+    const draft = gaps.length > 0;
+    const data = await fillOfficialForm(name, { year, quarter: q, filer, figures: content.figures as OfficialFormInput['figures'], draft });
+    return { name: `Form-${name}-${year}${q ? `-Q${q}` : ''}${draft ? '-draft' : ''}.pdf`, data, draft };
   }
 
   private lastDay(form: FormName, year: number, quarter: number): string {
