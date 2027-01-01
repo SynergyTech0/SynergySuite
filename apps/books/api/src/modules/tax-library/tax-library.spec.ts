@@ -124,4 +124,19 @@ describe('reading the library', () => {
     expect(hits.map((h) => h.citation)).toEqual(['right section', 'wrong section']);
     expect(seen.some((s) => s.url.includes('/ai/rates?state=NC'))).toBe(true);
   });
+
+  it('reads the subsection the library points to, once', async () => {
+    const seen: { url: string }[] = [];
+    const hit = (citation: string, more = {}) => ({ id: citation, citation, title: '', state: 'US', source_url: 'https://law.example.com/x', current_as_of: '2026-12-29', ...more });
+    answer(
+      {
+        '/ai/search': { searched: ['US'], results: [hit('26 U.S.C. § 41(h)', { read: '26 U.S.C. 41(h)(3)', excerpt: 'short' })] },
+        '/ai/read': hit('26 U.S.C. § 41(h)', { starts_at: '(h)(3)', text: 'the small business rule' }),
+      },
+      seen,
+    );
+    const hits = await new TaxLibraryClient().find('Does the research credit cut payroll tax?');
+    expect(hits.map((h) => [h.citation, h.text])).toEqual([['26 U.S.C. § 41(h)(3)', 'the small business rule']]);
+    expect(seen.some((s) => decodeURIComponent(s.url).replace(/\+/g, ' ').endsWith('/ai/read?cite=26 U.S.C. 41(h)(3)'))).toBe(true);
+  });
 });

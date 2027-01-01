@@ -13,6 +13,8 @@ export type TaxHit = {
   excerpt?: string;
   text?: string;
   rate_text?: string;
+  read?: string;
+  starts_at?: string;
 };
 
 const HOUR = 3_600_000;
@@ -81,14 +83,21 @@ export class TaxLibraryClient {
       state && /\brates?\b|how much tax|percent/i.test(question)
         ? (await this.get<{ rates: { sections: TaxHit[] }[] }>('rates', { state }, 15_000).catch(() => ({ rates: [] }))).rates.flatMap((r) => r.sections)
         : [];
-    const wanted = [...new Set([...cites, ...search.results.slice(0, 5).map((r) => r.citation)])].slice(0, 7);
+    const wanted = [...new Set([...cites, ...search.results.slice(0, 6).map((r) => r.read ?? r.citation)])].slice(0, 8);
     const read = (
-      await Promise.all(wanted.map((cite) => this.get<TaxHit>('read', { cite }, 15_000).catch(() => null)))
+      await Promise.all(wanted.map((cite) =>
+          this.get<TaxHit>('read', { cite }, 15_000)
+            .then((h): TaxHit => ({ ...h, read: cite }))
+            .catch(() => null),
+        ))
     ).filter((r): r is TaxHit => !!r?.text);
     const seen = new Set<string>();
     return [...rates, ...read, ...search.results].filter((h) => {
-      if (seen.has(h.citation)) return false;
-      seen.add(h.citation);
+      const name = h.starts_at ? h.citation.replace(/(\([0-9A-Za-z]{1,5}\))+$/, '') + h.starts_at : h.citation;
+      if (seen.has(name) || (h.read && seen.has(h.read))) return false;
+      seen.add(name);
+      if (h.read) seen.add(h.read);
+      h.citation = name;
       h.source_url = webAddress(h.source_url) ?? '';
       return true;
     });
