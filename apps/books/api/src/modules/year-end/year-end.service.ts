@@ -5,7 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AccountService } from '../account/account.service';
 import { AccountSubType, AccountType, NormalBalance } from '../account/dto/account.dto';
 import { BankAutoCategorizeService, type Suggestion } from '../banking/bank-autocat.service';
-import { readHomeOffice, readSplit, type SplitPart } from '../banking/bank-split';
+import { homeBillFor, readHomeOffice, readSplit, type SplitPart } from '../banking/bank-split';
 import { cleanText } from '../banking/bank-text';
 import { BankTransactionService } from '../banking/bank-transaction.service';
 import { vendorName } from '../banking/vendor-name';
@@ -201,13 +201,14 @@ export class YearEndService {
   private receiptPlan(g: Awaited<ReturnType<YearEndService['gather']>>, row: BankRow): { parts: ReceiptPart[]; problem: string | null; changes: boolean; before: number; after: number } | null {
     if (row.transactionType !== 'DEBIT' || row.inboxReceipts.length !== 1) return null;
     if (row.matchedJournalId && g.splitByHand.has(row.matchedJournalId)) return null;
+    const office = readHomeOffice(g.settings);
+    if (office && [row.description, row.inboxReceipts[0].vendor].some((name) => name && homeBillFor({ description: name, direction: 'DEBIT' }, office.bills))) return null;
     const stored = g.reads.get(row.inboxReceipts[0].id);
     if (!stored) return null;
     const split = readSplit(row.metadata);
     if (split?.homeOffice) return null;
     const paid = cents(row.amount);
     if (!stored.read) return { parts: [], problem: 'Books couldn’t read this receipt. Look at it yourself.', changes: true, before: 0, after: 0 };
-    const office = readHomeOffice(g.settings);
     const settled = settleReceipt(stored.read, paid, g.chart, office?.ownerAccountId);
     if (split && settled.problem === null && settled.parts.every((p) => p.treatment === 'ask')) return null;
     const byId = new Map(g.chart.map((a) => [a.id, a]));
