@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ask, cliArgs, cliEnv, readResult } from './bank-ai.mjs';
+import { ask, cliArgs, cliEnv, cliInput, readReceipt, readResult } from './bank-ai.mjs';
 
 const job = { system: 'sort', prompt: 'line one', schema: { type: 'object' } };
 
@@ -34,4 +34,37 @@ test('sends the lines on stdin and gives up on a failed run', async () => {
   assert.deepEqual(await ask({ ...job, prompt: 'line one\n' }, { command }), { answers: ['line one'] });
   writeFileSync(command, '#!/bin/sh\necho signed out >&2\nexit 1\n');
   await assert.rejects(ask(job, { command }), /signed out/);
+});
+
+test('hands a receipt over as a picture, a document or text, next to the question', () => {
+  const files = [
+    { mimeType: 'image/png', base64: 'aaaa' },
+    { mimeType: 'application/pdf', base64: 'bbbb' },
+    { mimeType: 'text/plain', base64: Buffer.from('Total 5.00').toString('base64') },
+  ];
+  const { content } = JSON.parse(cliInput({ prompt: 'read it', files })).message;
+  assert.deepEqual(content.map((c) => c.type), ['image', 'document', 'text', 'text']);
+  assert.match(content[2].text, /Total 5\.00/);
+  assert.equal(content[3].text, 'read it');
+  assert.ok(cliArgs({ ...job, files }).includes('stream-json'));
+  assert.equal(cliInput(job), job.prompt);
+});
+
+test('finds the answer at the end of a stream', () => {
+  const stream = ['{"type":"system"}', '{"type":"assistant","message":{}}', '{"type":"result","structured_output":{"total":5}}'].join('\n');
+  assert.deepEqual(readResult(stream), { total: 5 });
+  assert.throws(() => readResult('{"type":"system"}'), /no answer/);
+});
+
+test('gives up on a receipt after three tries, but waits when the plan is at its limit', async () => {
+  const sent = [];
+  const send = async (method, body) => (method === 'GET' ? { job: { id: 'r1' } } : (sent.push(body), { read: false }));
+  const misses = new Map();
+  const bad = async () => { throw new Error('exit 1'); };
+  await assert.rejects(readReceipt({ send, answerFor: bad, misses }));
+  await assert.rejects(readReceipt({ send, answerFor: bad, misses }));
+  assert.equal(await readReceipt({ send, answerFor: bad, misses }), true);
+  assert.deepEqual(sent, [{ id: 'r1', value: null }]);
+  for (let i = 0; i < 5; i++) await assert.rejects(readReceipt({ send, answerFor: async () => { throw new Error('usage limit reached'); }, misses }));
+  assert.equal(sent.length, 1);
 });

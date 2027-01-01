@@ -123,6 +123,7 @@ export function buildForm941(input: Form941Input, quarter: 1 | 2 | 3 | 4, rules:
     else if (input.lookbackTax !== null) schedule = input.lookbackTax > rules.semiweeklyLookbackOver ? 'semiweekly' : 'monthly';
     else problems.push('Books needs the payroll tax from the earlier lookback year to pick the deposit schedule.');
   }
+  if (schedule === 'semiweekly') problems.push('This return also needs Schedule B, which Books does not prepare.');
   if (input.activeOnThe12th === null) problems.push('How many people were on payroll for the pay period that includes the 12th of the last month?');
 
   return {

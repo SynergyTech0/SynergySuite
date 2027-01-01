@@ -1,4 +1,4 @@
-import { ArgumentsHost, Body, Catch, Controller, ExceptionFilter, Get, HttpCode, Param, ParseIntPipe, Post, Put, Query, Req, Res, SetMetadata, UseFilters, UseGuards } from '@nestjs/common';
+import { ArgumentsHost, Body, Catch, Controller, ExceptionFilter, Get, HttpCode, Param, ParseIntPipe, Post, Put, Query, Req, Res, SetMetadata, StreamableFile, UseFilters, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ROLES_KEY, RolesGuard, UserRole } from '../auth/guards/roles.guard';
@@ -136,6 +136,20 @@ export class EfileController {
   @ApiOperation({ summary: 'Form 940 figures' })
   form940(@Param('organizationId') org: string, @Param('year', ParseIntPipe) year: number) {
     return this.filings.form940(org, this.year(year));
+  }
+
+  @Get(':year/official/:form')
+  @ApiOperation({ summary: 'The IRS’s own form filled in, to read, sign and mail' })
+  async official(
+    @Param('organizationId') org: string,
+    @Param('year', ParseIntPipe) year: number,
+    @Param('form') form: string,
+    @Res({ passthrough: true }) res: Response,
+    @Query('quarter') quarter?: string,
+  ) {
+    const { name, data } = await this.filings.officialForm(org, form, this.year(year), Number(quarter) || 0);
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    return new StreamableFile(data, { type: 'application/pdf', disposition: `inline; filename="${name}"` });
   }
 
   @Get(':year/nc3')
