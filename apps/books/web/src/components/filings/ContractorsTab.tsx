@@ -235,6 +235,21 @@ export function ContractorsTab({ year }: { year: number }) {
             {showSettled ? 'Show only the ones waiting' : `Show all ${r.untied.length}`}
           </button>
         )}
+        {r.employees.length > 0 && (
+          <details className="mt-3 text-sm text-gray-600">
+            <summary className="cursor-pointer">
+              Left out as employee pay: {r.employees.length} {r.employees.length === 1 ? 'name' : 'names'}, {formatMoney(r.employees.reduce((sum, e) => sum + e.cents, 0), { cents: true })}
+            </summary>
+            <p className="mt-2 text-gray-500">These payments are booked to a wages account, and wages go on a W-2. If one was for contract work, change its account.</p>
+            <ul className="mt-1">
+              {r.employees.map((e) => (
+                <li key={e.name} className="py-1">
+                  {e.name}, {formatMoney(e.cents, { cents: true })} in {e.payments.length} {e.payments.length === 1 ? 'payment' : 'payments'}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </Section>
 
       <Section title="Who gets a 1099" note={`1099-NEC ${due(r.dueDate.nec)?.replace('Due', 'due')}. 1099-MISC ${due(r.dueDate.misc)?.replace('Due', 'due')}.`}>

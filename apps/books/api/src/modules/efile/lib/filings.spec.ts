@@ -145,6 +145,22 @@ describe('from a vendor payment to the IRS file', () => {
     expect(report.untied.map((u) => [u.merchant, u.notByCard, u.answer])).toEqual([['BIG LANDLORD', 300_000, 'not-reportable'], ['CARDINAL STORE', 0, null]]);
   });
 
+  it('leaves employee pay out, but not contract work paid to the same person', async () => {
+    const s = await ready();
+    await answer(s);
+    const line = (id: string, merchant: string, cents: number, over: Partial<VendorPaymentRow> = {}): VendorPaymentRow => ({ kind: 'bank-line', id, vendorId: null, merchant, date: '2026-04-01', cents, method: 'ACH', fromCardAccount: false, label: merchant, wages: true, ...over });
+    s.store.paymentRows.push(line('w1', 'JO POE', 200_000), line('w2', 'JO POE', 210_000), line('w3', 'ANA LEE', 400_000), line('w4', 'ANA LEE', 70_000, { wages: false }), line('w5', 'SAM ROE', 80_000, { vendorId: 'v1' }));
+    const before = await s.filings.report1099('o', 2026);
+    expect(before.employees.map((e) => [e.name, e.cents, e.payments.map((p) => p.id)])).toEqual([['ANA LEE', 400_000, ['w3']], ['JO POE', 410_000, ['w1', 'w2']]]);
+    expect(before.untied.map((u) => [u.merchant, u.cents])).toEqual([['ANA LEE', 70_000]]);
+    expect(before.gaps).toEqual(['Was ANA LEE a contractor, landlord or lawyer? Pick the vendor or say no.']);
+    await s.filings.tieMerchant('o', 'ANA LEE', 'v1', admin);
+    const after = await s.filings.report1099('o', 2026);
+    expect(after.untied).toEqual([]);
+    expect(after.employees).toEqual(before.employees);
+    expect(after.payees.find((p) => p.vendorId === 'v1')?.forms[0].boxes['NEC-1a']?.cents).toBe(400_000);
+  });
+
   it('keeps tax numbers out of everything but the file', async () => {
     const s = await ready();
     await answer(s);
