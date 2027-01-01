@@ -28,7 +28,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 
 export const PIECE_NAME = "@synergy/piece-synergy";
-export const PIECE_VERSION = "0.1.0";
+export const PIECE_VERSION = "0.2.0";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "dist");

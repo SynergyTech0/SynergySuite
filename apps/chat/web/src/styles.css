@@ -452,4 +452,12 @@ button { font-family: inherit; }
 .planner-modal textarea { resize: vertical; }
 .planner-modal select:focus-visible, .planner-modal textarea:focus-visible { outline: 2px solid var(--aubergine); outline-offset: 0; }
 .planner-problem { margin: 0 0 12px; font-size: 13.5px; color: #b42318; }
+.planner-modal input:not([type=checkbox]) { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #868686; border-radius: 8px; background: #fff; color: var(--fg); font: inherit; font-weight: 400; }
+.hook-form { display: grid; gap: 12px; margin-top: 10px; }
+.hook-form label input, .hook-form label select { margin-top: 6px; }
+.hook-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.hook-facts, .hook-fresh p { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); }
+.hook-fresh { display: grid; gap: 10px; }
+.hook-fresh p { margin: 0; }
+.planner-link .planner-problem { margin: 8px 0 0; }
 @media (max-width: 480px) { .planner-events, .planner-where { grid-template-columns: 1fr; } }

@@ -8,6 +8,7 @@ const hub = require('./ws');
 const compliance = require('./compliance');
 const teams = require('./teams');
 const planner = require('./planner');
+const hooks = require('./hooks');
 
 const { identify, optionsFromEnv } = require('@synergy/identity');
 const { baseApp, errorHandler, serveSpa } = require('@synergy/server');
@@ -35,6 +36,8 @@ async function main() {
   // Groups app over the internal network: PROXY_SHARED_SECRET, never forwarded by the gateway.
   app.use('/api/svc', teams.router);
 
+  app.use('/hooks', hooks.incoming);
+
   app.use('/api', async (req, res, next) => {
     try {
       const ident = identifyRequest(req);
@@ -45,6 +48,7 @@ async function main() {
     } catch (e) { next(e); }
   });
   app.use('/api/planner', planner.router);
+  app.use('/api/hooks', hooks.router);
   app.use('/api', api);
 
   app.use(errorHandler('chat'));

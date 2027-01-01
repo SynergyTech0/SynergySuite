@@ -108,8 +108,44 @@ function newest<T extends { id: number }>(items: T[], max = 50): T[] {
   return [...items].sort((a, b) => b.id - a.id).slice(0, max);
 }
 
+const NOT_IN_FLOWS = new Set(["auth", "admin", "vault", "flow", "devices", "sign"]);
+const PRIVATE_ROUTES = new Set(["svc", "internal", "compliance", "admin", "mind", "windows", "agent", "cron", "dev", "webhook", "webhooks"]);
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+const callableApps = () => apps.filter((a) => !a.planned && !NOT_IN_FLOWS.has(a.id));
+
+/** An app route a flow may call: plain /api/ segments only, and none that other apps use between themselves. */
+export function appPath(v: unknown): string {
+  const [p, ...rest] = need(v, "Path", 2000).split("?");
+  const query = rest.join("?");
+  const segments = p.split("/").slice(1);
+  const plain = p.startsWith("/api/") && segments.length > 1 && segments.every((s) => /^[A-Za-z0-9_@:=,~.-]+$/.test(s) && !/^\.+$/.test(s));
+  if (!plain || /[^\x21-\x7e]|[#\\]/.test(query)) throw new UserError("The path must look like /api/tickets, with no spaces or special characters");
+  if (segments.slice(1).some((s) => PRIVATE_ROUTES.has(s.toLowerCase()))) throw new UserError("That part of the app can't be used from a flow");
+  return query ? `${p}?${query}` : p;
+}
+
 export const OPS: Record<string, Handler> = {
   whoami: async (_i, { person }) => ({ email: person.email, name: person.name }),
+
+  // Any app
+  "app.list": async () => ({ options: callableApps().map((a) => ({ label: a.name, value: a.id })) }),
+  "app.call": async (i, ctx) => {
+    const app = need(i.app, "App", 60);
+    if (!callableApps().some((a) => a.id === app)) throw new UserError("That app can't be used from a flow");
+    const method = str(i.method, 10).toUpperCase() || "GET";
+    if (!METHODS.includes(method)) throw new UserError("Choose GET, POST, PUT, PATCH or DELETE");
+    let json = i.body;
+    if (typeof json === "string") {
+      try {
+        json = json.trim() ? JSON.parse(json) : undefined;
+      } catch {
+        throw new UserError("The data isn't valid JSON");
+      }
+    }
+    const result = await appCall(app, method, appPath(i.path), ctx, method === "GET" || json == null ? undefined : { json });
+    return { ok: true, result };
+  },
 
   // Mail
   "mail.send": async (i, ctx) => {

@@ -5,6 +5,7 @@ const compliance = require('./compliance');
 const suiteSearch = require('./search');
 const whiteboard = require('./whiteboard');
 const planner = require('./planner');
+const hooks = require('./hooks');
 const { SearchInputError } = require('@synergy/search');
 const { appUrl } = require('@synergy/config');
 
@@ -61,7 +62,12 @@ router.get('/me', wrap(async (req, res) => {
   const workspaces = await db.userWorkspaces(me.id);
   const online = hub.onlineIds();
   const directory = (await db.q('SELECT id, email, name, color FROM users WHERE NOT is_app ORDER BY name')).rows;
-  const apps = (await db.q('SELECT id, name, color, is_app FROM users WHERE is_app')).rows;
+  const apps = (await db.q(
+    `SELECT u.id, u.name, u.color, u.is_app, h.channel_id::int AS channel_id FROM users u LEFT JOIN channel_hooks h ON h.user_id = u.id
+      WHERE u.is_app AND (u.email = 'planner@apps.invalid'
+        OR EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = h.channel_id AND cm.user_id = $1)
+        OR EXISTS (SELECT 1 FROM messages m JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = $1 WHERE m.user_id = u.id))`,
+    [me.id])).rows;
   const plannerUrl = appUrl('planner');
   if (!workspaces.length) {
     return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, apps, plannerUrl, channels: [], browsable: [], online });
@@ -281,6 +287,7 @@ router.post('/channels/:id/messages', wrap(async (req, res) => {
     `UPDATE channel_members SET last_read_msg = GREATEST(last_read_msg, $3)
      WHERE channel_id = $1 AND user_id = $2`, [chId, req.user.id, msg.id]);
   hub.broadcastChannel(chId, { type: 'message.new', message: msg });
+  hooks.dispatch(msg.id);
   const notice = await planner.syncReply(req.identity, parentId, msg.id, body);
   res.json(notice ? { ...msg, notice } : msg);
 }));

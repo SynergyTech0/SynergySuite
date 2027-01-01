@@ -121,6 +121,7 @@ const ICON = {
   send: 'M4 12l16-8-6 16-2-6-8-2z',
   board: 'M3 4h18v12H3zM8 20l4-4 4 4M7 12c2-3 3-3 5-1s3 1 5-2',
   planner: 'M4 4h16v16H4zM8 8v8M12 8v5M16 8v3',
+  hook: 'M5 9h14v10H5zM12 9V5M9 13v2M15 13v2M12 5h.01',
 };
 // ---------- Loop components ----------
 // A Loop component link in a message shows the component itself, live: everyone in the
@@ -202,6 +203,120 @@ const PLANNER_EVENTS = [
   ['due', 'Due dates'],
   ['sprints', 'Sprints started and completed'],
 ];
+
+function CopyField({ label, value }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <label>{label}
+      <span className="planner-add">
+        <input readOnly value={value} onFocus={e => e.target.select()} />
+        <button type="button" className="planner-go" onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true), () => {})}>{copied ? 'Copied' : 'Copy'}</button>
+      </span>
+    </label>
+  );
+}
+
+function HookForm({ hook, busy, onSave, onCancel }) {
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState(hook?.url || '');
+  const [on, setOn] = useState(hook?.on || 'mention');
+  const [auth, setAuth] = useState('');
+  const keeps = hook?.hasAuth && url.trim() === hook.url;
+  const submit = e => {
+    e.preventDefault();
+    onSave({ ...(hook ? {} : { name }), url: url.trim(), on, ...(auth.trim() ? { auth } : {}) });
+  };
+  return (
+    <form className="hook-form" onSubmit={submit}>
+      {!hook && <label>Name
+        <input autoFocus required minLength={2} maxLength={40} value={name} onChange={e => setName(e.target.value)} placeholder="Build bot" />
+      </label>}
+      <label>Send messages to (optional)
+        <input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" />
+      </label>
+      {url.trim() && <>
+        <label>When
+          <select value={on} onChange={e => setOn(e.target.value)}>
+            <option value="mention">Someone mentions it or replies in its thread</option>
+            <option value="all">Anyone posts in this channel</option>
+          </select>
+        </label>
+        <label>Authorization header (optional)
+          <input type="password" autoComplete="off" value={auth} onChange={e => setAuth(e.target.value)} placeholder={keeps ? 'Saved. Type to replace it.' : 'Bearer …'} />
+        </label>
+      </>}
+      <div className="hook-buttons">
+        <button type="submit" className="planner-go" disabled={busy || (!hook && name.trim().length < 2)}>{hook ? 'Save' : 'Add'}</button>
+        <button type="button" className="planner-go" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function HooksModal({ channel, label, onClose }) {
+  const [hooks, setHooks] = useState(null);
+  const [fresh, setFresh] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const id = Number(channel.id);
+
+  const run = async fn => {
+    setBusy(true); setProblem('');
+    try {
+      const made = await fn?.();
+      if (made?.address) setFresh(made);
+      if (fn) setEditing(null);
+      setHooks(await api.hooks(id));
+    } catch (e) { setProblem(e.message); }
+    setBusy(false);
+  };
+  useEffect(() => { run(); }, [id]); // eslint-disable-line
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal planner-modal" role="dialog" aria-modal="true" aria-labelledby="hooks-title" onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (e.key === 'Escape') onClose(); }}>
+        <h3 id="hooks-title">Agents and webhooks in #{label}</h3>
+        <p className="modal-sub">Each one gets its own name and a secret address it can post to. Give it an address of its own and Chat sends it messages, then posts its answers in the thread.</p>
+        {fresh && (
+          <div className="planner-link hook-fresh" role="status">
+            <b>{fresh.name} is ready. Copy these now; they aren’t shown again.</b>
+            <CopyField label="Address to post to" value={fresh.address} />
+            <CopyField label="Signing secret, to check messages came from Chat" value={fresh.secret} />
+            <p>Post JSON such as <code>{'{"text": "Hello"}'}</code>. Anyone with the address can post here.</p>
+            <div className="hook-buttons"><button type="button" onClick={() => setFresh(null)}>I’ve copied them</button></div>
+          </div>
+        )}
+        {(hooks || []).map(h => (
+          <fieldset key={h.id} className="planner-link" disabled={busy}>
+            <div className="planner-link-head">
+              <b>{h.name}</b>
+              <span className="hook-buttons">
+                <button type="button" onClick={() => setEditing(h.id)}>Edit</button>
+                <button type="button" onClick={() => { if (confirm(`Give ${h.name} a new address and secret? The old ones stop working.`)) run(() => api.hookAddress(id, h.id)); }}>New address</button>
+                <button type="button" onClick={() => { if (confirm(`Remove ${h.name} from this channel?`)) run(async () => { await api.hookRemove(id, h.id); setFresh(f => f?.id === h.id ? null : f); }); }}>Remove</button>
+              </span>
+            </div>
+            {editing === h.id
+              ? <HookForm hook={h} busy={busy} onSave={b => run(() => api.hookChange(id, h.id, b))} onCancel={() => setEditing(null)} />
+              : <p className="hook-facts">{h.url ? `Sends ${h.on === 'all' ? 'every message' : 'mentions and thread replies'} to ${new URL(h.url).hostname}` : 'Only posts here'}</p>}
+            {!h.active && <p className="planner-problem">Stopped: the person who added it left this channel. Remove it and add it again.</p>}
+            {h.paused
+              ? <div className="planner-paused">Sending has stopped. {h.lastError}.
+                <button type="button" onClick={() => run(() => api.hookChange(id, h.id, {}))}>Turn on again</button></div>
+              : h.lastError && <p className="planner-problem">Last message wasn’t delivered. {h.lastError}.</p>}
+          </fieldset>
+        ))}
+        {problem && <p className="planner-problem" role="alert">{problem}</p>}
+        {editing === 'new'
+          ? <HookForm busy={busy} onSave={b => run(() => api.hookAdd(id, b))} onCancel={() => setEditing(null)} />
+          : hooks && <button type="button" className="planner-go" onClick={() => setEditing('new')}>Add an agent or webhook</button>}
+        <div className="modal-actions"><button onClick={onClose}>Done</button></div>
+      </div>
+    </div>
+  );
+}
 
 function PlannerBoardsModal({ channel, label, onClose }) {
   const [boards, setBoards] = useState(null);
@@ -407,6 +522,7 @@ export default function App() {
   meRef.current = me;
   activeWsRef.current = activeWs;
 
+  const mentionable = id => [...users, ...apps.filter(a => Number(a.channel_id) === Number(id))];
   const usersById = useMemo(() => Object.fromEntries([...apps, ...users].map(u => [u.id, u])), [apps, users]);
 
   const flashError = useCallback(e => {
@@ -506,6 +622,9 @@ export default function App() {
       case 'channel.invited':
       case 'channel.removed':
         loadMe().catch(() => {});
+        break;
+      case 'app.updated':
+        setApps(prev => [...prev.filter(a => Number(a.id) !== Number(ev.app.id)), ev.app]);
         break;
       case 'member.joined':
         setChannels(prev => prev.map(c => Number(c.id) === Number(ev.channelId)
@@ -798,6 +917,7 @@ export default function App() {
               online={online}
               me={me}
               users={users}
+              mentionable={mentionable(active.id)}
               directory={directory}
               usersById={usersById}
               messages={messages[Number(active.id)] || []}
@@ -820,6 +940,7 @@ export default function App() {
             label={channelLabel(channels.find(c => Number(c.id) === thread.channelId))}
             me={me}
             users={users}
+            mentionable={mentionable(thread.channelId)}
             usersById={usersById}
             onClose={() => setThread(null)}
             onCreateCard={draft => setCardDraft({ ...draft, channel: channels.find(c => Number(c.id) === thread.channelId) })}
@@ -944,7 +1065,7 @@ function DlpDialog({ prompt, onDone }) {
 }
 
 // ---------- channel view ----------
-function ChannelView({ channel, label, online, me, users, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError }) {
+function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError }) {
   const invitable = (directory && directory.length ? directory : users);
   const listRef = useRef(null);
   const fileRef = useRef(null);
@@ -955,6 +1076,7 @@ function ChannelView({ channel, label, online, me, users, directory, usersById, 
   const [uploading, setUploading] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [showPlanner, setShowPlanner] = useState(false);
+  const [showHooks, setShowHooks] = useState(false);
   const [tab, setTab] = useState('messages');
   const [files, setFiles] = useState(null);
   const chId = Number(channel.id);
@@ -1055,6 +1177,8 @@ function ChannelView({ channel, label, online, me, users, directory, usersById, 
                 <Icon name="files" size={15} /> Files in this {isDm ? 'conversation' : 'channel'}</button>
               {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowPlanner(true); }}>
                 <Icon name="planner" size={15} /> Planner boards</button>}
+              {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowHooks(true); }}>
+                <Icon name="hook" size={15} /> Agents and webhooks</button>}
               {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={leave}>Leave channel</button>}
               {isOwner && <button type="button" role="menuitem" className="invite-row danger" onClick={remove}>Delete channel</button>}
             </div>
@@ -1157,8 +1281,9 @@ function ChannelView({ channel, label, online, me, users, directory, usersById, 
               : `This is the start of the #${label} channel. ${channel.topic || 'Share announcements and updates here.'}`}</p>
           </div>
         )}
-        <MessageList messages={messages} me={me} users={users} usersById={usersById} onOpenThread={onOpenThread} onCreateCard={onCreateCard} flashError={flashError} />
+        <MessageList messages={messages} me={me} users={mentionable} usersById={usersById} onOpenThread={onOpenThread} onCreateCard={onCreateCard} flashError={flashError} />
       </div>
+      {showHooks && <HooksModal channel={channel} label={label} onClose={() => setShowHooks(false)} />}
       {showPlanner && <PlannerBoardsModal channel={channel} label={label} onClose={() => setShowPlanner(false)} />}
 
       <div className="composer-wrap">
@@ -1173,7 +1298,7 @@ function ChannelView({ channel, label, online, me, users, directory, usersById, 
         </div>
         <Composer
           placeholder={`Message ${isDm ? label : '#' + label}`}
-          users={users}
+          users={mentionable}
           onTyping={onTyping}
           onAttach={() => fileRef.current?.click()}
           onStartCall={startCall}
@@ -1297,7 +1422,7 @@ function EditBox({ initial, onSave, onCancel }) {
 }
 
 // ---------- thread panel ----------
-function ThreadPanel({ thread, channel, label, me, users, usersById, onClose, onCreateCard, flashError }) {
+function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById, onClose, onCreateCard, flashError }) {
   const all = [thread.root, ...thread.replies];
   const isDm = channel?.kind === 'dm';
   return (
@@ -1310,13 +1435,13 @@ function ThreadPanel({ thread, channel, label, me, users, usersById, onClose, on
         <button className="tool-btn" onClick={onClose} title="Close"><Icon name="plus" size={18} className="x-icon" /></button>
       </header>
       <div className="msg-list thread-list">
-        <MessageList messages={all} me={me} users={users} usersById={usersById} onOpenThread={() => {}} onCreateCard={onCreateCard} flashError={flashError} inThread />
+        <MessageList messages={all} me={me} users={mentionable} usersById={usersById} onOpenThread={() => {}} onCreateCard={onCreateCard} flashError={flashError} inThread />
       </div>
       <div className="composer-wrap">
         {thread.root.planner && <div className="planner-hint">Replies are also added to {thread.root.planner.key || 'the card'} in Planner.</div>}
         <Composer
           placeholder="Reply…"
-          users={users}
+          users={mentionable}
           onTyping={() => {}}
           onSend={async body => {
             try {

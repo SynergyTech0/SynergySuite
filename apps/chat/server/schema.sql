@@ -128,3 +128,22 @@ CREATE TABLE IF NOT EXISTS planner_comments (
     message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     comment_id  TEXT NOT NULL UNIQUE
 );
+
+-- Agents and webhooks: each one is an is_app user that belongs to one channel.
+CREATE TABLE IF NOT EXISTS channel_hooks (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id     BIGINT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,
+    out_url     TEXT,
+    out_on      TEXT NOT NULL DEFAULT 'mention' CHECK (out_on IN ('mention','all')),
+    out_secret  TEXT NOT NULL,
+    out_auth    TEXT,
+    created_by  BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    failures    INT NOT NULL DEFAULT 0,
+    paused      BOOLEAN NOT NULL DEFAULT false,
+    last_at     TIMESTAMPTZ,
+    last_error  TEXT
+);
+CREATE INDEX IF NOT EXISTS channel_hooks_channel_idx ON channel_hooks (channel_id);

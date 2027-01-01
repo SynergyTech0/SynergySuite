@@ -140,7 +140,9 @@ async function insertPost(q, channelId, body, { parentId = null, card } = {}) {
 
 async function announce(channelId, id) {
   const message = await messageRow(id);
-  if (message) hub.broadcastChannel(Number(channelId), { type: 'message.new', message });
+  if (!message) return;
+  hub.broadcastChannel(Number(channelId), { type: 'message.new', message });
+  require('./hooks').dispatch(id);
 }
 
 async function post(channelId, body, opts) {

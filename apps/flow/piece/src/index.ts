@@ -263,6 +263,35 @@ const createLead = createAction({
   run: async ({ auth, propsValue }) => call(auth, "crm.create", propsValue),
 });
 
+// ---- Any app
+
+const useApp = createAction({
+  auth: synergyAuth,
+  name: "use_app",
+  displayName: "Use any Synergy app",
+  description: "Reads or changes something in any suite app, as you. Start the flow with a webhook to let outside services and agents reach that app.",
+  props: {
+    app: listDropdown("App", "app.list"),
+    method: Property.StaticDropdown({
+      displayName: "What to do",
+      required: true,
+      defaultValue: "POST",
+      options: {
+        options: [
+          { label: "Read (GET)", value: "GET" },
+          { label: "Create or run (POST)", value: "POST" },
+          { label: "Change (PATCH)", value: "PATCH" },
+          { label: "Replace (PUT)", value: "PUT" },
+          { label: "Delete (DELETE)", value: "DELETE" },
+        ],
+      },
+    }),
+    path: Property.ShortText({ displayName: "Path", description: "The app's own address for it, e.g. /api/tickets", required: true }),
+    body: Property.Json({ displayName: "Data", description: "Sent as JSON. Not used when reading.", required: false }),
+  },
+  run: async ({ auth, propsValue }) => call(auth, "app.call", propsValue),
+});
+
 // ---- Polling triggers
 
 /**
@@ -298,11 +327,11 @@ function pollingTrigger(def: { name: string; displayName: string; description: s
 
 export const synergy = createPiece({
   displayName: "Synergy",
-  description: "Mail, Calendar, To Do, Planner, Chat, Forms, Contacts, Drive, Desk and CRM in your Synergy suite",
+  description: "Mail, Calendar, To Do, Planner, Chat, Forms, Contacts, Drive, Desk, CRM and the other apps in your Synergy suite",
   logoUrl: "https://raw.githubusercontent.com/SynergyTech0/SynergySuite/main/apps/flow/public/synergy-piece.svg",
   authors: ["SynergyTech0"],
   auth: synergyAuth,
   minimumSupportedRelease: "0.50.0",
-  actions: [sendEmail, createEvent, createTodo, createCard, postMessage, createContact, saveFile, createTicket, createLead],
+  actions: [sendEmail, createEvent, createTodo, createCard, postMessage, createContact, saveFile, createTicket, createLead, useApp],
   triggers: [newEmail, newResponse],
 });

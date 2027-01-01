@@ -52,6 +52,11 @@ export const api = {
   plannerLinks: id => req('GET', `/api/planner/channels/${id}`),
   plannerConnect: (id, boardId, events) => req('PUT', `/api/planner/channels/${id}/boards/${boardId}`, { events }),
   plannerDisconnect: (id, boardId) => req('DELETE', `/api/planner/channels/${id}/boards/${boardId}`),
+  hooks: id => req('GET', `/api/hooks/channels/${id}`),
+  hookAdd: (id, b) => req('POST', `/api/hooks/channels/${id}`, b),
+  hookChange: (id, hook, b) => req('PATCH', `/api/hooks/channels/${id}/${hook}`, b),
+  hookAddress: (id, hook) => req('POST', `/api/hooks/channels/${id}/${hook}/address`),
+  hookRemove: (id, hook) => req('DELETE', `/api/hooks/channels/${id}/${hook}`),
   plannerCreate: (id, card) => req('POST', `/api/planner/channels/${id}/cards`, card),
   // Upload an attachment; the server stores it in SynergyDrive and returns
   // { id, name, size, url }. Uses FormData so the browser sets the multipart
