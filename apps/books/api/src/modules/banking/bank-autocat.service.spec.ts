@@ -86,8 +86,8 @@ describe('past choices', () => {
 });
 
 describe('home bills', () => {
-  const DUKE = 'CHECKCARD  1019 SPI*DUKE-ENERGY   XXXXX79898   NC XXXXX8462';
-  const homeOffice = { officeSqFt: 400, homeSqFt: 1500, ownerAccountId: '3200', bills: [{ name: 'Duke Energy', accountId: '6300' }] };
+  const POWER = 'CHECKCARD  0604 SPI*LAKESIDE-ELECTRIC   XXXXX55501   NC XXXXX1234';
+  const homeOffice = { officeSqFt: 350, homeSqFt: 1800, ownerAccountId: '3200', bills: [{ name: 'Lakeside Electric', accountId: '6300' }] };
   const chart = [account('6300', 'Utilities'), account('3200', "Owner's Draws", 'EQUITY')];
 
   type Saved = { categoryAccountId: string | null; metadata: { split?: { parts: { accountId: string; cents: number }[] }; suggestion: { why?: string } } };
@@ -106,28 +106,28 @@ describe('home bills', () => {
     };
     return { saved, service: new BankAutoCategorizeService(prisma as unknown as PrismaService) };
   }
-  const paid = (id: string) => line(id, DUKE, 'DEBIT', { status: 'CLEARED', categoryAccountId: '6300', matchMethod: null });
+  const paid = (id: string) => line(id, POWER, 'DEBIT', { status: 'CLEARED', categoryAccountId: '6300', matchMethod: null });
 
   it('get the split suggested over earlier whole picks, in a run and after a new pick', async () => {
     for (const go of ['run', 'relearn'] as const) {
-      const { saved, service } = books([line('d', DUKE, 'DEBIT', { amount: 250 })], { homeOffice }, [paid('1'), paid('2'), paid('3')]);
+      const { saved, service } = books([line('d', POWER, 'DEBIT', { amount: 210 })], { homeOffice }, [paid('1'), paid('2'), paid('3')]);
       if (go === 'run') await service.run('org');
-      else await service.relearn('org', ['DUKE-ENERGY']);
-      if (go === 'run') expect(saved.d.metadata.split?.parts).toEqual([{ accountId: '6300', cents: 6667 }, { accountId: '3200', cents: 18333 }]);
+      else await service.relearn('org', ['LAKESIDE-ELECTRIC']);
+      if (go === 'run') expect(saved.d.metadata.split?.parts).toEqual([{ accountId: '6300', cents: 4083 }, { accountId: '3200', cents: 16917 }]);
       else expect(saved.d).toBeUndefined();
     }
   });
 
   it('stay out of the groups that add whole lines', async () => {
-    const lines = [line('d', DUKE, 'DEBIT', { amount: 250 })];
+    const lines = [line('d', POWER, 'DEBIT', { amount: 210 })];
     const done = [paid('1'), paid('2'), paid('3')];
     expect((await books(lines, null, done).service.groups('org', new Set())).groups).toHaveLength(1);
     expect((await books(lines, { homeOffice }, done).service.groups('org', new Set())).groups).toHaveLength(0);
   });
 
   it('go back to a whole line when the share is taken off', async () => {
-    const split = { parts: [{ cents: 6667, accountId: '6300' }, { cents: 18333, accountId: '3200' }], homeOffice: { homeSqFt: 1500, officeSqFt: 400 } };
-    const before = line('d', DUKE, 'DEBIT', { amount: 250, categoryAccountId: '6300', category: 'Utilities', merchantName: 'DUKE-ENERGY', metadata: { split, suggestion: { by: 'you', sure: 'high', why: 'home-office' } } });
+    const split = { parts: [{ cents: 4083, accountId: '6300' }, { cents: 16917, accountId: '3200' }], homeOffice: { homeSqFt: 1800, officeSqFt: 350 } };
+    const before = line('d', POWER, 'DEBIT', { amount: 210, categoryAccountId: '6300', category: 'Utilities', merchantName: 'LAKESIDE-ELECTRIC', metadata: { split, suggestion: { by: 'you', sure: 'high', why: 'home-office' } } });
     const { saved, service } = books([before], null, [paid('1')]);
     await service.run('org');
     expect(saved.d.categoryAccountId).toBe('6300');
@@ -135,7 +135,7 @@ describe('home bills', () => {
   });
 
   it('wait for a person when one of the accounts is closed', async () => {
-    const { saved, service } = books([line('d', DUKE, 'DEBIT', { amount: 250 })], { homeOffice }, [paid('1')], [chart[0]]);
+    const { saved, service } = books([line('d', POWER, 'DEBIT', { amount: 210 })], { homeOffice }, [paid('1')], [chart[0]]);
     await service.run('org');
     expect(saved.d.categoryAccountId).toBeNull();
     expect(saved.d.metadata.suggestion.why).toBe('home-setup');

@@ -14,7 +14,7 @@ const receipt = (over: Partial<InboxReceipt>): InboxReceipt => ({
   vendor: 'Acme Hosting',
   sender: 'billing@acme.example',
   subject: 'Your receipt',
-  docNumber: '2004-3504',
+  docNumber: '1234-5678',
   docDate: '2026-12-10T00:00:00.000Z',
   amount: '19.9900',
   currency: 'USD',

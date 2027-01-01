@@ -11,15 +11,15 @@ const accounts = [
   { id: 'util', accountNumber: '6300', name: 'Utilities', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
   { id: 'office', accountNumber: '6400', name: 'Office Supplies', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
 ];
-const line = { transactionDate: '2026-12-28T00:00:00.000Z', transactionType: 'DEBIT', amount: '250.0000', status: 'UNMATCHED', categoryAccountId: null };
-const share = { officeSqFt: 400, homeSqFt: 1500 };
-const office = { ...share, ownerAccountId: 'draws', bills: [{ name: 'Duke Energy', accountId: 'util', seen: 3 }] };
-const duke = {
+const line = { transactionDate: '2026-12-28T00:00:00.000Z', transactionType: 'DEBIT', amount: '210.0000', status: 'UNMATCHED', categoryAccountId: null };
+const share = { officeSqFt: 350, homeSqFt: 1800 };
+const office = { ...share, ownerAccountId: 'draws', bills: [{ name: 'Lakeside Electric', accountId: 'util', seen: 3 }] };
+const bill = {
   ...line,
   id: 'd1',
-  description: 'DUKE ENERGY',
+  description: 'LAKESIDE ELECTRIC',
   categoryAccountId: 'util',
-  metadata: { suggestion: { by: 'you', sure: 'high', why: 'home-office' }, split: { parts: homeParts(25000, 'util', office), homeOffice: share } },
+  metadata: { suggestion: { by: 'you', sure: 'high', why: 'home-office' }, split: { parts: homeParts(21000, 'util', office), homeOffice: share } },
 };
 
 type Call = { path: string; method: string; body: any };
@@ -57,26 +57,26 @@ afterEach(() => {
 
 describe('splitting a bank line', () => {
   it('shows the suggested home share and adds exactly what is shown', async () => {
-    serve([duke]);
+    serve([bill]);
     renderWithProviders(<BankFeedReview />);
-    expect(await screen.findByText('Home bill, split by your office share: 400 of 1,500 sq ft, 26.67%')).toBeInTheDocument();
+    expect(await screen.findByText('Home bill, split by your office share: 350 of 1,800 sq ft, 19.44%')).toBeInTheDocument();
     expect(await screen.findByText('6300 Utilities')).toBeInTheDocument();
-    expect(screen.getByText('$66.67')).toBeInTheDocument();
-    expect(screen.getByText('$183.33')).toBeInTheDocument();
+    expect(screen.getByText('$40.83')).toBeInTheDocument();
+    expect(screen.getByText('$169.17')).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
     fireEvent.click(await screen.findByRole('button', { name: 'Select 1 sure' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected' }));
     await waitFor(() =>
-      expect(sent('POST', `${B}/confirm`)).toEqual({ lines: [{ id: 'd1', accountId: 'util', parts: [{ accountId: 'util', amount: 66.67 }, { accountId: 'draws', amount: 183.33 }] }] }),
+      expect(sent('POST', `${B}/confirm`)).toEqual({ lines: [{ id: 'd1', accountId: 'util', parts: [{ accountId: 'util', amount: 40.83 }, { accountId: 'draws', amount: 169.17 }] }] }),
     );
   });
 
   it('can put the whole line under one account instead', async () => {
-    serve([duke]);
+    serve([bill]);
     renderWithProviders(<BankFeedReview />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Use one account for DUKE ENERGY' }));
-    await waitFor(() => expect(screen.getByLabelText('Category for DUKE ENERGY')).toHaveValue('util'));
-    fireEvent.click(within(screen.getByLabelText('Category for DUKE ENERGY').closest('tr')!).getByRole('button', { name: 'Add' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use one account for LAKESIDE ELECTRIC' }));
+    await waitFor(() => expect(screen.getByLabelText('Category for LAKESIDE ELECTRIC')).toHaveValue('util'));
+    fireEvent.click(within(screen.getByLabelText('Category for LAKESIDE ELECTRIC').closest('tr')!).getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(sent('POST', `${B}/d1/categorize`)).toEqual({ accountId: 'util', whole: true }));
   });
 
@@ -88,7 +88,7 @@ describe('splitting a bank line', () => {
     const save = form.getByRole('button', { name: 'Use this split' });
     await waitFor(() => expect(form.getAllByText('6400 Office Supplies').length).toBeGreaterThan(0));
     fireEvent.change(form.getByLabelText('Account for part 1'), { target: { value: 'office' } });
-    fireEvent.change(form.getByLabelText('Amount for part 1'), { target: { value: '200.10' } });
+    fireEvent.change(form.getByLabelText('Amount for part 1'), { target: { value: '160.10' } });
     fireEvent.change(form.getByLabelText('Account for part 2'), { target: { value: 'office' } });
     expect(form.getByRole('status')).toHaveTextContent('Use each account once');
     fireEvent.change(form.getByLabelText('Account for part 2'), { target: { value: 'draws' } });
@@ -100,7 +100,7 @@ describe('splitting a bank line', () => {
     fireEvent.click(save);
     fireEvent.click(within((await screen.findByText('OFFICE DEPOT')).closest('tr')!).getByRole('button', { name: 'Add' }));
     await waitFor(() =>
-      expect(sent('POST', `${B}/m1/categorize`)).toEqual({ accountId: 'office', parts: [{ accountId: 'office', amount: 200.1 }, { accountId: 'draws', amount: 49.9, note: 'school desk' }] }),
+      expect(sent('POST', `${B}/m1/categorize`)).toEqual({ accountId: 'office', parts: [{ accountId: 'office', amount: 160.1 }, { accountId: 'draws', amount: 49.9, note: 'school desk' }] }),
     );
   });
 
@@ -109,8 +109,8 @@ describe('splitting a bank line', () => {
     renderWithProviders(<BankFeedReview />);
     fireEvent.click(await screen.findByRole('button', { name: 'Split CITY WATER WORKS' }));
     const form = within(screen.getByRole('dialog', { name: 'Split this line' }));
-    fireEvent.click(await form.findByRole('button', { name: 'Use my home share, 26.67%' }));
-    expect(form.getByLabelText('Amount for part 2')).toHaveValue(183.33);
+    fireEvent.click(await form.findByRole('button', { name: 'Use my home share, 19.44%' }));
+    expect(form.getByLabelText('Amount for part 2')).toHaveValue(169.17);
     fireEvent.click(form.getByLabelText('Suggest this for every bill from this company'));
     fireEvent.click(form.getByRole('button', { name: 'Use this split' }));
     await waitFor(() => expect(sent('POST', `${B}/home-office/bills`)).toEqual({ lineId: 'w1', accountId: 'util' }));
@@ -125,17 +125,17 @@ describe('the home office share', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Set up the home office share' }));
     const form = within(screen.getByRole('dialog', { name: 'Home office share' }));
     await waitFor(() => expect(form.getByLabelText('Account for your part')).toHaveValue('draws'));
-    fireEvent.change(form.getByLabelText('Office square feet'), { target: { value: '1500' } });
-    fireEvent.change(form.getByLabelText('Home square feet'), { target: { value: '400' } });
+    fireEvent.change(form.getByLabelText('Office square feet'), { target: { value: '1800' } });
+    fireEvent.change(form.getByLabelText('Home square feet'), { target: { value: '350' } });
     expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
-    fireEvent.change(form.getByLabelText('Office square feet'), { target: { value: '400' } });
-    fireEvent.change(form.getByLabelText('Home square feet'), { target: { value: '1500' } });
-    expect(form.getByText("The company's share is 400 of 1,500 sq ft, 26.67%")).toBeInTheDocument();
+    fireEvent.change(form.getByLabelText('Office square feet'), { target: { value: '350' } });
+    fireEvent.change(form.getByLabelText('Home square feet'), { target: { value: '1800' } });
+    expect(form.getByText("The company's share is 350 of 1,800 sq ft, 19.44%")).toBeInTheDocument();
     fireEvent.click(form.getByRole('button', { name: 'Add a bill' }));
     expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
-    fireEvent.change(form.getByLabelText('Home bill 1'), { target: { value: 'Duke Energy' } });
+    fireEvent.change(form.getByLabelText('Home bill 1'), { target: { value: 'Lakeside Electric' } });
     fireEvent.change(form.getByLabelText('Account for home bill 1'), { target: { value: 'util' } });
     fireEvent.click(form.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(sent('PUT', `${B}/home-office`)).toEqual({ ...share, ownerAccountId: 'draws', bills: [{ name: 'Duke Energy', accountId: 'util' }] }));
+    await waitFor(() => expect(sent('PUT', `${B}/home-office`)).toEqual({ ...share, ownerAccountId: 'draws', bills: [{ name: 'Lakeside Electric', accountId: 'util' }] }));
   });
 });

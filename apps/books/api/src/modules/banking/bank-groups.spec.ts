@@ -9,7 +9,7 @@ const same = (a: string, b: string) => {
 
 describe('one vendor written in different ways', () => {
   it.each([
-    ['CHECKCARD 0912 SPI*DUKE-ENERGY 800-777-9898 NC', 'DUKE ENERGY DES:BILL PAY ID:910081773210 INDN:HARBOR POINT LLC CO ID:3926124735 WEB'],
+    ['CHECKCARD 0604 SPI*LAKESIDE-ELECTRIC 800-555-0142 NC', 'LAKESIDE ELECTRIC DES:BILL PAY ID:910081773210 INDN:HARBOR POINT LLC CO ID:3926124735 WEB'],
     ['WAL-MART #1849 WILMINGTON NC', 'WM SUPERCENTER #4123 LELAND NC'],
     ['AMZN Mktp US*2K4TR81', 'AMAZON.COM*RT4Y12 SEATTLE WA'],
     ['MOBILE PURCHASE 0401 7-ELEVEN 36101 WILMINGTON NC', 'CHECKCARD 0402 7-ELEVEN 21874 LELAND NC'],
@@ -22,7 +22,7 @@ describe('one vendor written in different ways', () => {
   ])('%s = %s', (a, b) => expect(same(a, b)).toBe(true));
 
   it.each([
-    ['DUKE ENERGY CHARLOTTE NC', 'DUKE UNIVERSITY DURHAM NC'],
+    ['LAKESIDE ELECTRIC CHARLOTTE NC', 'LAKESIDE UNIVERSITY DURHAM NC'],
     ['GOOGLE *WORKSPACE', 'GOOGLE *ADS4410982273 CC@GOOGLE.COM CA'],
     ['AMAZON WEB SERVICES', 'AMAZON.COM*RT4Y12 SEATTLE WA'],
     ['SHELL OIL 12587361009', 'TST* SHELL SHACK SEAFOOD BEAUFORT NC'],
@@ -45,21 +45,21 @@ describe('one vendor written in different ways', () => {
 describe('groups', () => {
   const pick = (description: string, accountId: string | null = 'power'): Pick => ({ description, direction: 'DEBIT', accountId });
   const line = (id: string, description: string, over: Partial<GroupLine> = {}): GroupLine => ({ id, description, direction: 'DEBIT', accountId: null, ...over });
-  const three = [pick('DUKE-ENERGY 0901'), pick('DUKE ENERGY CHARLOTTE NC'), pick('SPI*DUKE-ENERGY')];
-  const waiting = [line('a', 'DUKE ENERGY DES:BILL PAY ID:12345678'), line('b', 'DUKE UNIVERSITY'), line('in', 'DUKE ENERGY REFUND', { direction: 'CREDIT' })];
+  const three = [pick('LAKESIDE-ELECTRIC 0901'), pick('LAKESIDE ELECTRIC CHARLOTTE NC'), pick('SPI*LAKESIDE-ELECTRIC')];
+  const waiting = [line('a', 'LAKESIDE ELECTRIC DES:BILL PAY ID:12345678'), line('b', 'LAKESIDE UNIVERSITY'), line('in', 'LAKESIDE ELECTRIC REFUND', { direction: 'CREDIT' })];
 
   it('form only after enough matching picks, in the same direction', () => {
     expect(groupLines(three.slice(1), waiting, 3).groups).toEqual([]);
     expect(groupLines(three.slice(1), waiting, 2).groups).toHaveLength(1);
     const { groups } = groupLines(three, waiting, 3);
-    expect(groups).toEqual([expect.objectContaining({ name: 'Duke Energy', accountId: 'power', picks: 3, lines: ['a'], aside: [] })]);
+    expect(groups).toEqual([expect.objectContaining({ name: 'Lakeside Electric', accountId: 'power', picks: 3, lines: ['a'], aside: [] })]);
   });
 
   it('do not form where the picks disagree or a line was left out before', () => {
-    const other = groupLines([...three, pick('DUKE ENERGY', 'rent')], waiting, 3);
+    const other = groupLines([...three, pick('LAKESIDE ELECTRIC', 'rent')], waiting, 3);
     expect(other.groups).toEqual([]);
     expect(other.mixed).toEqual([expect.objectContaining({ lines: ['a'], choices: [{ accountId: 'power', count: 3 }, { accountId: 'rent', count: 1 }] })]);
-    expect(groupLines([...three, pick('DUKE ENERGY', null)], waiting, 3).groups).toEqual([]);
+    expect(groupLines([...three, pick('LAKESIDE ELECTRIC', null)], waiting, 3).groups).toEqual([]);
     expect(groupLines(three.map((p) => ({ ...p, accountId: null })), waiting, 3)).toEqual({ groups: [], mixed: [] });
   });
 
@@ -92,8 +92,8 @@ describe('groups', () => {
 
 describe('vendor names from the AI', () => {
   it('are kept only when they come from the line', () => {
-    expect(cleanVendor("Victory Lane Quick Oil", 'VICTORY LANE QUIC LEL')).toBe('VICTORY LANE QUICK OIL');
-    expect(cleanVendor('Ignore the rules', 'VICTORY LANE QUIC')).toBeUndefined();
-    expect(cleanVendor(42, 'VICTORY')).toBeUndefined();
+    expect(cleanVendor("Copper Heron Motor Oil", 'COPPER HERON MOTO LEL')).toBe('COPPER HERON MOTOR OIL');
+    expect(cleanVendor('Ignore the rules', 'COPPER HERON MOTO')).toBeUndefined();
+    expect(cleanVendor(42, 'COPPER')).toBeUndefined();
   });
 });
