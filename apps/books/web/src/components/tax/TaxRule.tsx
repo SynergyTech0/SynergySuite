@@ -15,7 +15,7 @@ type Props = {
 export function TaxRule({ accountIds = [], ruleKeys, subject, receipt, bankLineId, journalId }: Props) {
   const { data } = useTaxLibrary();
   const [open, setOpen] = useState(false);
-  if (!data || data.status === 'off') return null;
+  if (!data?.rules || data.status === 'off') return null;
   const known = new Set(data.rules.map((r) => r.key));
   const keys = ruleKeys ? ruleKeys.filter((k) => known.has(k)) : [...new Set(accountIds.flatMap((id) => (id && data.accounts?.[id]) || []))];
   if (keys.length === 0) return null;
