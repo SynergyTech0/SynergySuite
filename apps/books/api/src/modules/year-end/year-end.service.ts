@@ -192,11 +192,15 @@ export class YearEndService {
     ]);
     const today = day(new Date());
     const later = today > `${year}-12-31` ? await this.bankRows(org, `${year + 1}-01-01`, `${year + 1}-12-31`) : [];
-    return { rules, chart, rows, later, answers, settings, company: company.name, statements, report, f1120, payees, filings, reads, settled: new Set(answers.get(`review:${year}`)?.keys()) };
+    const withReceipt = rows.filter((r) => r.matchedJournalId && r.inboxReceipts.length && !readSplit(r.metadata)).map((r) => r.matchedJournalId!);
+    const sizes = withReceipt.length ? await this.prisma.journalLine.groupBy({ by: ['journalId'], where: { journalId: { in: withReceipt } }, _count: { _all: true } }) : [];
+    const splitByHand = new Set(sizes.filter((s) => s._count._all > 2).map((s) => s.journalId));
+    return { rules, chart, rows, splitByHand, later, answers, settings, company: company.name, statements, report, f1120, payees, filings, reads, settled: new Set(answers.get(`review:${year}`)?.keys()) };
   }
 
   private receiptPlan(g: Awaited<ReturnType<YearEndService['gather']>>, row: BankRow): { parts: ReceiptPart[]; problem: string | null; changes: boolean; before: number; after: number } | null {
     if (row.transactionType !== 'DEBIT' || row.inboxReceipts.length !== 1) return null;
+    if (row.matchedJournalId && g.splitByHand.has(row.matchedJournalId)) return null;
     const stored = g.reads.get(row.inboxReceipts[0].id);
     if (!stored) return null;
     const split = readSplit(row.metadata);
