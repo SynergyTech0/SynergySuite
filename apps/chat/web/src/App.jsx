@@ -179,14 +179,14 @@ function PlannerCard({ id }) {
   }, [id]);
   if (!card) return null;
   const due = card.dueDate && new Date(card.dueDate);
-  const late = due && !card.done && due < new Date();
+  const late = due && !card.done && due.getTime() + 86400000 <= Date.now();
   return (
     <a className="planner-card" href={card.url} target="_blank" rel="noopener noreferrer">
       <span className="planner-card-top">{card.key && <span>{card.key}</span>}<span>{card.board}</span></span>
       <span className={`planner-card-title ${card.done ? 'done' : ''}`}>{card.title}</span>
       <span className="planner-card-facts">
         <span className={`planner-list ${card.done ? 'done' : ''}`}>{card.list || (card.done ? 'Done' : 'Open')}</span>
-        {due && <span className={late ? 'late' : ''}>Due {due.toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>}
+        {due && <span className={late ? 'late' : ''}>Due {due.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })}</span>}
         {card.members.length > 0 && <span>{card.members.join(', ')}</span>}
       </span>
     </a>

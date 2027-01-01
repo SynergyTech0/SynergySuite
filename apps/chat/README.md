@@ -43,6 +43,20 @@ The Groups app owns Microsoft 365-style teams and pushes each one here as a work
 - `POST /api/svc/teams/:source/messages` `{ channelKey, email, body }` posts as that channel member.
 - `DELETE /api/svc/teams/:source` removes everyone from the workspace; messages stay.
 
+## Planner boards in channels
+
+`server/planner.js` connects Planner boards to channels (channel menu, "Planner boards"). Chat
+calls Planner as the signed-in person, with the gateway headers and `PROXY_SHARED_SECRET`, so
+Planner's own board access applies.
+
+- Updates on a connected board are posted by the Planner app user. Everyone in the channel sees them.
+- A reply in a card's thread becomes a comment on that card by the person who wrote it.
+- "Create a Planner card" on a message, or `/task <title>`, makes a card that links back to Chat.
+- Updates stop, with a notice, when the person who connected the board leaves the channel or loses access to it.
+
+`PLANNER_INTERNAL_URL` (default `http://planner:3600`, or `http://localhost:3600` outside production)
+and `PLANNER_POLL_MS` (default 5000) are optional.
+
 ## Production
 
 Deployed with the rest of the suite; see `deploy/README.md` at the repository root.
