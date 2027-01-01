@@ -75,7 +75,7 @@ export class TaxAiService {
       throw new ServiceUnavailableException('The tax library can\'t be reached right now. Try again in a few minutes.');
     }
     if (hits.length === 0) return { answer: 'I found nothing in the tax library that answers this. Try other words, or ask your accountant.', citations: [] };
-    return settle(await this.callModel(LIBRARY_SYSTEM, libraryPrompt(task, hits)), hits);
+    return settle(await this.callModel(LIBRARY_SYSTEM, libraryPrompt(task, hits), 3000), hits);
   }
 
   /** Free-form tax question grounded in the IRC. */

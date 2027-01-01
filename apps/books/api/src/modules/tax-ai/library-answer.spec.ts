@@ -45,4 +45,11 @@ describe('answers from the library', () => {
     await expect(down.ask('meals?')).rejects.toThrow(/can't be reached right now/);
     expect(chat).not.toHaveBeenCalled();
   });
+
+  it('shows plain text and leaves room for a full answer', async () => {
+    jest.mocked(chat).mockResolvedValue('## Meals\n**Short answer:** half [1].\n* Keep the receipt, 2 * 3 [1].');
+    const out = await service(jest.fn(async () => [hit('A')])).ask('meals?');
+    expect(out.answer).toBe('Meals\nShort answer: half [1].\n- Keep the receipt, 2 * 3 [1].');
+    expect(jest.mocked(chat).mock.calls.at(-1)?.[0].maxTokens).toBe(3000);
+  });
 });
