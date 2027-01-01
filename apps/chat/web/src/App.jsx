@@ -255,6 +255,212 @@ function PlannerCard({ id, message }) {
   );
 }
 
+// ---------- Apps in channels ----------
+const ITEM_CHANGED = 'app-item-changed';
+const APP_CARDS = { desk: false, crm: true };
+const SUITE_APPS = ['Planner', 'Desk', 'CRM', 'Calendar', 'Status'];
+
+function AppItemCard({ message }) {
+  const { app, key } = message.app_item;
+  const [open, setOpen] = useState(!APP_CARDS[app]);
+  const [item, setItem] = useState(null);
+  const [pick, setPick] = useState('');
+  const [draft, setDraft] = useState('');
+  const [email, setEmail] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const box = useRef(null);
+  const id = Number(message.id);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    const load = () => api.appItem(id).then(v => { if (live) setItem(v); }, e => { if (live && APP_CARDS[app]) setProblem(e.message); });
+    const onChange = e => { if (e.detail === key) load(); };
+    load();
+    window.addEventListener(ITEM_CHANGED, onChange);
+    return () => { live = false; window.removeEventListener(ITEM_CHANGED, onChange); };
+  }, [id, open, key, app]);
+  useEffect(() => { if (box.current) keepAtEnd({ target: box.current }); }, [item, pick, problem]);
+
+  const run = async fn => {
+    setBusy(true); setProblem('');
+    try {
+      const next = await fn();
+      setItem(next); setPick('');
+      if (next.warning) setProblem(next.warning);
+      return true;
+    } catch (e) { setProblem(e.message); return false; } finally { setBusy(false); }
+  };
+  const toggle = name => { setProblem(''); setPick(p => p === name ? '' : name); };
+  const send = async () => {
+    if (await run(() => api.appItemReply(id, draft, email))) { setDraft(''); setEmail(false); }
+  };
+
+  if (!item) {
+    if (!APP_CARDS[app]) return null;
+    return (
+      <div className="app-details">
+        {!open && <button type="button" className="planner-go" onClick={() => setOpen(true)}>Show details</button>}
+        {open && !problem && <span className="planner-card-note">Loading…</span>}
+        {problem && <p className="planner-problem" role="alert">{problem}</p>}
+      </div>
+    );
+  }
+  const action = item.actions.find(a => a.id === pick);
+  return (
+    <div ref={box} className="planner-card" role="group" aria-label={item.title}>
+      <a className="planner-card-link" href={item.url} target="_blank" rel="noopener noreferrer">
+        <span className="planner-card-top">{item.top.map(t => <span key={t}>{t}</span>)}</span>
+        <span className="planner-card-title">{item.title}</span>
+        <span className="planner-card-facts">
+          {item.state && <span className={`planner-list ${item.tone === 'good' ? 'done' : item.tone === 'bad' ? 'bad' : ''}`}>{item.state}</span>}
+          {item.facts.map((f, i) => <span key={i}>{f}</span>)}
+        </span>
+      </a>
+      {(item.reply || item.actions.length > 0) && (
+        <div className="planner-card-actions">
+          {item.reply && <button type="button" disabled={busy} aria-expanded={pick === 'reply'} onClick={() => toggle('reply')}>Reply</button>}
+          {item.actions.map(a => <button key={a.id} type="button" disabled={busy} aria-expanded={pick === a.id} onClick={() => toggle(a.id)}>{a.label}</button>)}
+        </div>
+      )}
+      {action && (
+        <label className="planner-card-pick">{action.pick}
+          <select autoFocus disabled={busy} value={action.value} onChange={e => { const { value } = e.target; run(() => api.appItemChange(id, action.id, value)); }}>
+            {!action.options.some(o => o.value === action.value) && <option value={action.value}>{action.value}</option>}
+            {action.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+      )}
+      {pick === 'reply' && item.reply && (
+        <div className="app-reply">
+          <div className="app-reply-to" role="radiogroup" aria-label="Who sees this">
+            <label><input type="radio" name={`to-${id}`} checked={!email} onChange={() => setEmail(false)} /> Staff note</label>
+            <label><input type="radio" name={`to-${id}`} checked={email} onChange={() => setEmail(true)} /> Email {item.reply.to}</label>
+          </div>
+          <textarea autoFocus rows={3} value={draft} disabled={busy} onChange={e => setDraft(e.target.value)}
+            aria-label={email ? `Email to ${item.reply.to}` : 'Staff note'}
+            placeholder={email ? `Write to ${item.reply.to}` : 'Only staff see this on the ticket'} />
+          <button type="button" className="planner-go" disabled={busy || !draft.trim()} onClick={send}>{email ? 'Send email' : 'Add note'}</button>
+        </div>
+      )}
+      {problem && <p className="planner-problem" role="alert">{problem}</p>}
+    </div>
+  );
+}
+
+function AppLink({ app, link, busy, onSave, onRemove }) {
+  const change = (events, options = link.options) => onSave({ target: link.target, events, options });
+  return (
+    <fieldset className="planner-link" disabled={busy}>
+      <div className="planner-link-head">
+        <b>{app.name}{link.targetName ? `: ${link.targetName}` : ''}</b>
+        <button type="button" onClick={onRemove}>Remove</button>
+      </div>
+      {link.paused ? (
+        <div className="planner-paused">Updates have stopped.
+          <button type="button" onClick={() => change(link.events)}>Add again</button></div>
+      ) : (
+        <div className="planner-events">
+          {app.events.map(ev => (
+            <label key={ev.id}>
+              <input type="checkbox" checked={link.events.includes(ev.id)}
+                onChange={e => change(e.target.checked ? [...link.events, ev.id] : link.events.filter(x => x !== ev.id))} />
+              {ev.label}
+            </label>
+          ))}
+          {app.id === 'calendar' && link.events.includes('today') && (
+            <label>Morning list at
+              <select value={link.options.hour} onChange={e => change(link.events, { ...link.options, hour: Number(e.target.value) })}>
+                {[5, 6, 7, 8, 9, 10, 11].map(h => <option key={h} value={h}>{h}:00 am</option>)}
+              </select>
+            </label>
+          )}
+          {app.id === 'calendar' && link.events.includes('reminders') && (
+            <label>Remind
+              <select value={link.options.minutes} onChange={e => change(link.events, { ...link.options, minutes: Number(e.target.value) })}>
+                {[5, 10, 15, 30, 60].map(m => <option key={m} value={m}>{m} minutes before</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+function AppsModal({ channel, label, onClose, onPlanner, onHooks }) {
+  const [data, setData] = useState(null);
+  const [calendars, setCalendars] = useState(null);
+  const [pick, setPick] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const id = Number(channel.id);
+
+  const run = async fn => {
+    setBusy(true); setProblem('');
+    try { await fn?.(); setData(await api.channelApps(id)); } catch (e) { setProblem(e.message); }
+    setBusy(false);
+  };
+  useEffect(() => { run(); }, [id]); // eslint-disable-line
+
+  const byId = Object.fromEntries((data?.apps || []).map(a => [a.id, a]));
+  const links = data?.links || [];
+  const open = (data?.apps || []).filter(a => a.targets || !links.some(l => l.app === a.id));
+  const free = (calendars || []).filter(c => !links.some(l => l.app === 'calendar' && l.target === c.id));
+  const add = a => a.targets
+    ? run(async () => { setCalendars(await api.appTargets(a.id)); setPick(''); })
+    : run(() => api.channelAppAdd(id, a.id, {}));
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal planner-modal" role="dialog" aria-modal="true" aria-labelledby="apps-title" onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (e.key === 'Escape') onClose(); }}>
+        <h3 id="apps-title">Apps in #{label}</h3>
+        <p className="modal-sub">An app posts its updates here for everyone in the channel, using what the person who added it can see.</p>
+        {links.map(l => byId[l.app] && (
+          <AppLink key={l.id} app={byId[l.app]} link={l} busy={busy}
+            onSave={b => run(() => api.channelAppAdd(id, l.app, b))} onRemove={() => run(() => api.channelAppRemove(id, l.id))} />
+        ))}
+        {problem && <p className="planner-problem" role="alert">{problem}</p>}
+        {data && <>
+          <h4 className="app-add-title">Add an app</h4>
+          <ul className="app-list">
+            {open.map(a => (
+              <li key={a.id}>
+                <Avatar user={a} size={34} />
+                <span className="app-about"><b>{a.name}</b><span>{a.about}</span></span>
+                {a.targets && calendars ? null : <button type="button" className="planner-go" disabled={busy} aria-label={`Add ${a.name}`} onClick={() => add(a)}>Add</button>}
+                {a.targets && calendars && (free.length > 0 ? (
+                  <span className="planner-add app-target">
+                    <select autoFocus aria-label="Which calendar" value={pick} onChange={e => setPick(e.target.value)}>
+                      <option value="">Choose a calendar</option>
+                      {free.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                    <button type="button" className="planner-go" disabled={!pick || busy}
+                      onClick={() => run(async () => { await api.channelAppAdd(id, a.id, { target: pick }); setPick(''); setCalendars(null); })}>Add</button>
+                    {pick.startsWith('mine:') && <span className="app-warn">Everyone in this channel will see the names, times and places of your meetings.</span>}
+                  </span>
+                ) : <span className="app-warn">Every calendar you can open is already here.</span>)}
+              </li>
+            ))}
+            <li>
+              <Avatar user={{ name: 'Planner', color: '#0f766e' }} size={34} />
+              <span className="app-about"><b>Planner</b><span>Updates from a board’s cards.</span></span>
+              <button type="button" className="planner-go" aria-label="Choose Planner boards" onClick={onPlanner}>Boards</button>
+            </li>
+            <li>
+              <Avatar user={{ name: 'Webhook', color: '#57534e' }} size={34} />
+              <span className="app-about"><b>Agent or webhook</b><span>Anything else that can post to a web address.</span></span>
+              <button type="button" className="planner-go" aria-label="Agents and webhooks" onClick={onHooks}>Set up</button>
+            </li>
+          </ul>
+        </>}
+        <div className="modal-actions"><button onClick={onClose}>Done</button></div>
+      </div>
+    </div>
+  );
+}
+
 // ---------- Files in Drive ----------
 const FILE_MESSAGE = /^📎 \[([^\]]*)\]\((\S+?)\)/u;
 const FILE_KINDS = [['image', /\.(png|jpe?g|gif|webp|avif|bmp)$/i], ['video', /\.(mp4|m4v|webm|ogv)$/i], ['audio', /\.(mp3|wav|ogg|oga|m4a|flac)$/i]];
@@ -622,7 +828,7 @@ export default function App() {
   meRef.current = me;
   activeWsRef.current = activeWs;
 
-  const mentionable = id => [...users, ...apps.filter(a => a.channel_id == null ? a.name === 'Planner' : Number(a.channel_id) === Number(id))];
+  const mentionable = id => [...users, ...apps.filter(a => a.channel_id == null ? SUITE_APPS.includes(a.name) : Number(a.channel_id) === Number(id))];
   const usersById = useMemo(() => Object.fromEntries([...apps, ...users].map(u => [u.id, u])), [apps, users]);
   const knownRef = useRef(usersById);
   useEffect(() => { knownRef.current = usersById; }, [usersById]);
@@ -725,6 +931,9 @@ export default function App() {
         setThread(prev => prev && { ...prev, replies: prev.replies.filter(x => Number(x.id) !== Number(ev.messageId)) });
         break;
       }
+      case 'app.item':
+        window.dispatchEvent(new CustomEvent(ITEM_CHANGED, { detail: ev.item }));
+        break;
       case 'planner.card':
         window.dispatchEvent(new CustomEvent(CARD_CHANGED, { detail: ev.cardId }));
         break;
@@ -1203,6 +1412,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
   const [showMenu, setShowMenu] = useState(false);
   const [showPlanner, setShowPlanner] = useState(false);
   const [showHooks, setShowHooks] = useState(false);
+  const [showApps, setShowApps] = useState(false);
   const [tab, setTab] = useState('messages');
   const [files, setFiles] = useState(null);
   const chId = Number(channel.id);
@@ -1300,6 +1510,8 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
             <div className="invite-pop chan-menu" role="menu" aria-label={`${label} options`}>
               <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setTab('files'); }}>
                 <Icon name="files" size={15} /> Files in this {isDm ? 'conversation' : 'channel'}</button>
+              {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowApps(true); }}>
+                <Icon name="plus" size={15} /> Add an app</button>}
               {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowPlanner(true); }}>
                 <Icon name="planner" size={15} /> Planner boards</button>}
               {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowHooks(true); }}>
@@ -1408,6 +1620,8 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
         )}
         <MessageList messages={messages} me={me} users={mentionable} usersById={usersById} onOpenThread={onOpenThread} onCreateCard={onCreateCard} flashError={flashError} />
       </div>
+      {showApps && <AppsModal channel={channel} label={label} onClose={() => setShowApps(false)}
+        onPlanner={() => { setShowApps(false); setShowPlanner(true); }} onHooks={() => { setShowApps(false); setShowHooks(true); }} />}
       {showHooks && <HooksModal channel={channel} label={label} onClose={() => setShowHooks(false)} />}
       {showPlanner && <PlannerBoardsModal channel={channel} label={label} onClose={() => setShowPlanner(false)} />}
 
@@ -1494,6 +1708,7 @@ function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCar
             {editing !== m.id && fileIn(m.body) && <FileEmbed channelId={m.channel_id} file={fileIn(m.body)} />}
             {editing !== m.id && loopComponentsIn(m.body).map(id => <LoopEmbed key={id} id={id} />)}
             {editing !== m.id && cardsOn(m).filter(id => !inThread || lastWith.get(id) === m.id).map(id => <PlannerCard key={id} id={id} message={m} />)}
+            {editing !== m.id && !m.deleted_at && m.app_item && m.app_item.app in APP_CARDS && <AppItemCard key={m.app_item.key} message={m} />}
             <div className="rx-row">
               {Object.entries(rx).map(([emoji, info]) => (
                 <button key={emoji} className={`rx ${info.mine ? 'mine' : ''}`}

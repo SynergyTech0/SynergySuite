@@ -165,3 +165,28 @@ CREATE TABLE IF NOT EXISTS planner_alerts (
     user_id     BIGINT REFERENCES users(id) ON DELETE CASCADE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Suite apps added to channels ("Add an app"): what each has already told the channel, and which item a post is about.
+CREATE TABLE IF NOT EXISTS app_links (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    app         TEXT NOT NULL,
+    target      TEXT NOT NULL DEFAULT '',
+    target_name TEXT NOT NULL DEFAULT '',
+    events      TEXT[] NOT NULL,
+    options     JSONB NOT NULL DEFAULT '{}',
+    linked_by   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    subject     TEXT NOT NULL,
+    state       JSONB NOT NULL DEFAULT '{}',
+    since       TIMESTAMPTZ NOT NULL,
+    paused      BOOLEAN NOT NULL DEFAULT false,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (channel_id, app, target)
+);
+CREATE TABLE IF NOT EXISTS app_items (
+    message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    app         TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    item_id     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS app_items_item_idx ON app_items (app, kind, item_id);

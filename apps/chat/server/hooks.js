@@ -228,7 +228,7 @@ router.post('/channels/:id', wrap(async (req, res) => {
   if (name.length < 2) throw fail(400, 'Give it a name of at least two letters.');
   const out = outOptions(b);
   const auth = out.url ? authOf(b.auth) : null;
-  if (/^(channel|here|everyone|planner)$/i.test(name)
+  if (/^(channel|here|everyone|planner|desk|crm|calendar|status)$/i.test(name)
     || (await db.q('SELECT 1 FROM users WHERE lower(name) = lower($1) AND NOT is_app', [name])).rowCount
     || (await db.q('SELECT 1 FROM channel_hooks h JOIN users u ON u.id = h.user_id WHERE h.channel_id = $1 AND lower(u.name) = lower($2)', [ch.id, name])).rowCount) {
     throw fail(409, 'That name is taken. Choose another.');

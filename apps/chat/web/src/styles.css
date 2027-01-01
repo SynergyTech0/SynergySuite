@@ -476,4 +476,22 @@ a.file-embed:focus-visible { outline: 2px solid var(--link); outline-offset: 2px
 .hook-fresh { display: grid; gap: 10px; }
 .hook-fresh p { margin: 0; }
 .planner-link .planner-problem { margin: 8px 0 0; }
+.planner-list.bad { background: #fde3e0; color: #912018; }
+.app-details { margin-top: 6px; }
+.app-reply { display: grid; gap: 8px; padding: 0 12px 12px; justify-items: start; }
+.app-reply-to { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.app-reply-to label { display: flex; align-items: center; gap: 6px; min-height: 28px; overflow-wrap: anywhere; }
+.app-reply textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #868686; border-radius: 6px; background: #fff; color: var(--fg); font: inherit; resize: vertical; }
+.app-reply textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.app-details .planner-go, .app-reply .planner-go { padding: 6px 12px; }
+.app-add-title { margin: 18px 0 4px; font-size: 15px; }
+.app-list { list-style: none; margin: 0; padding: 0; }
+.app-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.app-list li:first-child { border-top: 0; }
+.app-about { flex: 1; min-width: 0; display: grid; font-size: 13.5px; }
+.app-about span { color: var(--muted); }
+.app-target { flex-basis: 100%; flex-wrap: wrap; margin-top: 0; }
+.app-target select { flex: 1; width: auto; }
+.app-warn { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+.planner-events label select { width: auto; margin: 0; padding: 5px 8px; }
 @media (max-width: 480px) { .planner-events, .planner-where { grid-template-columns: 1fr; } }

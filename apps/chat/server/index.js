@@ -9,6 +9,7 @@ const compliance = require('./compliance');
 const teams = require('./teams');
 const planner = require('./planner');
 const plannerBot = require('./planner-bot');
+const suiteApps = require('./apps');
 const hooks = require('./hooks');
 const files = require('./files');
 
@@ -51,6 +52,7 @@ async function main() {
   });
   app.use('/api/planner', plannerBot.router);
   app.use('/api/planner', planner.router);
+  app.use('/api/apps', suiteApps.router);
   app.use('/api/hooks', hooks.router);
   app.use('/api', files.router);
   app.use('/api', api);
@@ -82,6 +84,7 @@ async function main() {
   compliance.startRetentionSweep();
   planner.start();
   plannerBot.start();
+  suiteApps.start();
   files.start();
 }
 
