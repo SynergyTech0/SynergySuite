@@ -8,6 +8,7 @@ const hub = require('./ws');
 const compliance = require('./compliance');
 const teams = require('./teams');
 const planner = require('./planner');
+const plannerBot = require('./planner-bot');
 const hooks = require('./hooks');
 const files = require('./files');
 
@@ -48,6 +49,7 @@ async function main() {
       next();
     } catch (e) { next(e); }
   });
+  app.use('/api/planner', plannerBot.router);
   app.use('/api/planner', planner.router);
   app.use('/api/hooks', hooks.router);
   app.use('/api', files.router);
@@ -79,6 +81,7 @@ async function main() {
   server.listen(PORT, () => console.log(`SynergyChat listening on :${PORT}`));
   compliance.startRetentionSweep();
   planner.start();
+  plannerBot.start();
   files.start();
 }
 

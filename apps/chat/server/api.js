@@ -5,6 +5,7 @@ const compliance = require('./compliance');
 const suiteSearch = require('./search');
 const whiteboard = require('./whiteboard');
 const planner = require('./planner');
+const plannerBot = require('./planner-bot');
 const hooks = require('./hooks');
 const files = require('./files');
 const { SearchInputError } = require('@synergy/search');
@@ -15,7 +16,8 @@ const wrap = fn => (req, res, next) => fn(req, res).catch(next);
 
 const MSG_COLS = `m.id, m.channel_id, m.user_id, m.parent_id, m.body,
   m.created_at, m.edited_at, m.deleted_at,
-  (SELECT json_build_object('boardId', pc.board_id, 'cardId', pc.card_id, 'key', pc.card_key, 'created', pc.created)
+  (SELECT json_build_object('boardId', pc.board_id, 'cardId', pc.card_id, 'key', pc.card_key, 'created', pc.created,
+      'reply', EXISTS (SELECT 1 FROM planner_replies pr WHERE pr.message_id = m.id))
      FROM planner_cards pc WHERE pc.message_id = m.id) AS planner`;
 
 async function messageRow(id) {
@@ -264,7 +266,8 @@ router.post('/channels/:id/messages', wrap(async (req, res) => {
      WHERE channel_id = $1 AND user_id = $2`, [chId, req.user.id, msg.id]);
   hub.broadcastChannel(chId, { type: 'message.new', message: msg });
   hooks.dispatch(msg.id);
-  const notice = await planner.syncReply(req.identity, parentId, msg.id, body);
+  const asked = await plannerBot.take(req.identity, req.user, msg);
+  const notice = asked ? null : await planner.syncReply(req.identity, parentId, msg.id, body);
   res.json(notice ? { ...msg, notice } : msg);
 }));
 

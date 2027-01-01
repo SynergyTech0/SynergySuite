@@ -150,3 +150,18 @@ CREATE INDEX IF NOT EXISTS channel_hooks_channel_idx ON channel_hooks (channel_i
 
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS drive_library TEXT;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS drive_synced TEXT;
+
+CREATE TABLE IF NOT EXISTS planner_replies (
+    message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    asks        BOOLEAN NOT NULL
+);
+CREATE TABLE IF NOT EXISTS planner_prefs (
+    user_id     BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    alerts      BOOLEAN NOT NULL
+);
+CREATE TABLE IF NOT EXISTS planner_alerts (
+    key         TEXT PRIMARY KEY,
+    user_id     BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

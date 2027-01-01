@@ -173,6 +173,24 @@ async function freshActivity(who, l) {
   };
 }
 
+const QUIET_MS = 60000;
+const quieted = new Map();
+const quietKey = (channelId, cardId, event) => `${Number(channelId)}|${cardId}|${event}`;
+
+function hush(channelId, cardId, events) {
+  const now = Date.now();
+  for (const [k, until] of quieted) if (until < now) quieted.delete(k);
+  for (const e of events) quieted.set(quietKey(channelId, cardId, e), now + QUIET_MS);
+  return (unused = events) => { for (const e of unused) quieted.delete(quietKey(channelId, cardId, e)); };
+}
+
+function wasHushed(channelId, a) {
+  const k = quietKey(channelId, a.cardId, eventOf(a));
+  const until = quieted.get(k);
+  quieted.delete(k);
+  return !!until && until >= Date.now();
+}
+
 async function postedFromChat(channelId, a) {
   if (a.type === 'comment_added' && a.data?.commentId) {
     return (await db.q(
@@ -213,6 +231,7 @@ async function pollLink(id) {
   const wanted = [];
   for (const a of news.fresh) {
     const event = eventOf(a);
+    if (a.cardId && wasHushed(l.channel_id, a)) continue;
     if (event && l.events.includes(event) && !await postedFromChat(l.channel_id, a)) wanted.push(a);
   }
   const items = coalesce(wanted);
@@ -339,26 +358,49 @@ router.get('/boards/:boardId/lists', wrap(async (req, res) => {
   res.json((snap.lists || []).filter(l => !l.isArchived).map(l => ({ id: String(l.id), title: String(l.title || '') })));
 }));
 
+async function people(who, boardId) {
+  const [peers, members] = await Promise.all([
+    planner(who, 'GET', '/api/users'), planner(who, 'GET', `/api/boards/${uuid(boardId)}/members`),
+  ]);
+  const me = peers.find(p => p.isMe)?.id;
+  const all = new Map(members.map(m => [m.userId, { id: m.userId, name: m.name, isMe: m.userId === me }]));
+  for (const p of peers) if (!p.isMind && !all.has(p.id)) all.set(p.id, { id: p.id, name: p.name, isMe: !!p.isMe });
+  return [...all.values()].filter(p => p.name).sort((a, b) => b.isMe - a.isMe || a.name.localeCompare(b.name));
+}
+
+function sourceNote(ch, root) {
+  const where = `${appUrl('chat')}/?ws=${ch.workspace_id}&channel=${ch.id}&msg=${root.id}`;
+  return `From ${ch.kind === 'dm' ? 'a direct message' : `#${ch.name}`} in Chat: ${where}${root.id === root.thread ? '' : `&thread=${root.thread}`}`;
+}
+
 const previews = new Map();
 async function listTitles(who, boardId) {
   const key = `${who.subject}|${boardId}`;
   const hit = previews.get(key);
   if (hit && hit.until > Date.now()) return hit.value;
   const snap = await planner(who, 'GET', `/api/boards/${boardId}`);
-  const value = { board: String(snap.board?.title || ''), lists: new Map((snap.lists || []).map(l => [String(l.id), String(l.title || '')])) };
+  const value = { board: String(snap.board?.title || ''), names: new Map((snap.cards || []).filter(c => c.assignee).map(c => [c.assigneeId, c.assignee.name])), lists: new Map((snap.lists || []).map(l => [String(l.id), String(l.title || '')])) };
   if (previews.size > 500) previews.clear();
   previews.set(key, { value, until: Date.now() + 30000 });
   return value;
 }
 
-router.get('/cards/:cardId', wrap(async (req, res) => {
-  const c = await planner(req.identity, 'GET', `/api/cards/${uuid(req.params.cardId)}`);
-  const at = await listTitles(req.identity, String(c.boardId));
-  res.json({
+async function cardView(who, cardId) {
+  const c = await planner(who, 'GET', `/api/cards/${uuid(cardId)}`);
+  const at = await listTitles(who, String(c.boardId));
+  if (c.assigneeId && !at.names.has(c.assigneeId)) {
+    for (const p of await people(who, String(c.boardId))) at.names.set(p.id, p.name);
+  }
+  return {
     id: c.id, boardId: c.boardId, key: c.issueKey || null, title: c.title, list: at.lists.get(String(c.listId)) || '', board: at.board,
     done: !!c.isComplete, dueDate: c.dueDate || null, priority: c.priority || null, members: (c.members || []).map(m => m.name),
-    url: cardUrl(c.boardId, c.id),
-  });
+    assignee: c.assigneeId ? { id: c.assigneeId, name: at.names.get(c.assigneeId) || 'Someone' } : null, listId: c.listId,
+    canChange: c.viewer?.role !== 'observer', url: cardUrl(c.boardId, c.id),
+  };
+}
+
+router.get('/cards/:cardId', wrap(async (req, res) => {
+  res.json(await cardView(req.identity, req.params.cardId));
 }));
 
 router.get('/channels/:id', wrap(async (req, res) => {
@@ -418,9 +460,7 @@ router.post('/channels/:id/cards', wrap(async (req, res) => {
     if (!m || Number(m.channel_id) !== Number(ch.id)) return res.status(404).json({ error: 'That message isn’t here any more.' });
     root = { id: Number(m.id), thread: Number(m.parent_id || m.id) };
   }
-  const where = `${appUrl('chat')}/?ws=${ch.workspace_id}&channel=${ch.id}`;
-  const source = root && (root.id === root.thread ? `${where}&msg=${root.id}` : `${where}&msg=${root.id}&thread=${root.thread}`);
-  const description = [String(b.description || '').trim().slice(0, 8000), source && `From ${ch.kind === 'dm' ? 'a direct message' : `#${ch.name}`} in Chat: ${source}`]
+  const description = [String(b.description || '').trim().slice(0, 8000), root && sourceNote(ch, root)]
     .filter(Boolean).join('\n\n');
 
   const out = await onBoard(boardId, async () => {
@@ -441,4 +481,7 @@ router.post('/channels/:id/cards', wrap(async (req, res) => {
 
 router.use((err, req, res, next) => err.status ? res.status(err.status).json({ error: err.message }) : next(err));
 
-module.exports = { router, start, pollAll, syncReply, syncChange, describe, coalesce, plain };
+module.exports = {
+  router, start, pollAll, syncReply, syncChange, describe, coalesce, plain,
+  planner, plannerUrl, onBoard, fail, uuid, link, boardUrl, cardLink, cardView, people, sourceNote, hush, appUserId, insertPost, announce,
+};
