@@ -20,6 +20,7 @@ import { ReportExportsModule } from './modules/report-exports/report-exports.mod
 import { TaxAdvisorModule } from './modules/tax-advisor/tax-advisor.module';
 import { VendorCreditModule } from './modules/vendor-credit/vendor-credit.module';
 import { EfileModule } from './modules/efile/efile.module';
+import { YearEndModule } from './modules/year-end/year-end.module';
 import { OrganizationModule } from './modules/organization/organization.module';
 import { AccountModule } from './modules/account/account.module';
 import { JournalModule } from './modules/journal/journal.module';
@@ -113,6 +114,7 @@ import { MobileDepositModule } from './modules/mobile-deposit/mobile-deposit.mod
     TaxAdvisorModule,
     VendorCreditModule,
     EfileModule,
+    YearEndModule,
     BankLinkingModule,
     TaxAiModule,
     TaxLibraryModule,

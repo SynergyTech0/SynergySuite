@@ -5,12 +5,12 @@ import { buildForm940, type Form940, type StateUnemployment } from './form-940';
 import { buildForm941, type Form941 } from './form-941';
 import { buildForm944, type Form944 } from './form-944';
 import { checkEfw2, writeEfw2, type Efw2Employee, type Efw2Employer } from './efw2';
-import { approve, assertCanSend, FilingError, markAnswered, markSent, prepare, type FilingRecord, type FilingSystem } from './filing-steps';
+import { approve, assertCanSend, contentHash, FilingError, markAnswered, markSent, prepare, type FilingRecord, type FilingSystem } from './filing-steps';
 import { fillIrisTemplate, type FilingParty, type PostalAddress } from './iris-csv';
 import { ledgerActivity } from './ledger';
 import { buildNc3, type Nc3Figures } from './nc3';
 import { fillOfficialForm, OFFICIAL_FORMS, type OfficialFormInput, type OfficialFormName } from './official-forms';
-import { readPayFile, type PayColumn, type PayImport } from './pay-import';
+import { readPayFile, type ImportedPay, type PayColumn, type PayImport } from './pay-import';
 import { rulesFor } from './rules';
 import type { EfileStore, PaymentLabel, ProfileKind, StoredFiling, StoredProfile, VendorPaymentRow } from './store';
 import { checkEin, checkTin, digitsOf, maskTin, type TinType } from './tax-id';
@@ -607,6 +607,16 @@ export class Filings {
     }
     if (system === 'production' && this.lastDay(form, year, quarter) >= today()) gaps.push('The period is not over yet.');
     return { content, gaps: [...new Set(gaps)] };
+  }
+
+  async check(org: string, form: FormName, year: number, quarter: number): Promise<{ figures: unknown; gaps: string[]; contentHash: string }> {
+    rulesFor(year);
+    const { content, gaps } = await this.content(org, form, year, form === '941' ? quarter : 0, 'production');
+    return { figures: content.figures, gaps, contentHash: contentHash(content) };
+  }
+
+  async paychecks(org: string, year: number): Promise<ImportedPay[]> {
+    return this.store.pay(org, year);
   }
 
   async officialForm(org: string, form: string, year: number, quarter: number): Promise<{ name: string; data: Uint8Array; draft: boolean }> {

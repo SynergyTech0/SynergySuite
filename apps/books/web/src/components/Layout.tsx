@@ -16,6 +16,7 @@ import {
   Briefcase,
   Target,
   Wallet,
+  ListChecks,
 } from 'lucide-react';
 import { useState } from 'react';
 import clsx from 'clsx';
@@ -26,6 +27,7 @@ import { useTaxAiStatus } from '../hooks/useTaxAi';
 
 const navigation = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
+  { name: 'Review and Submit', href: '/review', icon: ListChecks },
   { name: 'Chart of Accounts', href: '/accounts', icon: BookOpen },
   { name: 'Journal Entries', href: '/journals', icon: FileText },
   {

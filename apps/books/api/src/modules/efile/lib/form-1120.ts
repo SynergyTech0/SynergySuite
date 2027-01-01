@@ -105,7 +105,8 @@ export function buildForm1120(input: Form1120Input, rules: YearRules): Form1120 
   }
   lines['27'] = gated(sum(...DEDUCTION_LINES.map((l) => lines[l])));
   lines['28'] = minus(lines['11'], lines['27']);
-  const carry = input.lossCarryforward ?? missing('Losses carried forward from earlier returns (enter zero if there are none).');
+  const inLoss = lines['28'].cents !== null && lines['28'].cents <= 0;
+  const carry = input.lossCarryforward ?? (inLoss ? known(0) : missing('Losses carried forward from earlier returns (enter zero if there are none).'));
   lines['29a'] = rounded(derive([lines['28'], carry], (taxable, loss) => Math.max(0, Math.min(loss, mulRate(Math.max(0, taxable), rules.netOperatingLossLimit)))));
   lines['29b'] = input.specialDeductions ?? (lines['4'].cents ? missing('Schedule C for the dividends on line 4.') : known(0));
   lines['29c'] = sum(lines['29a'], lines['29b']);

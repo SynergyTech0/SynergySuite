@@ -34,6 +34,7 @@ import { InventoryBundles } from './pages/InventoryBundles';
 import { DirectDeposit } from './pages/DirectDeposit';
 import { TaxFiling } from './pages/TaxFiling';
 import { TaxFilings } from './pages/TaxFilings';
+import { YearEndReview } from './pages/YearEndReview';
 import { MobileDeposit } from './pages/MobileDeposit';
 import { Budgets } from './pages/Budgets';
 import { Consolidation } from './pages/Consolidation';
@@ -75,6 +76,7 @@ function App() {
       >
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
+        <Route path="review" element={<YearEndReview />} />
         <Route path="accounts" element={<ChartOfAccounts />} />
         <Route path="journals" element={<JournalEntries />} />
         <Route path="customers" element={<Customers />} />

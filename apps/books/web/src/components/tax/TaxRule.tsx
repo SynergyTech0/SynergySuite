@@ -4,18 +4,20 @@ import { useProof, useTaxLibrary } from '../../hooks/useTaxLibrary';
 import { formatDate } from '../../lib/format';
 
 type Props = {
-  accountIds: (string | null | undefined)[];
+  accountIds?: (string | null | undefined)[];
+  ruleKeys?: string[];
   subject: string;
   receipt?: boolean;
   bankLineId?: string;
   journalId?: string | null;
 };
 
-export function TaxRule({ accountIds, subject, receipt, bankLineId, journalId }: Props) {
+export function TaxRule({ accountIds = [], ruleKeys, subject, receipt, bankLineId, journalId }: Props) {
   const { data } = useTaxLibrary();
   const [open, setOpen] = useState(false);
   if (!data || data.status === 'off') return null;
-  const keys = [...new Set(accountIds.flatMap((id) => (id && data.accounts?.[id]) || []))];
+  const known = new Set(data.rules.map((r) => r.key));
+  const keys = ruleKeys ? ruleKeys.filter((k) => known.has(k)) : [...new Set(accountIds.flatMap((id) => (id && data.accounts?.[id]) || []))];
   if (keys.length === 0) return null;
   return (
     <>
@@ -40,7 +42,7 @@ function RuleDialog({
   bankLineId,
   journalId,
   onClose,
-}: Omit<Props, 'accountIds'> & { keys: string[]; onClose: () => void }) {
+}: Omit<Props, 'accountIds' | 'ruleKeys'> & { keys: string[]; onClose: () => void }) {
   const { data } = useTaxLibrary();
   const ask = receipt === undefined && !!(bankLineId || journalId);
   const proof = useProof(ask);

@@ -9,5 +9,6 @@ import { ReceiptInboxService } from './receipt-inbox.service';
   imports: [PrismaModule, ExpenseModule],
   controllers: [ReceiptInboxController, ReceiptFeedController],
   providers: [ReceiptInboxService],
+  exports: [ReceiptInboxService],
 })
 export class ReceiptInboxModule {}
