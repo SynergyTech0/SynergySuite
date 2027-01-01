@@ -171,26 +171,87 @@ function plannerCardsIn(body) {
   return ids.slice(0, 3);
 }
 
-function PlannerCard({ id }) {
+const CARD_CHANGED = 'planner-card-changed';
+const CARD_PICKS = {
+  move: { label: 'Move to', from: 'lists', nameOf: x => x.title, empty: 'Choose a list' },
+  assign: { label: 'Assign to', from: 'people', nameOf: x => x.me ? `${x.name} (you)` : x.name, empty: 'Choose a person' },
+  agent: { label: 'Ask', from: 'agents', nameOf: x => x.name, empty: 'Choose an agent' },
+};
+
+function PlannerCard({ id, message }) {
   const [card, setCard] = useState(null);
+  const [options, setOptions] = useState(null);
+  const [pick, setPick] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const box = useRef(null);
+  const channelId = Number(message.channel_id);
+
   useEffect(() => {
     let live = true;
-    api.plannerCard(id).then(c => { if (live) setCard(c); }).catch(() => {});
-    return () => { live = false; };
+    const load = () => api.plannerCard(id).then(c => { if (live) setCard(c); }).catch(() => {});
+    const onChange = e => { if (e.detail === id) load(); };
+    load();
+    window.addEventListener(CARD_CHANGED, onChange);
+    return () => { live = false; window.removeEventListener(CARD_CHANGED, onChange); };
   }, [id]);
+  useEffect(() => { if (box.current) keepAtEnd({ target: box.current }); }, [card, pick, options, problem]);
   if (!card) return null;
+
+  const run = async fn => {
+    setBusy(true); setProblem('');
+    try { await fn(); } catch (e) { setProblem(e.message); }
+    setBusy(false);
+  };
+  const open = kind => {
+    setProblem('');
+    setPick(p => p === kind ? '' : kind);
+    if (!options) api.plannerOptions(id, channelId).then(setOptions, e => { setPick(''); setProblem(e.message); });
+  };
+  const change = b => run(async () => { setCard(await api.plannerChange(id, { channelId, ...b })); setPick(''); });
+  const choose = value => {
+    if (!value) return undefined;
+    if (pick === 'move') return change({ listId: value });
+    if (pick === 'assign') return change({ assigneeId: value === 'nobody' ? null : value });
+    return run(async () => { await api.plannerHandoff(id, { channelId, messageId: Number(message.id), agentId: Number(value) }); setPick(''); });
+  };
+
   const due = card.dueDate && new Date(card.dueDate);
   const late = due && !card.done && due.getTime() + 86400000 <= Date.now();
+  const people = [...new Set([card.assignee?.name, ...card.members].filter(Boolean))];
+  const p = CARD_PICKS[pick];
+  const list = (p && options?.[p.from]) || [];
   return (
-    <a className="planner-card" href={card.url} target="_blank" rel="noopener noreferrer">
-      <span className="planner-card-top">{card.key && <span>{card.key}</span>}<span>{card.board}</span></span>
-      <span className={`planner-card-title ${card.done ? 'done' : ''}`}>{card.title}</span>
-      <span className="planner-card-facts">
-        <span className={`planner-list ${card.done ? 'done' : ''}`}>{card.list || (card.done ? 'Done' : 'Open')}</span>
-        {due && <span className={late ? 'late' : ''}>Due {due.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })}</span>}
-        {card.members.length > 0 && <span>{card.members.join(', ')}</span>}
-      </span>
-    </a>
+    <div ref={box} className="planner-card" role="group" aria-label={[card.key, card.title].filter(Boolean).join(' ')}>
+      <a className="planner-card-link" href={card.url} target="_blank" rel="noopener noreferrer">
+        <span className="planner-card-top">{card.key && <span>{card.key}</span>}<span>{card.board}</span></span>
+        <span className={`planner-card-title ${card.done ? 'done' : ''}`}>{card.title}</span>
+        <span className="planner-card-facts">
+          <span className={`planner-list ${card.done ? 'done' : ''}`}>{card.list || (card.done ? 'Done' : 'Open')}</span>
+          {due && <span className={late ? 'late' : ''}>Due {due.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })}</span>}
+          {people.length > 0 && <span>{people.join(', ')}</span>}
+        </span>
+      </a>
+      <div className="planner-card-actions">
+        {card.canChange && <>
+          <button type="button" disabled={busy} aria-expanded={pick === 'move'} onClick={() => open('move')}>Move</button>
+          <button type="button" disabled={busy} aria-expanded={pick === 'assign'} onClick={() => open('assign')}>Assign</button>
+          <button type="button" disabled={busy} onClick={() => change({ done: !card.done })}>{card.done ? 'Reopen' : 'Done'}</button>
+        </>}
+        <button type="button" disabled={busy} aria-expanded={pick === 'agent'} onClick={() => open('agent')}>Ask an agent</button>
+      </div>
+      {p && options && (list.length > 0 || pick === 'assign' ? (
+        <label className="planner-card-pick">{p.label}
+          <select autoFocus disabled={busy} value="" onChange={e => choose(e.target.value)}>
+            <option value="">{p.empty}</option>
+            {pick === 'assign' && card.assignee && <option value="nobody">Nobody</option>}
+            {list.filter(x => x.id !== (pick === 'move' ? card.listId : pick === 'assign' ? card.assignee?.id : null))
+              .map(x => <option key={x.id} value={x.id}>{p.nameOf(x)}</option>)}
+          </select>
+        </label>
+      ) : <p className="planner-card-note">{pick === 'agent' ? 'No agents are in this conversation.' : 'This board has no lists.'}</p>)}
+      {problem && <p className="planner-problem" role="alert">{problem}</p>}
+    </div>
   );
 }
 
@@ -561,7 +622,7 @@ export default function App() {
   meRef.current = me;
   activeWsRef.current = activeWs;
 
-  const mentionable = id => [...users, ...apps.filter(a => Number(a.channel_id) === Number(id))];
+  const mentionable = id => [...users, ...apps.filter(a => a.channel_id == null ? a.name === 'Planner' : Number(a.channel_id) === Number(id))];
   const usersById = useMemo(() => Object.fromEntries([...apps, ...users].map(u => [u.id, u])), [apps, users]);
   const knownRef = useRef(usersById);
   useEffect(() => { knownRef.current = usersById; }, [usersById]);
@@ -664,6 +725,9 @@ export default function App() {
         setThread(prev => prev && { ...prev, replies: prev.replies.filter(x => Number(x.id) !== Number(ev.messageId)) });
         break;
       }
+      case 'planner.card':
+        window.dispatchEvent(new CustomEvent(CARD_CHANGED, { detail: ev.cardId }));
+        break;
       case 'typing': {
         const chId = Number(ev.channelId);
         setTyping(prev => ({ ...prev, [chId]: { ...(prev[chId] || {}), [ev.userId]: Date.now() } }));
@@ -758,6 +822,14 @@ export default function App() {
     } catch (e) { flashError(e); }
   }, [loadMe, flashError]);
 
+  const openPlanner = useCallback(async () => {
+    try {
+      const ch = await api.plannerDm();
+      await loadMe(Number(ch.workspaceId));
+      setActiveId(Number(ch.id));
+    } catch (e) { flashError(e); }
+  }, [loadMe, flashError]);
+
   // Start (or open) a DM with anyone in the directory. The server adds them to
   // this workspace if needed (same as a channel invite), then returns the DM.
   const pickDm = useCallback(async userId => {
@@ -807,7 +879,8 @@ export default function App() {
   const publicChannels = channels.filter(c => c.kind !== 'dm');
   const f = filter.trim().toLowerCase();
   const shownChannels = f ? publicChannels.filter(c => c.name.toLowerCase().includes(f)) : publicChannels;
-  const dmUsers = users.filter(u => Number(u.id) !== Number(me.id));
+  const plannerApp = apps.find(a => a.channel_id == null && a.name === 'Planner');
+  const dmUsers = [...(plannerApp ? [plannerApp] : []), ...users.filter(u => Number(u.id) !== Number(me.id))];
   const dmChannelUserIds = new Set(
     channels.filter(c => c.kind === 'dm')
       .flatMap(c => (c.member_ids || []).map(Number))
@@ -948,9 +1021,10 @@ export default function App() {
                 return (
                   <button key={u.id}
                     className={`side-item dm ${dm && Number(dm.id) === activeId ? 'active' : ''} ${dm?.unread ? 'unread' : ''}`}
-                    onClick={() => openDm(Number(u.id))}>
-                    <span className="side-ic"><Avatar user={u} size={20} radius={5} /><span className={`presence ${online.has(Number(u.id)) ? 'on' : ''}`} /></span>
+                    onClick={() => u.is_app ? openPlanner() : openDm(Number(u.id))}>
+                    <span className="side-ic"><Avatar user={u} size={20} radius={5} />{!u.is_app && <span className={`presence ${online.has(Number(u.id)) ? 'on' : ''}`} />}</span>
                     <span className="side-label">{u.name}{Number(u.id) === Number(me.id) ? ' (you)' : ''}</span>
+                    {u.is_app && <span className="msg-app">App</span>}
                     {dm?.unread > 0 && <span className="badge">{dm.unread}</span>}
                   </button>
                 );
@@ -1154,7 +1228,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
     if (!confirm(`Delete #${label} and all of its messages for everyone? This can't be undone.`)) return;
     try { await api.deleteChannel(chId); onGone(); } catch (e) { flashError(e); }
   }
-  const dmUser = isDm ? users.find(u => (channel.member_ids || []).map(Number).includes(Number(u.id)) && Number(u.id) !== Number(me.id)) : null;
+  const dmUser = isDm ? [...users, ...mentionable.filter(u => u.is_app)].find(u => (channel.member_ids || []).map(Number).includes(Number(u.id)) && Number(u.id) !== Number(me.id)) : null;
 
   // Start a SynergyMeet video huddle for this channel and drop a join link in.
   async function startCall() {
@@ -1218,7 +1292,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
         <div className="chan-heading">
           <button className="chan-name" aria-haspopup="menu" aria-expanded={showMenu} onClick={() => setShowMenu(s => !s)}>
             {isDm
-              ? <><span className={`presence lg ${dmUser && online.has(Number(dmUser.id)) ? 'on' : ''}`} />{label}</>
+              ? <>{!dmUser?.is_app && <span className={`presence lg ${dmUser && online.has(Number(dmUser.id)) ? 'on' : ''}`} />}{label}</>
               : <><span className="chan-ic">{channel.kind === 'private' ? <Icon name="lock" size={15} /> : '#'}</span>{label}</>}
             <Icon name="caret" size={15} className="chan-caret" />
           </button>
@@ -1356,7 +1430,8 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
           onSend={async body => {
             const task = /^\/task(?:\s+([\s\S]*))?$/.exec(body);
             if (task) { onCreateCard({ title: (task[1] || '').replace(/\s+/g, ' ').trim() }); return true; }
-            try { return !!await sendGuarded(o => api.send(chId, body, undefined, o)); } catch (e) { flashError(e); return false; }
+            const text = body.replace(/^\/planner(?=\s|$)/i, '@Planner');
+            try { return !!await sendGuarded(o => api.send(chId, text, undefined, o)); } catch (e) { flashError(e); return false; }
           }}
         />
       </div>
@@ -1366,6 +1441,8 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
 
 // ---------- messages ----------
 function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCard, flashError, inThread = false }) {
+  const cardsOn = m => !m.deleted_at && (!usersById[m.user_id]?.is_app || m.planner?.created || m.planner?.reply) ? plannerCardsIn(m.body) : [];
+  const lastWith = new Map(messages.flatMap(m => cardsOn(m).map(id => [id, m.id])));
   const [editing, setEditing] = useState(null);
   let lastDay = '', lastUser = null, lastTs = 0;
 
@@ -1416,7 +1493,7 @@ function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCar
             )}
             {editing !== m.id && fileIn(m.body) && <FileEmbed channelId={m.channel_id} file={fileIn(m.body)} />}
             {editing !== m.id && loopComponentsIn(m.body).map(id => <LoopEmbed key={id} id={id} />)}
-            {editing !== m.id && (!u?.is_app || m.planner?.created) && plannerCardsIn(m.body).map(id => <PlannerCard key={id} id={id} />)}
+            {editing !== m.id && cardsOn(m).filter(id => !inThread || lastWith.get(id) === m.id).map(id => <PlannerCard key={id} id={id} message={m} />)}
             <div className="rx-row">
               {Object.entries(rx).map(([emoji, info]) => (
                 <button key={emoji} className={`rx ${info.mine ? 'mine' : ''}`}
@@ -1490,14 +1567,15 @@ function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById
         <MessageList messages={all} me={me} users={mentionable} usersById={usersById} onOpenThread={() => {}} onCreateCard={onCreateCard} flashError={flashError} inThread />
       </div>
       <div className="composer-wrap">
-        {thread.root.planner && <div className="planner-hint">Replies are also added to {thread.root.planner.key || 'the card'} in Planner.</div>}
+        {thread.root.planner && !isDm && <div className="planner-hint">Replies are also added to {thread.root.planner.key || 'the card'} in Planner.</div>}
         <Composer
           placeholder="Reply…"
           users={mentionable}
           onTyping={() => {}}
           onSend={async body => {
             try {
-              const sent = await sendGuarded(o => api.send(thread.channelId, body, thread.rootId, o));
+              const text = body.replace(/^\/planner(?=\s|$)/i, '@Planner');
+              const sent = await sendGuarded(o => api.send(thread.channelId, text, thread.rootId, o));
               if (sent?.notice) flashError(sent.notice);
               return !!sent;
             } catch (e) { flashError(e); return false; }

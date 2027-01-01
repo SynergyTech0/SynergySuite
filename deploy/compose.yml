@@ -265,6 +265,7 @@ services:
     environment:
       <<: *app-env
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/chat
+      CHAT_TIMEZONE: ${CHAT_TIMEZONE:-UTC}
       CHAT_WEBHOOK_ALLOW_HOSTS: ${CHAT_WEBHOOK_ALLOW_HOSTS:-}
       DRIVE_INTERNAL_URL: http://drive:3180
       CHAT_MAX_FILE_MB: ${CHAT_MAX_FILE_MB:-250}

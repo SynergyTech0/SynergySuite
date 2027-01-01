@@ -243,6 +243,9 @@ trust.{$SUITE_DOMAIN} {
 }
 
 planner.{$SUITE_DOMAIN} {
+	handle /api/svc/* {
+		respond 404
+	}
 	# Automation API, authenticated by MIND_TOKEN inside the app.
 	handle /api/mind* {
 		import to_app planner:3600

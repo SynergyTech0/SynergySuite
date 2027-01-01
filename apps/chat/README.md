@@ -54,8 +54,17 @@ Planner's own board access applies.
 - "Create a Planner card" on a message, or `/task <title>`, makes a card that links back to Chat.
 - Updates stop, with a notice, when the person who connected the board leaves the channel or loses access to it.
 
+`server/planner-bot.js` answers `@Planner` in channels and threads, and direct messages to Planner. It acts as the
+person who asked, so it can only see and change what they can.
+
+- It makes, finds, moves, assigns and completes cards, and hands a card to an agent in the channel. With an AI model set (`CHAT_AI_*` or `AI_*`) it takes plain words; without one, set phrases such as "move LT-12 to Done" still work.
+- Cards in messages have Move, Assign, Done and "Ask an agent" buttons.
+- Cards from boards that are not connected to the channel are sent to the person who asked, not posted in it.
+- People get a direct message when a card is assigned to them or due that day. "alerts off" stops them.
+
 `PLANNER_INTERNAL_URL` (default `http://planner:3600`, or `http://localhost:3600` outside production)
-and `PLANNER_POLL_MS` (default 5000) are optional.
+and `PLANNER_POLL_MS` (default 5000) are optional, and so are `PLANNER_ALERT_MS` (default 30000) and `CHAT_TIMEZONE`
+(default UTC), which sets when a day's due cards are sent: from 08:00.
 
 ## Files
 
