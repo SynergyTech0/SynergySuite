@@ -8,6 +8,7 @@ import { AccountSelect } from '../components/forms/AccountSelect';
 import { SimilarCharges } from '../components/banking/SimilarCharges';
 import { HomeOfficeCard } from '../components/banking/HomeOfficeCard';
 import { SplitLine, SplitSummary } from '../components/banking/SplitLine';
+import { TaxRule } from '../components/tax/TaxRule';
 import { shareText } from '../lib/homeOffice';
 import type { SplitPart } from '../lib/homeOffice';
 import { useBankGroups, useBankTxnActions, useHomeOffice, useHomeOfficeActions, useMatchSuggestions } from '../hooks/useBankFeed';
@@ -92,6 +93,7 @@ export function BankFeedReview() {
     else done();
   };
   const pickFor = (t: BankTxn) => picks[t.id] ?? t.categoryAccountId ?? '';
+  const accountsOf = (t: BankTxn) => partsFor(t)?.map((p) => p.accountId) ?? [pickFor(t)];
   const [added, setAdded] = useState<Record<string, boolean>>({});
   const suggestionFor = (t: BankTxn) => t.metadata?.suggestion;
   const reviewRows = review.data?.items ?? [];
@@ -331,6 +333,7 @@ export function BankFeedReview() {
                                     Use one account
                                   </button>
                                 )}
+                                <TaxRule accountIds={accountsOf(t)} subject={t.description || 'this line'} bankLineId={t.id} />
                               </div>
                             )}
                             {matches.data?.[t.id] && (
@@ -346,6 +349,14 @@ export function BankFeedReview() {
                           <>
                             <td className="px-4 py-2.5 text-sm text-gray-700">
                               {t.metadata?.split ? <SplitSummary parts={t.metadata.split.parts} /> : t.categoryAccount ? `${t.categoryAccount.accountNumber} ${t.categoryAccount.name}` : ''}
+                              <div className="mt-1">
+                                <TaxRule
+                                  accountIds={t.metadata?.split?.parts.map((p) => p.accountId) ?? [t.categoryAccountId]}
+                                  subject={t.description || 'this line'}
+                                  bankLineId={t.id}
+                                  journalId={t.matchedJournalId}
+                                />
+                              </div>
                             </td>
                             <td className="px-4 py-2.5 text-right whitespace-nowrap">
                               {canUndo(t) && (

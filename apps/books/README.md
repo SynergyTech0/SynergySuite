@@ -101,6 +101,7 @@ npm run dev -w @synergy/books-web       # web on Vite, proxying /api to :3055
 | `BOOKS_BANK_AI_COMPANY` | Id of the one company whose bank lines may go to the AI |
 | `BOOKS_AI_PROVIDER`, `BOOKS_AI_API_KEY`, `BOOKS_AI_MODEL`, `BOOKS_AI_BASE_URL` | Model for `key`; the suite's shared AI settings are never used for bank lines |
 | `BOOKS_BANK_AI_TOKEN` | Shared secret between Books and the `books-bank-ai` worker |
+| `BOOKS_TAX_LIBRARY_URL`, `BOOKS_TAX_LIBRARY_KEY` | Address and key of the tax law library; off until both are set |
 | `BOOKS_PAYOUTS_ARE_INCOME` | `yes` suggests service revenue for card payouts; otherwise they wait in review |
 | `BOOKS_STRIPE_PAYOUTS_KEY` | Restricted Stripe key (Payouts read, Balance read) used to split card payouts into sales and fees |
 
@@ -139,6 +140,20 @@ count as paid by the company. A client that sends just the suggested `accountId`
 
 `node apps/books/api/scripts/score-bank-lines.mjs [dev|test|all] [model] [effort]` scores the rules, and
 the AI when a model is given, against the made-up lines in `api/test/bank-lines`.
+
+## Tax library
+
+With `BOOKS_TAX_LIBRARY_URL` and `BOOKS_TAX_LIBRARY_KEY` set, expenses, bank lines and journal lines get a Tax
+rule button: how that kind of cost is treated, the law behind it with its date, the proof to keep, and whether a
+receipt is attached. `match-rules.ts` fits rules to account names inside Books, so nothing about the company is
+sent to get them. Books reads the rules once an hour and keeps the last copy. When the library can't be reached
+the panel says so and everything else works as before.
+
+Tax AI then answers from the library instead of the stored tax code: it searches with the question's words,
+sends the model the sections found as quoted text, never an amount, and lists only the sections the answer
+used. When nothing is found it says so and calls no model. An answer that names no section is marked.
+
+The library answers `GET /ai/rules`, `/ai/search`, `/ai/read` and `/ai/rates` with a bearer key.
 
 ## Receipts
 

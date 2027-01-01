@@ -1,6 +1,9 @@
 import { Injectable, Logger, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { chat, loadAiConfig } from '@synergy/ai';
 import { PrismaService } from '../../prisma/prisma.service';
+import { matchRules } from '../tax-library/match-rules';
+import { TaxLibraryClient, type TaxHit } from '../tax-library/tax-library.client';
+import { LIBRARY_SYSTEM, libraryPrompt, settle } from './library-answer';
 
 // Bring your own model: the suite-wide AI_* settings, overridable with BOOKS_AI_*.
 const AI = { prefix: 'BOOKS_' };
@@ -16,7 +19,10 @@ type Section = { sectionNumber: string; sectionTitle: string | null; content: st
 export class TaxAiService {
   private readonly logger = new Logger(TaxAiService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly library: TaxLibraryClient,
+  ) {}
 
   /** Full-text retrieve top-K IRC sections for a query. */
   async retrieve(query: string, topK = 6): Promise<Section[]> {
@@ -60,9 +66,22 @@ export class TaxAiService {
     'is uncertain and which section or guidance would resolve it. Never invent code sections or dollar figures. ' +
     'Keep it concise and actionable. This is general information, not formal tax advice.';
 
+  private async fromLibrary(search: string, task: string, cites: string[] = []) {
+    let hits: TaxHit[];
+    try {
+      hits = await this.library.find(search, cites);
+    } catch (e) {
+      this.logger.warn(`Tax library search failed: ${(e as Error).message}`);
+      throw new ServiceUnavailableException('The tax library can\'t be reached right now. Try again in a few minutes.');
+    }
+    if (hits.length === 0) return { answer: 'I found nothing in the tax library that answers this. Try other words, or ask your accountant.', citations: [] };
+    return settle(await this.callModel(LIBRARY_SYSTEM, libraryPrompt(task, hits)), hits);
+  }
+
   /** Free-form tax question grounded in the IRC. */
   async ask(question: string) {
     if (!question?.trim()) throw new BadRequestException('Ask a question.');
+    if (this.library.on) return this.fromLibrary(question, `Question: ${question}`);
     const sections = await this.retrieve(question);
     const answer = await this.callModel(
       this.SYSTEM,
@@ -75,6 +94,16 @@ export class TaxAiService {
   async analyze(description: string, amount?: number, category?: string) {
     if (!description?.trim()) throw new BadRequestException('Provide an expense description.');
     const query = [description, category].filter(Boolean).join(' ');
+    if (this.library.on) {
+      const keys = matchRules({ name: category || description, accountType: 'EXPENSE' });
+      const rules = (await this.library.rules()).value?.rules.filter((r) => keys.includes(r.key)) ?? [];
+      return this.fromLibrary(
+        query,
+        `Is this business expense deductible on the company's federal return? Say under which section, what limit applies and what proof to keep.\n` +
+          `Expense: ${description}${category ? `\nBooked category: ${category}` : ''}`,
+        rules.flatMap((r) => r.authorities.map((a) => a.cite)).slice(0, 4),
+      );
+    }
     const sections = await this.retrieve(query);
     const user =
       `Analyze this business expense for federal income-tax deductibility.\n` +
@@ -93,6 +122,7 @@ export class TaxAiService {
       `SELECT count(*)::bigint as count FROM "TaxSection" WHERE "documentId" = 'ircdoc_t26'`,
     );
     const config = await loadAiConfig(AI).catch(() => null);
-    return { ircSections: Number(rows?.[0]?.count ?? 0), model: config?.model ?? null, configured: !!config };
+    const base = { ircSections: Number(rows?.[0]?.count ?? 0), model: config?.model ?? null, configured: !!config };
+    return { ...base, library: this.library.on };
   }
 }

@@ -2,14 +2,14 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../stores/authStore';
 
-export type TaxCitation = { section: string; title: string | null };
-export type TaxAnswer = { answer: string; citations: TaxCitation[] };
+export type TaxCitation = { section: string; title: string | null; url?: string | null; asOf?: string | null };
+export type TaxAnswer = { answer: string; citations: TaxCitation[]; uncited?: boolean };
 
 export function useTaxAiStatus() {
   const orgId = useAuth((s) => s.user?.organizationId);
   return useQuery({
     queryKey: ['tax-ai-status', orgId],
-    queryFn: () => apiFetch<{ ircSections: number; model: string; configured: boolean }>(`/organizations/${orgId}/tax-ai/status`),
+    queryFn: () => apiFetch<{ ircSections: number; model: string; configured: boolean; library?: boolean }>(`/organizations/${orgId}/tax-ai/status`),
     enabled: !!orgId,
   });
 }
