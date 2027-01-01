@@ -340,7 +340,7 @@ const STATUS = {
   events: [['down', 'Down and back up'], ['incidents', 'Incidents and updates']],
   defaults: ['down', 'incidents'],
   async read(who) {
-    const [{ monitors }, { incidents }] = await Promise.all([status(who, 'GET', '/api/monitors'), status(who, 'GET', '/api/incidents')]);
+    const [{ monitors }, { incidents }] = await Promise.all([status(who, 'GET', '/api/monitors?now=1'), status(who, 'GET', '/api/incidents')]);
     return { monitors: monitors.filter(m => m.active), incidents };
   },
   async connect(who) {
