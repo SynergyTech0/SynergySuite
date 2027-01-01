@@ -118,7 +118,8 @@ went in or out, and the account list. It never gets amounts, balances or account
 
 Once a person has given one vendor the same account three times, Similar charges shows the rest of that
 vendor's lines as one group with its count, total and lines, to add together. The number is a setting on
-the panel. `vendor-name.ts` matches one vendor written in different ways. Where the choices differ there
+the panel. `vendor-name.ts` matches one vendor written in different ways.
+Wires, and transfers sent to or from someone, are matched by the payee's full name. Where the choices differ there
 is no group, and lines that look personal, mention health care, were returned or may already be in the
 ledger are listed unticked. Undo voids the entries and puts the lines back in review.
 
