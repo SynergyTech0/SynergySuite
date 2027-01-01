@@ -205,6 +205,7 @@ export class YearEndService {
     if (!stored.read) return { parts: [], problem: 'Books couldn’t read this receipt. Look at it yourself.', changes: true, before: 0, after: 0 };
     const office = readHomeOffice(g.settings);
     const settled = settleReceipt(stored.read, paid, g.chart, office?.ownerAccountId);
+    if (split && settled.problem === null && settled.parts.every((p) => p.treatment === 'ask')) return null;
     const byId = new Map(g.chart.map((a) => [a.id, a]));
     const now = (split?.parts ?? (row.categoryAccountId ? [{ accountId: row.categoryAccountId, cents: paid }] : [])).map((p) => ({ cents: p.cents, treatment: treatmentOf(byId.get(p.accountId)) }));
     const before = writeOff(now);
