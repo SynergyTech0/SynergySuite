@@ -23,6 +23,7 @@ export interface VendorPaymentRow {
   method: string | null;
   fromCardAccount: boolean;
   label: string;
+  wages?: boolean;
 }
 
 export interface StoredFiling extends FilingRecord {

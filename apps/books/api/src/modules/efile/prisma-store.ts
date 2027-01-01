@@ -10,6 +10,7 @@ import type { FilingRecord, FilingState, FilingSystem } from './lib/filing-steps
 import type { LedgerAccount, LedgerEntry } from './lib/ledger';
 import type { ImportedPay } from './lib/pay-import';
 import type { EfileStore, ProfileKind, StoredAnswer, StoredFiling, StoredProfile, VendorPaymentRow } from './lib/store';
+import { isWageAccount } from './lib/wages';
 
 const day = (d: Date): string => d.toISOString().slice(0, 10);
 const cents = (d: Prisma.Decimal): number => toCents(d.toFixed(4));
@@ -50,7 +51,7 @@ export class PrismaEfileStore implements EfileStore {
 
   async payments(org: string, year: number): Promise<VendorPaymentRow[]> {
     const during = { gte: new Date(`${year}-01-01T00:00:00Z`), lt: new Date(`${year + 1}-01-01T00:00:00Z`) };
-    const [bills, vendorPayments, expenses, bankLines] = await Promise.all([
+    const [bills, vendorPayments, expenses, bankLines, chart, { settings }] = await Promise.all([
       this.prisma.billPayment.findMany({
         where: { paymentId: null, bill: { organizationId: org, status: { not: 'VOID' } }, OR: [{ paymentDate: during }, { paymentDate: null, createdAt: during }] },
         include: { bill: { select: { vendorId: true, billNumber: true } } },
@@ -70,12 +71,19 @@ export class PrismaEfileStore implements EfileStore {
         },
         include: { bankAccount: { select: { accountType: true } } },
       }),
+      this.prisma.account.findMany({ where: { organizationId: org, accountType: 'EXPENSE' }, select: { id: true, accountNumber: true, name: true } }),
+      this.payroll.settings(org),
     ]);
     const paidFrom = expenses.map((e) => e.detail?.paidFromAccountId).filter((id): id is string => !!id);
-    const splits = new Map(bankLines.map((t) => [t.id, readSplit(t.metadata)?.parts]));
-    const splitAccounts = [...splits.values()].flatMap((parts) => (parts ?? []).map((p) => p.accountId));
-    const expenseAccounts = new Set(splitAccounts.length ? (await this.prisma.account.findMany({ where: { organizationId: org, id: { in: splitAccounts }, accountType: 'EXPENSE' }, select: { id: true } })).map((a) => a.id) : []);
-    const companyPaid = (t: { id: string; amount: Prisma.Decimal }) => splits.get(t.id)?.filter((p) => expenseAccounts.has(p.accountId)).reduce((sum, p) => sum + p.cents, 0) ?? Math.abs(cents(t.amount));
+    const expenseAccounts = new Set(chart.map((a) => a.id));
+    const wageAccounts = new Set(chart.filter((a) => isWageAccount(a, settings?.accounts?.wagesExpense)).map((a) => a.id));
+    const isWages = (accountId: string | null): boolean => !!accountId && wageAccounts.has(accountId);
+    const shares = (t: (typeof bankLines)[number]): { cents: number; wages: boolean }[] => {
+      const parts = readSplit(t.metadata)?.parts.filter((p) => expenseAccounts.has(p.accountId));
+      if (!parts) return [{ cents: Math.abs(cents(t.amount)), wages: isWages(t.categoryAccountId) }];
+      const groups = t.vendorId ? [{ parts, wages: false }] : [false, true].map((wages) => ({ parts: parts.filter((p) => isWages(p.accountId) === wages), wages }));
+      return groups.map((g) => ({ cents: g.parts.reduce((sum, p) => sum + p.cents, 0), wages: g.wages }));
+    };
     const cards = new Set((await this.prisma.account.findMany({ where: { organizationId: org, id: { in: paidFrom }, accountType: 'LIABILITY' }, select: { id: true } })).map((a) => a.id));
     return [
       ...bills.map((p): VendorPaymentRow => ({ kind: 'bill-payment', id: p.id, vendorId: p.bill.vendorId, merchant: '', date: day(p.paymentDate ?? p.createdAt), cents: cents(p.amount), method: p.paymentMethod, fromCardAccount: false, label: `Bill ${p.bill.billNumber}` })),
@@ -90,18 +98,20 @@ export class PrismaEfileStore implements EfileStore {
         method: null,
         fromCardAccount: cards.has(e.detail?.paidFromAccountId ?? ''),
         label: `${e.expenseNumber} ${e.description}`,
+        wages: isWages(e.accountId),
       })),
-      ...bankLines.filter((t) => companyPaid(t) > 0).map((t): VendorPaymentRow => ({
+      ...bankLines.flatMap((t) => shares(t).filter((s) => s.cents > 0).map((s): VendorPaymentRow => ({
         kind: 'bank-line',
         id: t.id,
         vendorId: t.vendorId,
         merchant: (vendorKey(t.description ?? '') ?? t.description) || t.merchantName || 'No description',
         date: day(t.transactionDate),
-        cents: companyPaid(t),
+        cents: s.cents,
         method: t.originalDescription ?? t.description,
         fromCardAccount: t.bankAccount.accountType === 'CREDIT_CARD',
         label: t.description ?? '',
-      })),
+        wages: s.wages,
+      }))),
     ].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   }
 

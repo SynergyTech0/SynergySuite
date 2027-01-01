@@ -32,6 +32,7 @@ const report = {
     { merchant: 'SAM ROE', cents: 90_000, notByCard: 90_000, payments: [paid], answer: null },
     { merchant: 'OFFICE STORE', cents: 120_000, notByCard: 0, payments: [paid], answer: null },
   ],
+  employees: [{ name: 'JO POE', cents: 410_000, payments: [paid, paid] }],
   bankLinesInReview: 3,
   gaps: [],
 };
@@ -61,6 +62,9 @@ describe('tax filings', () => {
     expect(screen.getByText(/Ask for a W-9/)).toBeTruthy();
     expect(screen.getByText(/3 bank payments from 2026 are still waiting/)).toBeTruthy();
     expect(screen.queryByText(/OFFICE STORE/)).toBeNull();
+    expect(screen.getByText(/Left out as employee pay: 1 name, \$4,100\.00/)).toBeTruthy();
+    expect(screen.getByText(/JO POE, \$4,100\.00 in 2 payments/)).toBeTruthy();
+    expect(screen.queryByLabelText('Vendor for JO POE')).toBeNull();
     fireEvent.change(screen.getByLabelText('Vendor for SAM ROE'), { target: { value: 'v1' } });
     await waitFor(() => expect(sent('PUT', `${E}/merchants`)?.body).toEqual({ merchant: 'SAM ROE', vendorId: 'v1' }));
   });

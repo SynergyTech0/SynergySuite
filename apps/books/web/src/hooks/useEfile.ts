@@ -50,7 +50,8 @@ export type Payee = {
 };
 
 export type Untied = { merchant: string; cents: number; notByCard: number; payments: Source[]; answer: 'not-reportable' | null };
-export type Report1099 = { payees: Payee[]; untied: Untied[]; bankLinesInReview: number; gaps: string[]; dueDate: { nec: string; misc: string } };
+export type EmployeePay = { name: string; cents: number; payments: Source[] };
+export type Report1099 = { payees: Payee[]; untied: Untied[]; employees: EmployeePay[]; bankLinesInReview: number; gaps: string[]; dueDate: { nec: string; misc: string } };
 
 export type Worker = {
   employeeId: string;
