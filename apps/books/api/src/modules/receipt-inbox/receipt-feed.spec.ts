@@ -7,7 +7,7 @@ const mail = (over: Record<string, unknown> = {}) => ({
   messageId: '<1@acme.example>',
   from: 'Billing@Acme.example',
   fromName: 'Acme Billing',
-  subject: 'Your receipt from Acme, Inc #2004-3504',
+  subject: 'Your receipt from Acme, Inc #1234-5678',
   text: 'Amount paid $200.00',
   receivedAt: '2026-12-30T10:00:00Z',
   files: [{ fileName: 'r.pdf', base64: pdf }, { fileName: 'x.exe', base64: Buffer.from('MZ').toString('base64') }],
@@ -40,13 +40,13 @@ describe('receipts handed over by another program', () => {
     expect(await service.handOver(send([mail()]))).toEqual({ read: 1, added: 1, duplicates: 0, leftOut: 0 });
     expect(await service.handOver(send([mail()]))).toMatchObject({ added: 0, duplicates: 1 });
     expect(kept).toHaveLength(1);
-    expect(kept[0]).toMatchObject({ sender: 'billing@acme.example', amount: '200.00', docNumber: '2004-3504', note: 'Not kept: big.zip, x.exe' });
+    expect(kept[0]).toMatchObject({ sender: 'billing@acme.example', amount: '200.00', docNumber: '1234-5678', note: 'Not kept: big.zip, x.exe' });
     expect(kept[0].files.create).toHaveLength(1);
   });
 
   it('knows a receipt it already has under a longer or shorter vendor name', async () => {
     const { service, kept } = setup();
-    const bill = { subject: 'Your invoice # USA00084689', text: 'Amount due $23.52', files: [] };
+    const bill = { subject: 'Your invoice # INV00012345', text: 'Amount due $42.10', files: [] };
     await service.handOver(send([mail({ ...bill, messageId: '<a@x>', fromName: 'Acme Cloud' })]));
     expect(await service.handOver(send([mail({ ...bill, messageId: '<b@x>', fromName: 'Acme' })]))).toMatchObject({ duplicates: 1 });
     expect(await service.handOver(send([mail({ ...bill, messageId: '<c@x>', fromName: 'Other Host' })]))).toMatchObject({ added: 1 });
@@ -57,7 +57,7 @@ describe('receipts handed over by another program', () => {
     const { service, kept } = setup();
     const items = [
       mail({ subject: 'Lunch?' }),
-      mail({ subject: 'Statement of Conversion Signed' }),
+      mail({ subject: 'Meeting Notes Signed' }),
       mail({ subject: 'Payment failed for your invoice' }),
       mail({ text: 'Amount paid $5.00 for the patient visit' }),
       mail({ from: 'boss@company.example', subject: 'Invoice question' }),

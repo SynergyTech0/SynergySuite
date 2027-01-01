@@ -82,11 +82,11 @@ describe('bank balance', () => {
   });
 
   it('keeps the balance the bank reported on a linked account', async () => {
-    const t = setup({ currentBalance: 0.52, plaidAccessToken: 'fca_1' });
+    const t = setup({ currentBalance: 12.34, plaidAccessToken: 'fca_1' });
     await t.service.importStatement('org1', { bankAccountId: 'b1', rows });
     await t.service.exclude('org1', t.lines[0].id);
     await t.service.create('org1', { bankAccountId: 'b1', transactionDate: '2026-05-03', type: 'CREDIT', amount: 9 } as any);
-    expect(t.balance()).toBe(0.52);
+    expect(t.balance()).toBe(12.34);
   });
 
   it('takes a line out once, and counts it again when it is added', async () => {
