@@ -3,6 +3,7 @@ import { Sparkles, Scale, Loader2, BookOpen } from 'lucide-react';
 import { PageHeader, Card } from '../components/ui';
 import { useTaxAiStatus, useTaxAsk, useTaxAnalyze } from '../hooks/useTaxAi';
 import type { TaxAnswer } from '../hooks/useTaxAi';
+import { formatDate } from '../lib/format';
 
 const EXAMPLES = [
   'Can I deduct a client dinner, and how much?',
@@ -11,11 +12,35 @@ const EXAMPLES = [
   'Is my new laptop a §179 expense or do I depreciate it?',
 ];
 
-function AnswerBlock({ result }: { result: TaxAnswer }) {
+function AnswerBlock({ result, library }: { result: TaxAnswer; library: boolean }) {
   return (
     <div className="space-y-4">
       <div className="prose prose-sm max-w-none whitespace-pre-wrap text-gray-800">{result.answer}</div>
-      {result.citations?.length > 0 && (
+      {result.uncited && (
+        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          This answer names no section of the law, so don&apos;t rely on it.
+        </p>
+      )}
+      {library && result.citations?.length > 0 && (
+        <ol className="text-sm pt-3 border-t border-gray-100 space-y-1">
+          {result.citations.map((c, i) => (
+            <li key={c.section}>
+              [{i + 1}]{' '}
+              {c.url ? (
+                <a className="text-primary-700 hover:underline" href={c.url} target="_blank" rel="noreferrer">
+                  {c.section}
+                </a>
+              ) : (
+                c.section
+              )}
+              {c.title && <span className="text-gray-600"> {c.title}</span>}
+              {c.asOf && <span className="text-gray-500">, as of {formatDate(c.asOf)}</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+      {library && <p className="text-xs text-gray-500">No accountant has reviewed this. Check with yours before you rely on it.</p>}
+      {!library && result.citations?.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-100">
           <span className="text-xs text-gray-400 mr-1 self-center">Grounded in:</span>
           {result.citations.map((c) => (
@@ -31,6 +56,7 @@ function AnswerBlock({ result }: { result: TaxAnswer }) {
 
 export function TaxAi() {
   const status = useTaxAiStatus();
+  const library = !!status.data?.library;
   const [tab, setTab] = useState<'ask' | 'analyze'>('ask');
 
   const ask = useTaxAsk();
@@ -45,12 +71,12 @@ export function TaxAi() {
     <div>
       <PageHeader
         title="Tax AI"
-        subtitle="Write-off guidance grounded in the actual Internal Revenue Code"
+        subtitle={library ? 'Answers from federal and state tax law, rulings and forms, with the section each one rests on' : 'Write-off guidance grounded in the actual Internal Revenue Code'}
         actions={
           status.data ? (
             <span className="inline-flex items-center gap-2 text-xs text-gray-500">
               <Scale className="w-4 h-4 text-accent-600" />
-              {status.data.ircSections.toLocaleString()} IRC sections · {status.data.model}
+              {library ? 'Your tax library' : `${status.data.ircSections.toLocaleString()} IRC sections`} · {status.data.model}
               {!status.data.configured && <span className="text-amber-600">· API key needed</span>}
             </span>
           ) : null
@@ -98,8 +124,8 @@ export function TaxAi() {
                 <>
                   <label className="label">Expense description</label>
                   <input className="input" placeholder="Client dinner at Nobu" value={expense.description} onChange={(e) => setExpense({ ...expense, description: e.target.value })} />
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
+                  <div className={library ? '' : 'grid grid-cols-2 gap-3'}>
+                    <div className={library ? 'hidden' : ''}>
                       <label className="label">Amount</label>
                       <input type="number" className="input" placeholder="0.00" value={expense.amount} onChange={(e) => setExpense({ ...expense, amount: e.target.value })} />
                     </div>
@@ -111,7 +137,7 @@ export function TaxAi() {
                   <button
                     className="btn-primary w-full"
                     disabled={analyze.isPending || !expense.description.trim()}
-                    onClick={() => analyze.mutate({ description: expense.description, amount: expense.amount ? parseFloat(expense.amount) : undefined, category: expense.category || undefined })}
+                    onClick={() => analyze.mutate({ description: expense.description, amount: !library && expense.amount ? parseFloat(expense.amount) : undefined, category: expense.category || undefined })}
                   >
                     {analyze.isPending ? <Loader2 className="w-4 h-4 animate-spin inline" /> : <><Scale className="w-4 h-4 mr-2 inline" />Analyze deductibility</>}
                   </button>
@@ -127,7 +153,7 @@ export function TaxAi() {
               {active.isPending ? (
                 <div className="text-center text-sm text-gray-400 py-16">
                   <Loader2 className="w-6 h-6 animate-spin inline mb-2" />
-                  <p>Consulting the Internal Revenue Code…</p>
+                  <p>{library ? 'Reading the tax library…' : 'Consulting the Internal Revenue Code…'}</p>
                 </div>
               ) : active.isError ? (
                 <div className="text-center py-16">
@@ -135,12 +161,12 @@ export function TaxAi() {
                   <p className="text-xs text-gray-400 mt-2">If this says the AI is unavailable, ask your administrator to set an AI model for the suite.</p>
                 </div>
               ) : active.data ? (
-                <AnswerBlock result={active.data as TaxAnswer} />
+                <AnswerBlock result={active.data as TaxAnswer} library={library} />
               ) : (
                 <div className="text-center text-sm text-gray-400 py-16">
                   <Sparkles className="w-8 h-8 mx-auto mb-3 text-gray-300" />
                   <p>Ask a question or analyze an expense.</p>
-                  <p className="text-xs mt-1">Answers cite the exact IRC § they rely on.</p>
+                  <p className="text-xs mt-1">{library ? 'Answers link the sections they rest on. Leave out names, amounts and account numbers.' : 'Answers cite the exact IRC § they rely on.'}</p>
                 </div>
               )}
             </div>

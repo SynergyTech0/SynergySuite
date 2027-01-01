@@ -4,6 +4,7 @@ import { BullModule } from '@nestjs/bull';
 import { AuthModule } from './modules/auth/auth.module';
 import { BankLinkingModule } from './modules/bank-linking/bank-linking.module';
 import { TaxAiModule } from './modules/tax-ai/tax-ai.module';
+import { TaxLibraryModule } from './modules/tax-library/tax-library.module';
 import { AutomationModule } from './modules/automation/automation.module';
 import { ClassLocationModule } from './modules/class-location/class-location.module';
 import { CreditMemoModule } from './modules/credit-memo/credit-memo.module';
@@ -114,6 +115,7 @@ import { MobileDepositModule } from './modules/mobile-deposit/mobile-deposit.mod
     EfileModule,
     BankLinkingModule,
     TaxAiModule,
+    TaxLibraryModule,
   ],
 })
 export class AppModule {}

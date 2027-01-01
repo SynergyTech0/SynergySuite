@@ -680,6 +680,9 @@ services:
       BOOKS_AI_BASE_URL: ${BOOKS_AI_BASE_URL:-}
       BOOKS_AI_API_KEY: ${BOOKS_AI_API_KEY:-}
       BOOKS_AI_MODEL: ${BOOKS_AI_MODEL:-}
+      # Tax law library: expense rules, and sources for Tax AI. Off until both are set.
+      BOOKS_TAX_LIBRARY_URL: ${BOOKS_TAX_LIBRARY_URL:-}
+      BOOKS_TAX_LIBRARY_KEY: ${BOOKS_TAX_LIBRARY_KEY:-}
       # yes suggests service revenue for card payouts. Anything else leaves them in review with no account.
       BOOKS_PAYOUTS_ARE_INCOME: ${BOOKS_PAYOUTS_ARE_INCOME:-}
       # Restricted Stripe key that can read payouts and balance transactions, to split card payouts into sales and fees.

@@ -5,6 +5,7 @@ import { Card, Field, FormModal, PageHeader, StatusPill, TabBar } from '../compo
 import type { PillVariant } from '../components/ui';
 import { AccountSelect } from '../components/forms/AccountSelect';
 import { ExpenseForm } from '../components/forms/ExpenseForm';
+import { TaxRule } from '../components/tax/TaxRule';
 import { isMoneyAccount } from '../hooks/useAccounts';
 import { useExpenseActions, useExpenses, type Expense } from '../hooks/useExpenses';
 import { num } from '../hooks/useOrgList';
@@ -172,7 +173,10 @@ export function Expenses() {
                       </p>
                       {e.decisionNote && <p className="text-xs text-red-600">{e.decisionNote}</p>}
                     </td>
-                    <td className="px-4 py-2.5 text-sm text-gray-600">{e.account?.name ?? '-'}</td>
+                    <td className="px-4 py-2.5 text-sm text-gray-600">
+                      <p>{e.account?.name ?? '-'}</p>
+                      <TaxRule accountIds={[e.accountId]} subject={e.merchant || e.description || e.expenseNumber} receipt={!!e.receipt} />
+                    </td>
                     <td className="px-4 py-2.5 text-sm text-gray-600">{e.submittedBy ?? '-'}</td>
                     <td className="px-4 py-2.5 text-sm text-right tabular-nums">{formatMoney(num(e.amount))}</td>
                     <td className="px-4 py-2.5">

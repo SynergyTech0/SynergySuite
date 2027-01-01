@@ -4,6 +4,7 @@ import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../stores/authStore';
 import { formatDate, formatMoney } from '../../lib/format';
 import { num } from '../../hooks/useOrgList';
+import { TaxRule } from '../tax/TaxRule';
 
 type Detail = {
   journalNumber: string;
@@ -11,7 +12,7 @@ type Detail = {
   description?: string | null;
   reference?: string | null;
   status: string;
-  lines: { id: string; description?: string | null; debit: string | number; credit: string | number; account?: { accountNumber: string; name: string } }[];
+  lines: { id: string; description?: string | null; debit: string | number; credit: string | number; account?: { id: string; accountNumber: string; name: string } }[];
   reversalOf?: { journalNumber: string } | null;
   reversedBy?: { journalNumber: string } | null;
 };
@@ -69,7 +70,10 @@ export function JournalView({ id, onClose }: { id: string; onClose: () => void }
                 <tbody>
                   {j.lines.map((l) => (
                     <tr key={l.id}>
-                      <td>{l.account ? `${l.account.accountNumber} ${l.account.name}` : '-'}</td>
+                      <td>
+                        <p>{l.account ? `${l.account.accountNumber} ${l.account.name}` : '-'}</p>
+                        <TaxRule accountIds={[l.account?.id]} subject={l.account?.name ?? 'this line'} journalId={id} />
+                      </td>
                       <td className="text-gray-500">{l.description || ''}</td>
                       <td className="text-right font-mono">{num(l.debit) ? formatMoney(num(l.debit)) : ''}</td>
                       <td className="text-right font-mono">{num(l.credit) ? formatMoney(num(l.credit)) : ''}</td>
