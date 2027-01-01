@@ -237,6 +237,42 @@ function keepPlainForm(doc: PDFDocument, font: PDFFont): void {
   fonts.set(PDFName.of(font.name), font.ref);
 }
 
+const SCHEDULE_A = 'AK AL AR AZ CA CO CT DC DE FL GA HI IA ID IL IN KS KY LA MA MD ME MI MN MO MS MT NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY PR VI'.split(' ');
+
+const needsScheduleA = (f: Form940): boolean => (f.lines['9'].cents ?? 0) === 0 && (f.states.length > 1 || f.creditReductionStates.length > 0);
+
+function tick(doc: PDFDocument, name: string, what: string): void {
+  const { acroField } = doc.getForm().getCheckBox(name);
+  const on = acroField.getOnValue();
+  if (!on) throw new Error(`The ${what} has changed.`);
+  acroField.setValue(on);
+}
+
+async function scheduleA(f: Form940, filer: OfficialFiler): Promise<PDFDocument> {
+  const doc = await PDFDocument.load(await readFile(join(BLANKS, String(f.year), 'f940sa.pdf')), { updateMetadata: false });
+  const font = await doc.embedFont(StandardFonts.Courier);
+  const page = doc.getPage(0);
+  doc.catalog.getOrCreateAcroForm().dict.delete(PDFName.of('XFA'));
+  const boxes = new Map(doc.getForm().getFields().map((x) => [x.getName().split('.').pop() as string, x.acroField.getWidgets()[0].getRectangle()]));
+  const type = (box: string, value: string, centered: boolean): void => {
+    const at = boxes.get(box);
+    if (!at) throw new Error(`The ${f.year} Schedule A (Form 940) has changed.`);
+    const text = printable(value, font);
+    const size = Math.max(SMALLEST, Math.min(LARGEST, (at.width - 2) / font.widthOfTextAtSize(text, 1)));
+    page.drawText(text, { x: at.x + (centered ? (at.width - font.widthOfTextAtSize(text, size)) / 2 : 2), y: at.y + (at.height - size * 0.6) / 2, size, font });
+  };
+  const ein = digitsOf(filer.ein);
+  if (/^\d{9}$/.test(ein)) [...ein].forEach((digit, i) => type(`f1_${i + 1}[0]`, digit, true));
+  if (filer.name) type('f1_10[0]', filer.name, false);
+  for (const state of f.states) {
+    const row = SCHEDULE_A.indexOf(state);
+    if (row < 0) throw new Error(`${state} is not on Schedule A (Form 940).`);
+    type(`c1_${row + 1}[0]`, 'X', true);
+  }
+  page.node.delete(PDFName.of('Annots'));
+  return doc;
+}
+
 export async function fillOfficialForm(form: OfficialFormName, input: OfficialFormInput): Promise<Uint8Array> {
   const { year, quarter, filer, figures, draft } = input;
   if (figures.year !== year || ('quarter' in figures && figures.quarter !== quarter)) throw new Error('The figures are for another period.');
@@ -253,11 +289,10 @@ export async function fillOfficialForm(form: OfficialFormName, input: OfficialFo
   keepPlainForm(doc, font);
   const fields = doc.getForm();
   for (const [name, value] of sheet.values) write(fields.getTextField(name), value, font);
-  for (const name of sheet.ticks) {
-    const { acroField } = fields.getCheckBox(name);
-    const on = acroField.getOnValue();
-    if (!on) throw new Error(`The ${year} Form ${form} has changed.`);
-    acroField.setValue(on);
+  for (const name of sheet.ticks) tick(doc, name, `${year} Form ${form}`);
+  if (form === '940' && needsScheduleA(figures as Form940)) {
+    const [page] = await doc.copyPages(await scheduleA(figures as Form940, filer), [0]);
+    doc.addPage(page);
   }
   if (draft) {
     const bold = await doc.embedFont(StandardFonts.HelveticaBold);

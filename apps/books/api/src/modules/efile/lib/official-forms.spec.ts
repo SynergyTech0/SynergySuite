@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { PDFCheckBox, PDFDocument, PDFName, PDFStream, PDFTextField } from 'pdf-lib';
 import type { Source } from './figure';
 import { buildForm940 } from './form-940';
@@ -221,6 +222,16 @@ describe('Form 940 on the IRS form', () => {
     expect([5, 6, 7].map((i) => read.text(`Page3.f3_${i}`))).toEqual(['Example Widgets Inc', '100 Sample Street, Suite 5', 'Exampleton, NC 00001-0002']);
     expect([read.text('Page3.Line1ReadOrder.f3_1'), read.text('Page3.Line1ReadOrder.f3_2')]).toEqual(['00', '1234567']);
     nothingSigned('940', read);
+  });
+
+  it('adds Schedule A when people worked in several states, and leaves it off for one', async () => {
+    const several = { ...form940([stub('worker-1', '2026-03-13', 500_000)]), states: ['IL', 'MT', 'NC', 'NJ'] };
+    const input = { year: 2026, quarter: 0, filer, draft: false };
+    const pages = async (figures: typeof several) => (await PDFDocument.load(await fillOfficialForm('940', { ...input, figures }))).getPageCount();
+    expect(await pages(several)).toBe(4);
+    expect(await pages({ ...several, states: ['NC'] })).toBe(3);
+    await expect(fillOfficialForm('940', { ...input, figures: { ...several, states: ['NC', 'ZZ'] } })).rejects.toThrow(/not on Schedule A/);
+    if (process.env.FORM_SAMPLES) writeFileSync(`${process.env.FORM_SAMPLES}/940-schedule-a.pdf`, await fillOfficialForm('940', { ...input, figures: several }));
   });
 
   it('spells out one state and skips the quarters at $500 or less', async () => {
