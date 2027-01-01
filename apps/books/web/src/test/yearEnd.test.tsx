@@ -104,6 +104,16 @@ describe('review and submit', () => {
     await waitFor(() => expect(sent(`${Y}/2026/accept`)).toEqual([{ items: [{ id: 'answer:944:toldToFile', value: 'yes' }] }]));
   });
 
+  it('keeps personal costs on a trip out of its business reason', async () => {
+    const trip = item({ id: 'proof:a', kind: 'proof', title: 'Mar 10 to Mar 12: 2 costs', ask: { type: 'text', label: 'Business reason' }, lines: [{ id: 'a', label: 'Mar 10 HOTEL', cents: 20_000 }, { id: 'b', label: 'Mar 12 TOYS', cents: 900 }] });
+    serve({ [`${Y}/2026`]: { ...review(), sections: [{ key: 'proof', title: 'Business reasons', items: [trip] }] }, [`${Y}/2026/accept`]: { accepted: 1, skipped: [] } });
+    renderWithProviders(<YearEndReview />);
+    fireEvent.click(await screen.findByLabelText('Mar 12 TOYS was for business'));
+    fireEvent.change(screen.getByPlaceholderText('Business reason'), { target: { value: 'Client visit in Raleigh' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent(`${Y}/2026/accept`)).toEqual([{ items: [{ id: 'proof:a', value: { text: 'Client visit in Raleigh', personal: ['b'] } }] }]));
+  });
+
   it('lists what Books posted by itself and takes one back', async () => {
     serve({ [`${Y}/2026`]: review(), '/organizations/org1/bank-transactions/undo': { undone: 1, skipped: [] } });
     renderWithProviders(<YearEndReview />);

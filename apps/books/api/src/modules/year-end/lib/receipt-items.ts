@@ -36,7 +36,7 @@ For each item give:
 - account: one number from the account list when use is "business" or "gift", or "none".
 - why: the reason in under 12 words.
 
-Never call an item business only because the company paid for it. When an item could as easily be personal, use "unclear". Groceries are "personal", not "meal".
+Never call an item business only because the company paid for it. When an item could as easily be personal, use "unclear". Groceries are "personal", not "meal". When the receipt is billed to another business or group, use "unclear" and name it in why.
 
 Also give the receipt's own total, sales tax, shipping, tip, other fees, and any discount taken off the whole receipt as a positive number. Use 0 for what is not printed. Copy amounts exactly as printed and never make one up to force the sum. Set readable to false when the picture or file cannot be read or is not a receipt or bill.`;
 

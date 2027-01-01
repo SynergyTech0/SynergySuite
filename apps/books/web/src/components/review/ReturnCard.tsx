@@ -15,6 +15,7 @@ const STATE: Record<ReturnRow['state'], [string, PillVariant]> = {
   accepted: ['Accepted', 'success'],
   rejected: ['Rejected', 'danger'],
 };
+const PAY_ONLINE: Record<string, number> = { 944: 2_500_00, 941: 2_500_00, 940: 500_00 };
 
 export function ReturnCard({ row, year, officialUrl }: { row: ReturnRow; year: number; officialUrl: (form: string, quarter: number) => string }) {
   const [open, setOpen] = useState(false);
@@ -34,6 +35,9 @@ export function ReturnCard({ row, year, officialUrl }: { row: ReturnRow; year: n
         <StatusPill status={row.state} label={label} variant={variant} />
       </div>
       {row.note && <p className="mt-2 text-sm text-gray-600">{row.note}</p>}
+      {row.owedCents !== null && row.owedCents > (PAY_ONLINE[row.form] ?? Infinity) && (
+        <p className="mt-2 text-sm text-gray-600">The IRS wants an amount this size paid online, through EFTPS or its business tax account, not by check.</p>
+      )}
       {row.gaps.length > 0 && (
         <div className="mt-3">
           <Gaps gaps={gaps} />

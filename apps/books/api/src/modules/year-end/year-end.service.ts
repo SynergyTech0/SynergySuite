@@ -6,7 +6,9 @@ import { AccountService } from '../account/account.service';
 import { AccountSubType, AccountType, NormalBalance } from '../account/dto/account.dto';
 import { BankAutoCategorizeService, type Suggestion } from '../banking/bank-autocat.service';
 import { readHomeOffice, readSplit, type SplitPart } from '../banking/bank-split';
+import { cleanText } from '../banking/bank-text';
 import { BankTransactionService } from '../banking/bank-transaction.service';
+import { vendorName } from '../banking/vendor-name';
 import { Filings, type FormName, type Person } from '../efile/lib/filings';
 import { isWageAccount } from '../efile/lib/wages';
 import { rulesFor, type YearRules } from '../efile/lib/rules';
@@ -20,7 +22,7 @@ import { JournalSource, JournalType } from '../journal/dto/journal.dto';
 import { JournalService } from '../journal/journal.service';
 import { ReceiptInboxService } from '../receipt-inbox/receipt-inbox.service';
 import { VendorService } from '../vendor/vendor.service';
-import { MEALS, mealsAccount, NOT_DEDUCTIBLE, notDeductibleAccount, settleReceipt, splitParts, treatmentOf, writeOff, type ChartAccount, type ReceiptPart } from './lib/receipt-items';
+import { drawAccount, MEALS, mealsAccount, NOT_DEDUCTIBLE, notDeductibleAccount, settleReceipt, splitParts, treatmentOf, writeOff, type ChartAccount, type ReceiptPart } from './lib/receipt-items';
 import { guessReturnLine } from './lib/return-lines';
 import {
   checkItems,
@@ -91,6 +93,8 @@ type BankRow = Prisma.BankTransactionGetPayload<{
     inboxReceipts: { select: { id: true; vendor: true } };
   };
 }>;
+
+const payeeLabel = (text: string | null): string => (text && (vendorName(text)?.text || cleanText(text))) || 'Payment';
 
 @Injectable()
 export class YearEndService {
@@ -238,7 +242,7 @@ export class YearEndService {
   private spend(g: Awaited<ReturnType<YearEndService['gather']>>): SpendLine[] {
     return g.rows
       .filter((r) => r.transactionType === 'DEBIT' && r.matchedJournalId)
-      .map((r) => ({ id: r.id, date: day(r.transactionDate), label: r.description ?? '', cents: cents(r.amount), account: r.categoryAccount, receipt: r.inboxReceipts.length > 0 }));
+      .map((r) => ({ id: r.id, date: day(r.transactionDate), label: payeeLabel(r.description), cents: cents(r.amount), account: r.categoryAccount, receipt: r.inboxReceipts.length > 0 }));
   }
 
   private bankItems(g: Awaited<ReturnType<YearEndService['gather']>>, duplicates: Set<string>, handled: Set<string>): ReviewItem[] {
@@ -521,7 +525,13 @@ export class YearEndService {
         }
         const text = typeof given.text === 'string' ? given.text.trim().slice(0, 500) : '';
         if (text.length < 5) throw new BadRequestException('Write where you were, who with, and the business reason');
-        for (const id of lines) await this.settle(org, year, `proof:${id}`, { text }, by);
+        const personal = new Set(Array.isArray(given.personal) ? given.personal.filter((id) => lines.includes(id as string)) : []);
+        const draw = personal.size ? drawAccount(g.chart, readHomeOffice(g.settings)?.ownerAccountId) : undefined;
+        if (personal.size && !draw) throw new BadRequestException('Add an owner’s draws account first');
+        for (const id of lines) {
+          if (personal.has(id)) await this.rebook(org, g.rows.find((r) => r.id === id)!, [{ accountId: draw!.id, cents: cents(g.rows.find((r) => r.id === id)!.amount), note: 'personal' }]);
+          else await this.settle(org, year, `proof:${id}`, { text }, by);
+        }
         return;
       }
       case 'check':
@@ -549,7 +559,10 @@ export class YearEndService {
     if (skipped.length) throw new BadRequestException(skipped[0].reason);
   }
 
-  private async rebook(org: string, row: BankRow, parts: SplitPart[]) {
+  private async rebook(org: string, seen: BankRow, parts: SplitPart[]) {
+    const now = await this.prisma.bankTransaction.findUniqueOrThrow({ where: { id: seen.id }, select: { metadata: true, matchedJournalId: true, categoryAccountId: true } });
+    if (now.categoryAccountId !== seen.categoryAccountId || now.matchedJournalId !== seen.matchedJournalId || JSON.stringify(now.metadata) !== JSON.stringify(seen.metadata)) throw new ConflictException('This payment just changed. Look at it again');
+    const row = { ...seen, ...now };
     const to = (list: SplitPart[]) =>
       list.length > 1
         ? { id: row.id, accountId: list[0].accountId, parts: list.map((p) => ({ accountId: p.accountId, amount: p.cents / 100, ...(p.note && { note: p.note }) })) }

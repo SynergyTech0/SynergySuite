@@ -36,6 +36,7 @@ export function ReviewRow({ item, busy, problem, onAccept }: { item: ReviewItem;
   const [value, setValue] = useState('');
   const [other, setOther] = useState(false);
   const [picks, setPicks] = useState<Record<string, string>>({});
+  const [personal, setPersonal] = useState<string[]>([]);
   const accounts = useAccounts().data;
   const { ask, suggestion } = item;
   const label = item.kind === 'account-line' ? suggestion && lineText(suggestion.label) : suggestion?.label;
@@ -59,10 +60,20 @@ export function ReviewRow({ item, busy, problem, onAccept }: { item: ReviewItem;
       {item.lines && item.lines.length > 1 && (
         <details className="mt-1 text-sm text-gray-600">
           <summary className="cursor-pointer text-primary-700">Show the {item.lines.length} payments</summary>
+          {ask?.type === 'text' && <p className="mt-1">Untick any that were personal. Those become your draw.</p>}
           <ul className="mt-1 max-h-64 overflow-y-auto">
             {item.lines.map((l, i) => (
               <li key={i} className="flex justify-between gap-4 py-0.5">
                 <span>
+                  {ask?.type === 'text' && l.id && (
+                    <input
+                      type="checkbox"
+                      className="mr-2"
+                      aria-label={`${l.label} was for business`}
+                      checked={!personal.includes(l.id)}
+                      onChange={() => setPersonal((p) => (p.includes(l.id!) ? p.filter((id) => id !== l.id) : [...p, l.id!]))}
+                    />
+                  )}
                   {l.label}
                   {l.note && <span className="ml-2 text-amber-700">{l.note}</span>}
                 </span>
@@ -136,7 +147,7 @@ export function ReviewRow({ item, busy, problem, onAccept }: { item: ReviewItem;
           </form>
         )}
         {ask?.type === 'text' && (
-          <form className="flex gap-2 flex-1 min-w-[16rem]" onSubmit={(e) => { e.preventDefault(); send({ text: value }); }}>
+          <form className="flex gap-2 flex-1 min-w-[16rem]" onSubmit={(e) => { e.preventDefault(); send({ text: value, ...(personal.length && { personal }) }); }}>
             <input className="input text-sm py-1 flex-1" aria-label={`${ask.label} for ${item.title}`} placeholder={ask.label} maxLength={500} value={value} onChange={(e) => setValue(e.target.value)} />
             <button className="btn-secondary text-xs py-1.5 px-3" disabled={busy || value.trim().length < 5}>Save</button>
             <button type="button" className="text-xs text-gray-600 hover:underline" disabled={busy} onClick={() => send({ drop: true })}>

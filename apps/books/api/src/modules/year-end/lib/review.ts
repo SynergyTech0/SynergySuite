@@ -26,7 +26,7 @@ export type ReviewItem = {
   ask?: Ask;
   link?: { label: string; to: string };
   copy?: { label: string; text: string };
-  lines?: { label: string; cents: number; note?: string }[];
+  lines?: { id?: string; label: string; cents: number; note?: string }[];
   also?: string[];
   seal: string;
 };
@@ -317,7 +317,7 @@ export function proofItems(lines: SpendLine[], settled: Set<string>): ReviewItem
       ruleKeys: [...new Set(trip.flatMap(({ keys }) => keys))],
       suggestion: null,
       ask: { type: 'text', label: 'Business reason' },
-      lines: trip.map(({ l }) => ({ label: `${shortDay(l.date)} ${l.label}`, cents: l.cents, ...(!l.receipt && l.cents >= PROOF_FROM && { note: 'No receipt' }) })),
+      lines: trip.map(({ l }) => ({ id: l.id, label: `${shortDay(l.date)} ${l.label}`, cents: l.cents, ...(!l.receipt && l.cents >= PROOF_FROM && { note: 'No receipt' }) })),
       also: trip.map(({ l }) => l.id),
       ...(missing && { link: { label: 'Add receipts', to: '/receipts' } }),
     });
