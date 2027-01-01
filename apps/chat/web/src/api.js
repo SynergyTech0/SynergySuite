@@ -46,6 +46,13 @@ export const api = {
   whiteboard: id => req('POST', `/api/channels/${id}/whiteboard`),
   markRead: (id, lastMessageId) => req('POST', `/api/channels/${id}/read`, { lastMessageId }),
   search: (q, ws) => req('GET', `/api/search?q=${encodeURIComponent(q)}${ws ? `&ws=${ws}` : ''}`),
+  plannerBoards: () => req('GET', '/api/planner/boards'),
+  plannerLists: boardId => req('GET', `/api/planner/boards/${boardId}/lists`),
+  plannerCard: cardId => req('GET', `/api/planner/cards/${cardId}`),
+  plannerLinks: id => req('GET', `/api/planner/channels/${id}`),
+  plannerConnect: (id, boardId, events) => req('PUT', `/api/planner/channels/${id}/boards/${boardId}`, { events }),
+  plannerDisconnect: (id, boardId) => req('DELETE', `/api/planner/channels/${id}/boards/${boardId}`),
+  plannerCreate: (id, card) => req('POST', `/api/planner/channels/${id}/cards`, card),
   // Upload an attachment; the server stores it in SynergyDrive and returns
   // { id, name, size, url }. Uses FormData so the browser sets the multipart
   // boundary — do NOT set Content-Type by hand here.

@@ -7,6 +7,7 @@ const api = require('./api');
 const hub = require('./ws');
 const compliance = require('./compliance');
 const teams = require('./teams');
+const planner = require('./planner');
 
 const { identify, optionsFromEnv } = require('@synergy/identity');
 const { baseApp, errorHandler, serveSpa } = require('@synergy/server');
@@ -38,10 +39,12 @@ async function main() {
     try {
       const ident = identifyRequest(req);
       if (!ident) return res.status(401).json({ error: 'unauthenticated' });
+      req.identity = ident;
       req.user = await db.upsertUser(ident.email, ident.name);
       next();
     } catch (e) { next(e); }
   });
+  app.use('/api/planner', planner.router);
   app.use('/api', api);
 
   app.use(errorHandler('chat'));
@@ -69,6 +72,7 @@ async function main() {
 
   server.listen(PORT, () => console.log(`SynergyChat listening on :${PORT}`));
   compliance.startRetentionSweep();
+  planner.start();
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

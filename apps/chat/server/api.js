@@ -4,7 +4,9 @@ const hub = require('./ws');
 const compliance = require('./compliance');
 const suiteSearch = require('./search');
 const whiteboard = require('./whiteboard');
+const planner = require('./planner');
 const { SearchInputError } = require('@synergy/search');
+const { appUrl } = require('@synergy/config');
 
 const router = express.Router();
 const wrap = fn => (req, res, next) => fn(req, res).catch(next);
@@ -39,7 +41,9 @@ router.post('/upload', express.raw({ type: () => true, limit: '64mb' }), wrap(as
 }));
 
 const MSG_COLS = `m.id, m.channel_id, m.user_id, m.parent_id, m.body,
-  m.created_at, m.edited_at, m.deleted_at`;
+  m.created_at, m.edited_at, m.deleted_at,
+  (SELECT json_build_object('boardId', pc.board_id, 'cardId', pc.card_id, 'key', pc.card_key, 'created', pc.created)
+     FROM planner_cards pc WHERE pc.message_id = m.id) AS planner`;
 
 async function messageRow(id) {
   const { rows } = await db.q(
@@ -56,9 +60,11 @@ router.get('/me', wrap(async (req, res) => {
   const me = req.user;
   const workspaces = await db.userWorkspaces(me.id);
   const online = hub.onlineIds();
-  const directory = (await db.q('SELECT id, email, name, color FROM users ORDER BY name')).rows;
+  const directory = (await db.q('SELECT id, email, name, color FROM users WHERE NOT is_app ORDER BY name')).rows;
+  const apps = (await db.q('SELECT id, name, color, is_app FROM users WHERE is_app')).rows;
+  const plannerUrl = appUrl('planner');
   if (!workspaces.length) {
-    return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, channels: [], browsable: [], online });
+    return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, apps, plannerUrl, channels: [], browsable: [], online });
   }
   let wsId = Number(req.query.ws) || 0;
   if (!workspaces.some(w => Number(w.id) === wsId)) wsId = Number(workspaces[0].id);
@@ -91,7 +97,7 @@ router.get('/me', wrap(async (req, res) => {
        (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = $1)
      ORDER BY lower(c.name)`, [me.id, wsId])).rows;
 
-  res.json({ me, workspaces, activeWorkspace: wsId, users, directory, channels, browsable, online });
+  res.json({ me, workspaces, activeWorkspace: wsId, users, directory, apps, plannerUrl, channels, browsable, online });
 }));
 
 // ---- workspaces ----
@@ -145,6 +151,7 @@ router.post('/channels/:id/invite', wrap(async (req, res) => {
   if (!await db.isMember(chId, req.user.id)) return res.status(403).json({ error: 'not a member' });
   const ch = (await db.q(`SELECT * FROM channels WHERE id = $1 AND kind <> 'dm'`, [chId])).rows[0];
   if (!ch) return res.status(404).json({ error: 'not found' });
+  if (!(await db.q('SELECT 1 FROM users WHERE id = $1 AND NOT is_app', [userId])).rows[0]) return res.status(404).json({ error: 'no such person' });
   // Inviting into a channel also brings the person into that channel's workspace.
   if (ch.workspace_id) {
     await db.q('INSERT INTO workspace_members (workspace_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ch.workspace_id, userId]);
@@ -274,7 +281,8 @@ router.post('/channels/:id/messages', wrap(async (req, res) => {
     `UPDATE channel_members SET last_read_msg = GREATEST(last_read_msg, $3)
      WHERE channel_id = $1 AND user_id = $2`, [chId, req.user.id, msg.id]);
   hub.broadcastChannel(chId, { type: 'message.new', message: msg });
-  res.json(msg);
+  const notice = await planner.syncReply(req.identity, parentId, msg.id, body);
+  res.json(notice ? { ...msg, notice } : msg);
 }));
 
 // ---- whiteboard: the channel's board in the Whiteboard app, which every member can draw on ----
@@ -318,7 +326,8 @@ router.patch('/messages/:id', wrap(async (req, res) => {
   const msg = await messageRow(id);
   dlp.report(id);
   hub.broadcastChannel(Number(rows[0].channel_id), { type: 'message.edited', message: msg });
-  res.json(msg);
+  const notice = await planner.syncChange(req.identity, id, body);
+  res.json(notice ? { ...msg, notice } : msg);
 }));
 
 router.delete('/messages/:id', wrap(async (req, res) => {
@@ -330,7 +339,8 @@ router.delete('/messages/:id', wrap(async (req, res) => {
     channelId: Number(rows[0].channel_id),
     parentId: rows[0].parent_id ? Number(rows[0].parent_id) : null,
   });
-  res.json({ ok: true });
+  const notice = await planner.syncChange(req.identity, id, null);
+  res.json(notice ? { ok: true, notice } : { ok: true });
 }));
 
 router.post('/messages/:id/reactions', wrap(async (req, res) => {

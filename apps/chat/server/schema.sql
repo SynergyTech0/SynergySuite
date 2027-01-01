@@ -99,3 +99,32 @@ ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS source TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS workspaces_source_uq ON workspaces (source) WHERE source IS NOT NULL;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS source_key TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS channels_source_key_uq ON channels (workspace_id, source_key) WHERE source_key IS NOT NULL;
+
+-- Planner boards connected to channels. The Planner app's own posts come from an is_app user.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_app BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS planner_links (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    board_id    TEXT NOT NULL,
+    board_title TEXT NOT NULL,
+    events      TEXT[] NOT NULL,
+    linked_by   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    subject     TEXT NOT NULL,
+    since       TIMESTAMPTZ NOT NULL,
+    seen        TEXT[] NOT NULL DEFAULT '{}',
+    paused      BOOLEAN NOT NULL DEFAULT false,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (channel_id, board_id)
+);
+CREATE TABLE IF NOT EXISTS planner_cards (
+    message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    board_id    TEXT NOT NULL,
+    card_id     TEXT NOT NULL,
+    card_key    TEXT,
+    created     BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS planner_cards_card_idx ON planner_cards (card_id);
+CREATE TABLE IF NOT EXISTS planner_comments (
+    message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    comment_id  TEXT NOT NULL UNIQUE
+);
