@@ -43,7 +43,7 @@ export class ReceiptReaderService {
     const [reads, receipts] = await Promise.all([
       this.reads(organizationId),
       this.prisma.inboxReceipt.findMany({
-        where: { organizationId, status: { in: ['ATTACHED', 'NEW'] }, kind: { in: ['RECEIPT', 'INVOICE'] }, owner: { not: 'PERSONAL' }, currency: 'USD', amount: { not: null }, files: { some: {} } },
+        where: { organizationId, OR: [{ status: 'ATTACHED' }, { status: 'NEW', owner: { not: 'PERSONAL' } }], kind: { in: ['RECEIPT', 'INVOICE'] }, currency: 'USD', amount: { not: null }, files: { some: {} } },
         select: { id: true },
         orderBy: [{ status: 'asc' }, { docDate: 'desc' }],
       }),
