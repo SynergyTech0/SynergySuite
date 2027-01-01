@@ -26,6 +26,8 @@ export type ReviewItem = {
   ask?: Ask;
   link?: { label: string; to: string };
   copy?: { label: string; text: string };
+  lines?: { label: string; cents: number; note?: string }[];
+  also?: string[];
   seal: string;
 };
 
@@ -45,37 +47,62 @@ const GOODS = /\b(software|subscriptions?|hosting|cloud|infrastructure|data serv
 const WORK = /\b(contract\w*|freelanc\w*|professional|consult\w*|legal|accounting|rent|lease|commissions?)\b/i;
 const LEGAL = /\b(legal|attorney|law)\b/i;
 
-export function guessMerchant(u: UntiedMerchant, accounts: PaidAccount[], rules: YearRules): ReviewItem['suggestion'] {
+export function guessMerchant(u: { merchant: string; notByCard: number }, accounts: PaidAccount[], rules: YearRules): ReviewItem['suggestion'] {
   const names = accounts.map((a) => a.name);
   const legal = LEGAL.test(u.merchant) || names.some((n) => LEGAL.test(n));
   if (!legal && u.notByCard < rules.nonemployeeMinimum) return { label: 'No 1099', value: 'none', sure: 'high', why: `Under the ${dollars(rules.nonemployeeMinimum)} a year that needs a form` };
-  if (!names.length) return null;
-  if (names.every((n) => GOODS.test(n) && !WORK.test(n))) return { label: 'No 1099', value: 'none', sure: 'high', why: `Booked as ${names.join(' and ')}, which isn’t contract work` };
-  if (names.every((n) => WORK.test(n))) return { label: 'Yes, ask for a W-9', value: 'contractor', sure: 'medium', why: `Booked as ${names.join(' and ')}` };
+  if (names.length && names.every((n) => GOODS.test(n) && !WORK.test(n))) return { label: 'No 1099', value: 'none', sure: 'high', why: `Booked as ${names.join(' and ')}, which isn’t contract work` };
   return null;
 }
 
 export const MERCHANT_OPTIONS = [
-  { value: 'none', label: 'No 1099: a store, software or other company' },
-  { value: 'contractor', label: 'Yes: they worked for us in the U.S.' },
-  { value: 'abroad', label: 'They worked for us from outside the U.S.' },
+  { value: 'contractor', label: 'Yes, in the U.S.: needs a W-9' },
+  { value: 'abroad', label: 'Yes, from abroad: needs a W-8BEN' },
+  { value: 'none', label: 'No 1099' },
 ];
 
-export function merchantItems(untied: UntiedMerchant[], accounts: (u: UntiedMerchant) => PaidAccount[], rules: YearRules): ReviewItem[] {
-  return untied
-    .filter((u) => !u.answer && u.notByCard >= rules.attorneyProceedsMinimum)
-    .map((u) =>
+export function samePerson(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((n) => n.toUpperCase().replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(Boolean));
+  if (x.length < 2 || y.length < 2 || x[x.length - 1] !== y[y.length - 1]) return false;
+  const [short, long] = x[0].length <= y[0].length ? [x[0], y[0]] : [y[0], x[0]];
+  return short === long || (short.length >= 3 && long.length - short.length <= 2 && long.endsWith(short));
+}
+
+export function merchantItems(untied: UntiedMerchant[], accounts: (u: UntiedMerchant) => PaidAccount[], rules: YearRules, known: { name: string; cents: number }[] = []): ReviewItem[] {
+  const groups: UntiedMerchant[][] = [];
+  for (const u of untied.filter((x) => !x.answer && x.notByCard > 0).sort((a, b) => b.notByCard - a.notByCard)) {
+    const group = groups.find((g) => g.some((x) => samePerson(x.merchant, u.merchant)));
+    if (group) group.push(u);
+    else groups.push([u]);
+  }
+  return groups.flatMap((group) => {
+    const [first, ...others] = group;
+    const cents = group.reduce((t, u) => t + u.notByCard, 0);
+    const elsewhere = known.find((k) => samePerson(k.name, first.merchant));
+    if (cents + (elsewhere?.cents ?? 0) < rules.attorneyProceedsMinimum) return [];
+    const paid = [...new Map(group.flatMap(accounts).map((a) => [a.name, a])).values()];
+    const payments = group.reduce((t, u) => t + u.payments.length, 0);
+    const names = paid.map((a) => a.name).join(' and ');
+    return [
       sealed({
-        id: `merchant:${u.merchant}`,
+        id: `merchant:${first.merchant}`,
         kind: 'merchant',
-        title: `Was ${u.merchant} a contractor?`,
-        detail: `${count(u.payments.length, 'payment')} not made by card.`,
-        cents: u.notByCard,
+        title: `Was ${first.merchant} a contractor?`,
+        detail: [
+          `${count(payments, 'payment')} not made by card${names ? `, booked as ${names}` : ''}.`,
+          others.length ? `The bank also spells the name ${others.map((o) => o.merchant).join(', ')}.` : '',
+          elsewhere ? `You already have a vendor named ${elsewhere.name}.` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        cents,
         ruleKeys: ['contractors'],
-        suggestion: guessMerchant(u, accounts(u), rules),
+        suggestion: guessMerchant({ merchant: first.merchant, notByCard: cents + (elsewhere?.cents ?? 0) }, paid, rules),
         ask: { type: 'choice', options: MERCHANT_OPTIONS },
+        ...(others.length && { also: others.map((o) => o.merchant) }),
       }),
-    );
+    ];
+  });
 }
 
 export const w9Request = (name: string, company: string, year: number): string =>
@@ -262,25 +289,48 @@ export function needsProof(account: { name: string; accountType: string } | null
 
 export type SpendLine = { id: string; date: string; label: string; cents: number; account: { name: string; accountType: string } | null; receipt: boolean };
 
+const DAY = 86_400_000;
+const TRIP_GAP = 3;
+const shortDay = (d: string): string => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
 export function proofItems(lines: SpendLine[], settled: Set<string>): ReviewItem[] {
-  return lines
+  const open = lines
     .filter((l) => !settled.has(`proof:${l.id}`))
     .map((l) => ({ l, keys: needsProof(l.account, l.cents) }))
     .filter(({ keys }) => keys.length)
-    .map(({ l, keys }) => {
-      const missing = !l.receipt && l.cents >= PROOF_FROM;
-      return sealed({
-        id: `proof:${l.id}`,
-        kind: 'proof',
-        title: `${l.date} ${l.label}`,
-        detail: `${missing ? 'No receipt yet. ' : ''}${keys.includes('meals') ? 'Who was there, and what was it for?' : keys.includes('travel') ? 'Where to, and for what business?' : 'What was the business reason?'}`,
-        cents: l.cents,
-        ruleKeys: keys,
-        suggestion: null,
-        ask: { type: 'text', label: 'Business reason' },
-        ...(missing && { link: { label: 'Add the receipt', to: '/receipts' } }),
-      });
+    .sort((a, b) => a.l.date.localeCompare(b.l.date));
+  const trips: (typeof open)[] = [];
+  for (const x of open) {
+    const last = trips[trips.length - 1]?.at(-1);
+    if (last && (Date.parse(x.l.date) - Date.parse(last.l.date)) / DAY <= TRIP_GAP) trips[trips.length - 1].push(x);
+    else trips.push([x]);
+  }
+  return trips.map((trip) => {
+    const [from, to] = [trip[0].l.date, trip[trip.length - 1].l.date];
+    const missing = trip.filter(({ l }) => !l.receipt && l.cents >= PROOF_FROM).length;
+    return sealed({
+      id: `proof:${trip[0].l.id}`,
+      kind: 'proof',
+      title: `${shortDay(from)}${to === from ? '' : ` to ${shortDay(to)}`}: ${trip.length === 1 ? trip[0].l.label : `${trip.length} costs`}`,
+      detail: `Where were you, who with, and what was the business?${missing ? ` ${missing === 1 ? 'One cost' : `${missing} costs`} of $75 or more ${missing === 1 ? 'has' : 'have'} no receipt.` : ''}`,
+      cents: trip.reduce((t, { l }) => t + l.cents, 0),
+      ruleKeys: [...new Set(trip.flatMap(({ keys }) => keys))],
+      suggestion: null,
+      ask: { type: 'text', label: 'Business reason' },
+      lines: trip.map(({ l }) => ({ label: `${shortDay(l.date)} ${l.label}`, cents: l.cents, ...(!l.receipt && l.cents >= PROOF_FROM && { note: 'No receipt' }) })),
+      also: trip.map(({ l }) => l.id),
+      ...(missing && { link: { label: 'Add receipts', to: '/receipts' } }),
     });
+  });
+}
+
+const EATERY =
+  /\b(mc ?donald\w*|burger|wendy\w*|taco|checkers|chick-? ?fil|subway|jersey mike|ihop|panera|culver\w*|perkins|chipotle|bojangles|little caesars|domino\w*|papa john|popeyes|kfc|arby\w*|sonic|zaxby|cook ?out|five guys|whataburger|denny\w*|waffle|cracker barrel|applebee|olive garden|starbucks|dunkin|coffee|cafe|espresso|bakery|bagel|donut|deli|bbq|barbe\w*|grill\w*|restaurant|steak\w*|sushi|ramen|noodle|pizza|tavern|brew\w*|kitchen|diner|bistro|doordash|uber ?eats|grubhub)\b/i;
+
+export const looksLikeMeal = (label: string): boolean => EATERY.test(label);
+
+export function mealLines(lines: SpendLine[]): SpendLine[] {
+  return lines.filter((l) => l.account?.accountType === 'EXPENSE' && /\btravel|entertainment/i.test(l.account.name) && !/\bmeals?\b/i.test(l.account.name) && looksLikeMeal(l.label));
 }
 
 export const BIG_BUY = 250_000;
@@ -291,6 +341,22 @@ export function checkItems(
 ): ReviewItem[] {
   const items: ReviewItem[] = [];
   const { wages } = input;
+  const meals = mealLines(input.lines);
+  if (meals.length) {
+    const cents = meals.reduce((t, l) => t + l.cents, 0);
+    items.push(
+      sealed({
+        id: 'check:meals',
+        kind: 'check',
+        title: `${count(meals.length, 'meal')} booked with travel`,
+        detail: 'Travel counts in full and meals at half, so they can’t share an account on the return.',
+        cents,
+        ruleKeys: ['meals', 'travel'],
+        suggestion: { label: 'Move them to a Meals account', value: meals.map((l) => l.id), sure: 'medium' },
+        lines: meals.map((l) => ({ label: `${l.date} ${l.label}`, cents: l.cents })),
+      }),
+    );
+  }
   if (wages && Math.abs(wages.gross - wages.ledger) > 100) {
     const gap = wages.gross - wages.ledger;
     const exact = gap > 0 && gap === wages.withheld;

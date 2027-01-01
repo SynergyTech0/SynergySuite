@@ -56,6 +56,23 @@ export function ReviewRow({ item, busy, problem, onAccept }: { item: ReviewItem;
         {item.cents !== undefined && <span className="text-sm tabular-nums text-gray-900 shrink-0">{money(item.cents)}</span>}
       </div>
 
+      {item.lines && item.lines.length > 1 && (
+        <details className="mt-1 text-sm text-gray-600">
+          <summary className="cursor-pointer text-primary-700">Show the {item.lines.length} payments</summary>
+          <ul className="mt-1 max-h-64 overflow-y-auto">
+            {item.lines.map((l, i) => (
+              <li key={i} className="flex justify-between gap-4 py-0.5">
+                <span>
+                  {l.label}
+                  {l.note && <span className="ml-2 text-amber-700">{l.note}</span>}
+                </span>
+                <span className="tabular-nums">{money(l.cents)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       {ask?.type === 'parts' && (
         <table className="mt-2 w-full text-sm">
           <tbody>

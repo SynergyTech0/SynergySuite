@@ -22,6 +22,7 @@ export type ReviewItem = {
   ask?: ReviewAsk;
   link?: { label: string; to: string };
   copy?: { label: string; text: string };
+  lines?: { label: string; cents: number; note?: string }[];
   seal: string;
 };
 export type ReviewSection = { key: string; title: string; note: string; items: ReviewItem[] };

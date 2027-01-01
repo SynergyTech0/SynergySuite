@@ -107,7 +107,8 @@ export function readReceiptAnswer(value: unknown, accounts: AiAccount[]): Receip
   return { currency: words(v.currency, 3).toUpperCase() || 'USD', totalCents, taxCents, shippingCents, tipCents, feesCents, discountCents, items };
 }
 
-export const NOT_DEDUCTIBLE = { number: '6990', name: 'Not Deductible' };
+export const NOT_DEDUCTIBLE = { number: '6990', name: 'Not Deductible', description: 'Real costs the tax law doesn’t allow as a deduction' };
+export const MEALS = { number: '6810', name: 'Meals', description: 'Business meals, which count at half' };
 
 const live = (chart: ChartAccount[], type: string) => chart.filter((a) => a.isActive !== false && a.accountType === type);
 export const notDeductibleAccount = (chart: ChartAccount[]) => live(chart, 'EXPENSE').find((a) => /\b(?:non|not)[ -]?deductible\b/i.test(a.name));
@@ -156,8 +157,7 @@ export function settleReceipt(read: ReceiptRead, paidCents: number, chart: Chart
         return { use: item.use, account, treatment: item.use === 'gift' ? 'ask' : treatmentOf(account) };
       }
       case 'meal': {
-        const account = mealsAccount(chart);
-        return { use: 'meal', account, treatment: account ? 'half' : 'ask' };
+        return { use: 'meal', account: mealsAccount(chart), treatment: 'half' };
       }
       case 'entertainment':
         return { use: 'entertainment', account: notDeductibleAccount(chart), treatment: 'none' };
@@ -192,10 +192,10 @@ export const partNote = (items: string[]): string => {
   return text.length > 110 ? `${text.slice(0, 107)}...` : text;
 };
 
-export function splitParts(parts: ReceiptPart[], picks: Record<string, string>, notDeductibleId?: string): SplitPart[] | null {
+export function splitParts(parts: ReceiptPart[], picks: Record<string, string>, made: { none?: string; half?: string } = {}): SplitPart[] | null {
   const merged = new Map<string, { cents: number; items: string[] }>();
   for (const [i, p] of parts.entries()) {
-    const accountId = picks[String(i)] ?? p.accountId ?? (p.treatment === 'none' ? notDeductibleId : undefined);
+    const accountId = picks[String(i)] ?? p.accountId ?? (p.treatment === 'none' || p.treatment === 'half' ? made[p.treatment] : undefined);
     if (!accountId) return null;
     const at = merged.get(accountId) ?? { cents: 0, items: [] };
     at.cents += p.cents;

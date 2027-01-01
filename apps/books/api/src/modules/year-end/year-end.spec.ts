@@ -44,8 +44,8 @@ describe('reading a receipt', () => {
       [null, 6600, 'none'],
     ]);
     expect(s.writeOffCents).toBe(2200);
-    expect(splitParts(s.parts, {}, undefined)).toBeNull();
-    expect(splitParts(s.parts, {}, 'none')).toEqual([
+    expect(splitParts(s.parts, {})).toBeNull();
+    expect(splitParts(s.parts, {}, { none: 'none' })).toEqual([
       { accountId: 'meals', cents: 4400, note: 'Lunch with a client' },
       { accountId: 'none', cents: 6600, note: 'Concert tickets' },
     ]);
@@ -88,6 +88,7 @@ describe('picking a return line', () => {
     ['EXPENSE', 'Officer Compensation', '12'],
     ['EXPENSE', 'Payroll Taxes Expense', '17'],
     ['EXPENSE', 'Meals & Entertainment', 'meals-50'],
+    ['EXPENSE', 'Travel and Entertainment', '26'],
     ['EXPENSE', 'Penalties and Fines', 'not-deductible'],
     ['EXPENSE', 'Not Deductible', 'not-deductible'],
     ['EXPENSE', 'Merchant Processing Fees (COGS)', '26'],
@@ -118,10 +119,32 @@ describe('the review list', () => {
     const exp = (name: string) => [{ name, accountType: 'EXPENSE' }];
     expect(guessMerchant(untied('CLOUD CO', 900_000), exp('Cloud Infrastructure & Hosting'), rules)).toMatchObject({ value: 'none', sure: 'high' });
     expect(guessMerchant(untied('JO SAMPLE', 150_000), exp('Contractors & Freelancers'), rules)).toMatchObject({ value: 'none', sure: 'high' });
-    expect(guessMerchant(untied('JO SAMPLE', 200_000), exp('Contractors & Freelancers'), rules)).toMatchObject({ value: 'contractor', sure: 'medium' });
-    expect(guessMerchant(untied('SAMPLE LAW', 70_000), exp('Professional Fees'), rules)).toMatchObject({ value: 'contractor' });
+    expect(guessMerchant(untied('JO SAMPLE', 200_000), exp('Contractors & Freelancers'), rules)).toBeNull();
+    expect(guessMerchant(untied('SAMPLE LAW', 70_000), exp('Software'), rules)).not.toMatchObject({ why: expect.stringMatching(/Under/) });
+    expect(guessMerchant(untied('SAMPLE LAW', 70_000), exp('Professional Fees'), rules)).toBeNull();
     expect(guessMerchant(untied('MYSTERY', 300_000), [], rules)).toBeNull();
     expect(merchantItems([untied('A', 59_999), untied('B', 60_000)], () => [], rules).map((i) => i.id)).toEqual(['merchant:B']);
+  });
+
+  it('adds up one person the bank spells several ways before calling the sum small', () => {
+    const exp = () => [{ name: 'Professional Fees', accountType: 'EXPENSE' }];
+    const items = merchantItems([untied('ZORA SAMPLE', 190_000), untied('ORA SAMPLE', 20_000), untied('JO ANN DOE', 40_000), untied('JO DOE', 30_000), untied('MO SAMPLE', 61_000)], exp, rules);
+    expect(items.map((i) => [i.id, i.cents, i.also, i.suggestion?.value])).toEqual([
+      ['merchant:ZORA SAMPLE', 210_000, ['ORA SAMPLE'], undefined],
+      ['merchant:MO SAMPLE', 61_000, undefined, 'none'],
+      ['merchant:JO ANN DOE', 70_000, ['JO DOE'], 'none'],
+    ]);
+    expect(merchantItems([untied('ORA SAMPLE', 20_000)], exp, rules, [{ name: 'Zora Sample', cents: 195_000 }])[0].suggestion).toBeNull();
+  });
+
+  it('puts the costs of one trip together, so one reason covers them', () => {
+    const cost = (id: string, date: string, label: string, cents: number) => ({ id, date, label, cents, account: { name: 'Travel and Entertainment', accountType: 'EXPENSE' }, receipt: false });
+    const lines = [cost('a', '2026-03-10', 'SAMPLE HOTEL', 20_000), cost('b', '2026-03-12', 'MCDONALDS F1', 900), cost('c', '2026-03-20', 'SAMPLE GRILL', 1_500)];
+    const trips = proofItems(lines, new Set());
+    expect(trips.map((t) => [t.title, t.cents, t.also])).toEqual([['Mar 10 to Mar 12: 2 costs', 20_900, ['a', 'b']], ['Mar 20: SAMPLE GRILL', 1_500, ['c']]]);
+    expect(trips[0].detail).toMatch(/One cost of \$75 or more has no receipt/);
+    const move = checkItems({ year: 2026, lines, drawsCents: 0, wages: null }, new Set());
+    expect(move[0]).toMatchObject({ id: 'check:meals', cents: 2_400, suggestion: { value: ['b', 'c'] } });
   });
 
   const facts = (more: Partial<FormFacts> = {}): FormFacts => ({
@@ -170,7 +193,7 @@ describe('the review list', () => {
     expect(on('Travel', 7_500)).toEqual(['travel']);
     expect(on('Software & Subscriptions', 900_000)).toEqual([]);
     const line = { id: 'x', date: '2026-03-01', label: 'AIRLINE', cents: 30_000, account: { name: 'Travel', accountType: 'EXPENSE' }, receipt: false };
-    expect(proofItems([line], new Set())[0].detail).toMatch(/No receipt yet/);
+    expect(proofItems([line], new Set())[0].detail).toMatch(/has no receipt/);
     expect(proofItems([line], new Set(['proof:x']))).toEqual([]);
   });
 

@@ -13,13 +13,14 @@ import { rulesFor, type YearRules } from '../efile/lib/rules';
 import { OFFICIAL_FORMS } from '../efile/lib/official-forms';
 import type { Figure } from '../efile/lib/figure';
 import type { StoredFiling } from '../efile/lib/store';
+import type { W2 } from '../efile/lib/w2';
 import type { ImportedPay } from '../efile/lib/pay-import';
 import type { ExpenseUser } from '../expense/expense.service';
 import { JournalSource, JournalType } from '../journal/dto/journal.dto';
 import { JournalService } from '../journal/journal.service';
 import { ReceiptInboxService } from '../receipt-inbox/receipt-inbox.service';
 import { VendorService } from '../vendor/vendor.service';
-import { NOT_DEDUCTIBLE, notDeductibleAccount, settleReceipt, splitParts, treatmentOf, writeOff, type ReceiptPart } from './lib/receipt-items';
+import { MEALS, mealsAccount, NOT_DEDUCTIBLE, notDeductibleAccount, settleReceipt, splitParts, treatmentOf, writeOff, type ChartAccount, type ReceiptPart } from './lib/receipt-items';
 import { guessReturnLine } from './lib/return-lines';
 import {
   checkItems,
@@ -29,6 +30,7 @@ import {
   payeeItems,
   proofItems,
   questionItems,
+  samePerson,
   sealed,
   type FormFacts,
   type ReviewItem,
@@ -217,13 +219,13 @@ export class YearEndService {
     const byId = new Map(g.chart.map((a) => [a.id, a]));
     const counts = { full: 'Written off', half: 'Half written off', none: 'Not deductible', draw: 'Your draw', ask: 'You decide' };
     const parts = plan.parts.map((p) => ({
-      label: (p.accountId && byId.get(p.accountId)?.name) || (p.treatment === 'none' ? NOT_DEDUCTIBLE.name : 'Pick an account'),
+      label: (p.accountId && byId.get(p.accountId)?.name) || (p.treatment === 'none' ? NOT_DEDUCTIBLE.name : p.treatment === 'half' ? MEALS.name : 'Pick an account'),
       cents: p.cents,
       counts: p.use === 'gift' ? 'Up to $25 a person counts' : counts[p.treatment],
       accountId: p.accountId,
       items: p.items,
     }));
-    const open = plan.parts.some((p) => !p.accountId && p.treatment !== 'none');
+    const open = plan.parts.some((p) => !p.accountId && p.treatment !== 'none' && p.treatment !== 'half');
     return sealed({
       ...base,
       detail: row.matchedJournalId ? `Books writes off ${dollars(plan.before)} of this now. The items support ${dollars(plan.after)}.` : `The items support writing off ${dollars(plan.after)}.`,
@@ -343,6 +345,7 @@ export class YearEndService {
       g.report.untied,
       (u) => [...new Map(u.payments.flatMap((p) => (paidFrom.get(p.id) ?? []).map((a) => [a!.id, a!] as const))).values()],
       g.rules,
+      g.report.payees.map((p) => ({ name: p.name, cents: p.forms.reduce((t, f) => t + Object.values(f.boxes).reduce((s, b) => s + (b?.cents ?? 0), 0), 0) })),
     );
     const unmapped = g.f1120.federal.unmapped
       .filter((u) => byId.has(u.accountId))
@@ -405,7 +408,7 @@ export class YearEndService {
         const done = latest && ['approved', 'sent', 'accepted'].includes(latest.state);
         const figures = (f.form === '1120' ? (now.figures as { federal: { lines: Record<string, Figure> } }).federal : now.figures) as { lines?: Record<string, Figure> };
         const owed = { '944': '11', '941': '14', '940': '14', '1120': '35' }[f.form as string];
-        const states = f.form === 'W-2' ? [...new Set(g.statements.flatMap((p) => [p.state, ...(p.otherStates ?? []).map((o) => o.state)]))].filter((s): s is string => !!s && s !== 'NC') : [];
+        const states = f.form === 'W-2' ? [...new Set((now.figures as W2[]).flatMap((w) => w.states.map((x) => x.state)))].filter((x) => x !== 'NC') : [];
         return {
           ...f,
           state: done || (latest?.state === 'rejected' && latest.contentHash === now.contentHash) ? latest.state : now.gaps.length ? 'waiting' : 'ready',
@@ -478,19 +481,23 @@ export class YearEndService {
         const plan = this.receiptPlan(g, row);
         if (!plan || plan.problem) throw new BadRequestException(plan?.problem ?? 'Books has not read this receipt yet');
         const picks = suggested ? {} : (Object.fromEntries(Object.entries(fields(given.picks)).filter(([, v]) => g.chart.some((a) => a.id === v))) as Record<string, string>);
-        const none = plan.parts.some((p, i) => p.treatment === 'none' && !p.accountId && !picks[i]) ? await this.notDeductible(org, g.chart) : undefined;
-        const parts = splitParts(plan.parts, picks, none);
+        const lacks = (treatment: string) => plan.parts.some((p, i) => p.treatment === treatment && !p.accountId && !picks[i]);
+        const parts = splitParts(plan.parts, picks, { ...(lacks('none') && { none: await this.notDeductible(org) }), ...(lacks('half') && { half: await this.meals(org) }) });
         if (!parts) throw new BadRequestException('Pick an account for each part');
         await this.rebook(org, row, parts);
         return this.settle(org, year, item.id, parts.map((p) => ({ accountId: p.accountId, cents: p.cents })), by);
       }
       case 'merchant': {
-        if (value === 'none') return this.filings.tieMerchant(org, subject, null, by);
-        if (value !== 'contractor' && value !== 'abroad') throw new BadRequestException('Pick one of the choices');
-        const existing = g.payees.find((p) => p.name.toLowerCase() === subject.toLowerCase());
-        const vendorId = existing?.vendorId ?? (await this.vendors.create(org, { name: subject, is1099: value === 'contractor' })).id;
-        if (!existing) await this.filings.savePayee(org, vendorId, { kind: 'unknown', foreign: value === 'abroad' ? true : null, ...(value === 'abroad' && { workedInUs: null }), usualFor: 'services' }, by);
-        return this.filings.tieMerchant(org, subject, vendorId, by);
+        const names = [subject, ...(item.also ?? [])];
+        let vendorId: string | null = null;
+        if (value !== 'none') {
+          if (value !== 'contractor' && value !== 'abroad') throw new BadRequestException('Pick one of the choices');
+          const existing = g.payees.find((p) => samePerson(p.name, subject) || p.name.toLowerCase() === subject.toLowerCase());
+          vendorId = existing?.vendorId ?? (await this.vendors.create(org, { name: subject, is1099: value === 'contractor' })).id;
+          if (!existing) await this.filings.savePayee(org, vendorId, { kind: 'unknown', foreign: value === 'abroad', ...(value === 'abroad' && { workedInUs: null }), usualFor: 'services' }, by);
+        }
+        for (const name of names) await this.filings.tieMerchant(org, name, vendorId, by);
+        return;
       }
       case 'account-line':
         return this.filings.mapAccount(org, subject, typeof value === 'string' ? value : null, by);
@@ -502,16 +509,30 @@ export class YearEndService {
       }
       case 'proof': {
         const given = fields(value);
+        const lines = item.also ?? [subject];
         if (given.drop === true) {
-          const row = g.rows.find((r) => r.id === subject)!;
-          await this.rebook(org, row, [{ accountId: await this.notDeductible(org, g.chart), cents: cents(row.amount), note: 'no proof of the business reason' }]);
-          return this.settle(org, year, item.id, 'dropped', by);
+          const none = await this.notDeductible(org);
+          for (const id of lines) {
+            const row = g.rows.find((r) => r.id === id)!;
+            await this.rebook(org, row, [{ accountId: none, cents: cents(row.amount), note: 'no proof of the business reason' }]);
+            await this.settle(org, year, `proof:${id}`, 'dropped', by);
+          }
+          return;
         }
         const text = typeof given.text === 'string' ? given.text.trim().slice(0, 500) : '';
-        if (text.length < 5) throw new BadRequestException('Write who was there or where you went, and the business reason');
-        return this.settle(org, year, item.id, { text }, by);
+        if (text.length < 5) throw new BadRequestException('Write where you were, who with, and the business reason');
+        for (const id of lines) await this.settle(org, year, `proof:${id}`, { text }, by);
+        return;
       }
       case 'check':
+        if (item.id === 'check:meals') {
+          const meals = await this.meals(org);
+          for (const id of item.suggestion!.value as string[]) {
+            const row = g.rows.find((r) => r.id === id)!;
+            if (!readSplit(row.metadata)) await this.rebook(org, row, [{ accountId: meals, cents: cents(row.amount) }]);
+          }
+          return;
+        }
         if (item.id === 'check:wages') {
           if (!suggested) throw new BadRequestException('Open payroll to fix this');
           return this.addWithheld(org, year, g, item, by);
@@ -545,21 +566,22 @@ export class YearEndService {
     }
   }
 
-  private async notDeductible(org: string, chart: { id: string; accountNumber: string; name: string; accountType: string; isActive: boolean | null }[]): Promise<string> {
-    const fresh = await this.chart(org);
-    const found = notDeductibleAccount(fresh);
+  private notDeductible(org: string): Promise<string> {
+    return this.ensure(org, notDeductibleAccount, NOT_DEDUCTIBLE, AccountSubType.OTHER_EXPENSE);
+  }
+
+  private meals(org: string): Promise<string> {
+    return this.ensure(org, mealsAccount, MEALS, AccountSubType.OPERATING_EXPENSE);
+  }
+
+  private async ensure(org: string, find: (chart: ChartAccount[]) => ChartAccount | undefined, wanted: { number: string; name: string; description: string }, subType: AccountSubType): Promise<string> {
+    const chart = await this.chart(org);
+    const found = find(chart);
     if (found) return found.id;
-    const used = new Set([...chart, ...fresh].map((a) => a.accountNumber));
-    let number = Number(NOT_DEDUCTIBLE.number);
+    const used = new Set(chart.map((a) => a.accountNumber));
+    let number = Number(wanted.number);
     while (used.has(String(number))) number++;
-    const made = await this.accounts.create(org, {
-      code: String(number),
-      name: NOT_DEDUCTIBLE.name,
-      type: AccountType.EXPENSE,
-      subType: AccountSubType.OTHER_EXPENSE,
-      normalBalance: NormalBalance.DEBIT,
-      description: 'Real costs the tax law doesn’t allow as a deduction',
-    });
+    const made = await this.accounts.create(org, { code: String(number), name: wanted.name, type: AccountType.EXPENSE, subType, normalBalance: NormalBalance.DEBIT, description: wanted.description });
     return made.id;
   }
 

@@ -20,6 +20,7 @@ const COSTS: Rule[] = [
   [/\b(non|not)[ -]?deductible\b|penalt|\bfines?\b|political|lobby/, 'not-deductible', 'high', 'The law doesn’t allow this deduction'],
   [/\bfederal\b.*\bincome tax\b|^income tax(es)?( expense)?$/, 'federal-income-tax', 'high', 'Federal income tax isn’t deductible'],
   [/\bmeals?\b/, 'meals-50', 'high', 'Business meals count at half'],
+  [/\btravel\b/, '26', 'medium', 'Travel counts in full. Move any meals to their own account first, since they count at half'],
   [/\bentertainment\b|\bclubs?\b/, 'not-deductible', 'medium', 'Entertainment isn’t deductible'],
   [/\bofficers?\b.*\b(comp\w*|salar\w*|pay|wages?)\b|\bcompensation of officers\b/, '12', 'high', 'Officers’ pay has its own line'],
   [/\b(merchant|card|payment) processing\b|\bprocessing fees?\b/, '26', 'medium', 'Card fees usually go with other deductions'],
@@ -58,7 +59,7 @@ const ASSETS: Rule[] = [
 const DEBTS: Rule[] = [
   [/\b(owner|shareholder|officer|member|founder)s?\b/, 'L19', 'high', 'Loan from a shareholder'],
   [/\b(accounts payable|a\/p|trade payables?)\b/, 'L16', 'high', 'Owed to suppliers'],
-  [/\b(long[ -]term|mortgage)\b/, 'L20', 'high', 'Due in more than a year'],
+  [/\b(long[ -]term|mortgage)\b/, 'L20', 'medium', 'Due in more than a year. Pick line 17 if it’s due sooner'],
   [/\b(loans?|notes? payable|line of credit)\b/, 'L17', 'medium', 'Due within a year. Pick line 20 if it’s due later'],
   [/./, 'L18', 'high', 'Other short-term debts'],
 ];
