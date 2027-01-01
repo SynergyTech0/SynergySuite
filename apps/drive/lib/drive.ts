@@ -565,7 +565,7 @@ async function ensureFolders(me: Me, at: Place, parts: string[]): Promise<Place>
     const [made] = await q<{ id: string }>(
       `INSERT INTO items (space, library_id, owner, parent_id, kind, name, created_by, modified_by)
        VALUES ($1, $2, $3, $4, 'folder', $5, $6, $6)
-       ON CONFLICT (space, COALESCE(parent_id, '${NIL}'::uuid), lower(name)) WHERE trash_root IS NULL DO NOTHING
+       ON CONFLICT (space, COALESCE(parent_id, '${NIL}'::uuid), lower(name), (CASE WHEN trash_root IS NULL THEN '${NIL}'::uuid ELSE id END)) DO NOTHING
        RETURNING id`,
       [at.space, at.libraryId, at.owner, parentId, name, me.email],
     );
@@ -606,30 +606,31 @@ async function roomFor(at: Pick<Place, "libraryId" | "owner">): Promise<number> 
  * A file that is already there gets a new version, like saving over it.
  */
 export async function upload(
-  me: Me, target: Target, path: string, body: ReadableStream<Uint8Array> | null, declaredSize?: number, opts: { modifiedAt?: Date | null } = {},
+  me: Me, target: Target, path: string, body: ReadableStream<Uint8Array> | null, declaredSize?: number, opts: { modifiedAt?: Date | null; keepBoth?: boolean } = {},
 ): Promise<Item> {
   // A migration keeps the file's original date (never one in the future).
   const when = opts.modifiedAt && !Number.isNaN(opts.modifiedAt.getTime()) && opts.modifiedAt.getTime() <= Date.now() ? opts.modifiedAt : null;
   const parts = splitPath(path);
-  const name = parts.pop()!;
+  const given = parts.pop()!;
   let at = await place(me, target);
   const room = await roomFor(at);
   if (declaredSize !== undefined && declaredSize > room) throw new UserError("This file is bigger than your remaining storage", 413);
   if (parts.length) at = await ensureFolders(me, at, parts);
   const stored = await blobs.put(body, room);
-  const mime = mimeFor(name);
+  const mime = mimeFor(given);
   const text = isTextMime(mime) ? stored.head.toString("utf8").replace(/\u0000/g, "").slice(0, 200_000) : null;
   // An Office file labeled elsewhere (Purview, another Synergy app) keeps its label here.
   const labels = await policy().labels();
-  const embedded = isOfficeName(name) && stored.size <= OFFICE_MAX_BYTES ? officeLabel(await readBytes(stored.sha256, OFFICE_MAX_BYTES)) : null;
+  const embedded = isOfficeName(given) && stored.size <= OFFICE_MAX_BYTES ? officeLabel(await readBytes(stored.sha256, OFFICE_MAX_BYTES)) : null;
   const carried = matchLabel(labels, embedded?.id, embedded?.name);
   const initial = carried ?? labelById(labels, labels.defaultLabelId);
 
-  const out = await tx(async (tq) => {
+  const save = () => tx(async (tq) => {
+    const name = opts.keepBoth ? uniqueName(given, await siblingNames(tq, at.space, at.parentId)) : given;
     const [made] = await tq<{ id: string }>(
       `INSERT INTO items (space, library_id, owner, parent_id, kind, name, mime, size, sha256, version, text, created_by, modified_by, label_id, created_at, modified_at)
        VALUES ($1, $2, $3, $4, 'file', $5, $6, $7, $8, 1, $9, $10, $10, $11, COALESCE($12, now()), COALESCE($12, now()))
-       ON CONFLICT (space, COALESCE(parent_id, '${NIL}'::uuid), lower(name)) WHERE trash_root IS NULL DO NOTHING
+       ON CONFLICT (space, COALESCE(parent_id, '${NIL}'::uuid), lower(name), (CASE WHEN trash_root IS NULL THEN '${NIL}'::uuid ELSE id END)) DO NOTHING
        RETURNING id`,
       [at.space, at.libraryId, at.owner, at.parentId, name, mime, stored.size, stored.sha256, text, me.email, initial?.id.toLowerCase() ?? null, when],
     );
@@ -639,6 +640,7 @@ export async function upload(
       if (initial) await log(made.id, me, "labeled", `${initial.name}${carried ? " (from the file)" : " (default)"}`, tq);
       return { id: made.id, pruned: [] as string[] };
     }
+    if (opts.keepBoth) return null;
     const [cur] = await tq<Row>(
       "SELECT * FROM items WHERE space = $1 AND parent_id IS NOT DISTINCT FROM $2 AND lower(name) = lower($3) AND trash_root IS NULL FOR UPDATE",
       [at.space, at.parentId, name],
@@ -658,7 +660,10 @@ export async function upload(
     if (!cur.label_id && carried) await log(cur.id, me, "labeled", `${carried.name} (from the file)`, tq);
     return { id: cur.id, pruned: await pruneVersions(tq, cur) };
   });
-  await blobs.collect([stored.sha256, ...out.pruned], shaInUse);
+  let out = await save();
+  for (let i = 0; !out && i < 20; i++) out = await save();
+  await blobs.collect([stored.sha256, ...(out?.pruned ?? [])], shaInUse);
+  if (!out) throw new UserError("That folder was just changed; try again", 409);
   return (await listOne(me, out.id))!;
 }
 

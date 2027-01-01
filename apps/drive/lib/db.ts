@@ -51,9 +51,10 @@ CREATE INDEX IF NOT EXISTS items_space_idx ON items (space, parent_id);
 CREATE INDEX IF NOT EXISTS items_modified_idx ON items (modified_at DESC);
 CREATE INDEX IF NOT EXISTS items_trash_idx ON items (trash_root) WHERE trash_root IS NOT NULL;
 -- One live item per name in a folder, whatever the case.
-CREATE UNIQUE INDEX IF NOT EXISTS items_name_uniq ON items
-  (space, COALESCE(parent_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(name))
-  WHERE trash_root IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS items_live_name_uniq ON items
+  (space, COALESCE(parent_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(name),
+   (CASE WHEN trash_root IS NULL THEN '00000000-0000-0000-0000-000000000000'::uuid ELSE id END));
+DROP INDEX IF EXISTS items_name_uniq;
 CREATE INDEX IF NOT EXISTS items_search_idx ON items
   USING gin (to_tsvector('simple', name || ' ' || COALESCE(text, '')));
 

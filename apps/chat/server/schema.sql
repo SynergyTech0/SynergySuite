@@ -99,3 +99,54 @@ ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS source TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS workspaces_source_uq ON workspaces (source) WHERE source IS NOT NULL;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS source_key TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS channels_source_key_uq ON channels (workspace_id, source_key) WHERE source_key IS NOT NULL;
+
+-- Planner boards connected to channels. The Planner app's own posts come from an is_app user.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_app BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS planner_links (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    board_id    TEXT NOT NULL,
+    board_title TEXT NOT NULL,
+    events      TEXT[] NOT NULL,
+    linked_by   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    subject     TEXT NOT NULL,
+    since       TIMESTAMPTZ NOT NULL,
+    seen        TEXT[] NOT NULL DEFAULT '{}',
+    paused      BOOLEAN NOT NULL DEFAULT false,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (channel_id, board_id)
+);
+CREATE TABLE IF NOT EXISTS planner_cards (
+    message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    board_id    TEXT NOT NULL,
+    card_id     TEXT NOT NULL,
+    card_key    TEXT,
+    created     BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS planner_cards_card_idx ON planner_cards (card_id);
+CREATE TABLE IF NOT EXISTS planner_comments (
+    message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    comment_id  TEXT NOT NULL UNIQUE
+);
+
+-- Agents and webhooks: each one is an is_app user that belongs to one channel.
+CREATE TABLE IF NOT EXISTS channel_hooks (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id     BIGINT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,
+    out_url     TEXT,
+    out_on      TEXT NOT NULL DEFAULT 'mention' CHECK (out_on IN ('mention','all')),
+    out_secret  TEXT NOT NULL,
+    out_auth    TEXT,
+    created_by  BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    failures    INT NOT NULL DEFAULT 0,
+    paused      BOOLEAN NOT NULL DEFAULT false,
+    last_at     TIMESTAMPTZ,
+    last_error  TEXT
+);
+CREATE INDEX IF NOT EXISTS channel_hooks_channel_idx ON channel_hooks (channel_id);
+
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS drive_library TEXT;
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS drive_synced TEXT;

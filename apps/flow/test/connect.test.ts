@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runOp } from "../lib/connect";
+import { appPath, runOp } from "../lib/connect";
 import { UserError } from "../lib/util";
 
 const person = { email: "ada@example.com", subject: "sub-123", name: "Ada Lovelace" };
@@ -34,6 +34,28 @@ describe("Synergy steps", () => {
     });
     // A server-side call carries no Origin, so the apps' same-origin check lets it through.
     expect(Object.keys(calls[0].headers).map((h) => h.toLowerCase())).not.toContain("origin");
+  });
+
+  it("calls any app's own API as the person", async () => {
+    const { f, calls } = fake({ "POST http://books:": () => ({ id: 7 }), "GET http://books:": () => [1] });
+    const o = { fetch: f, env };
+    expect(await runOp("app.call", { app: "books", method: "POST", path: "/api/invoices", body: { total: 5 } }, person, o)).toEqual({ ok: true, result: { id: 7 } });
+    expect(JSON.parse(String(calls[0].body))).toEqual({ total: 5 });
+    expect(calls[0].headers["x-auth-request-email"]).toBe("ada@example.com");
+    expect(await runOp("app.call", { app: "books", method: "get", path: "/api/invoices?q=a%20b", body: { x: 1 } }, person, o)).toEqual({ ok: true, result: [1] });
+    expect(calls[1].body).toBeUndefined();
+    await expect(runOp("app.call", { app: "books", method: "POST", path: "/api/x", body: "{no" }, person, o)).rejects.toThrow(/JSON/);
+    await expect(runOp("app.call", { app: "books", method: "TRACE", path: "/api/x" }, person, o)).rejects.toThrow(UserError);
+    for (const app of ["auth", "admin", "vault", "flow", "devices", "sign", "nope"]) await expect(runOp("app.call", { app, method: "GET", path: "/api/x" }, person, o)).rejects.toThrow(UserError);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("keeps flows out of the routes apps use between themselves", () => {
+    for (const p of [
+      "/api/svc/tickets", "/api/SVC/tickets", "/api//svc/x", "/api/./svc/x", "/api/x/../svc/y", "/api/%73vc/x", "/api/x%2f..%2fsvc", "/api/compliance/search", "/api/internal/ai-settings",
+      "/api/admin/users", "//evil.example/api/x", "/api\\svc", "/api/a b", "/api/x#y", "/api/", "/login", "http://evil.example/api/x", "/api/x?a=b c", "/api/x\n/y",
+    ]) expect(() => appPath(p), p).toThrow(UserError);
+    for (const p of ["/api/tickets", "/api/tickets/12/notes", "/api/items?path=a/../b&x=%2F", "/api/people/a.b@example.com"]) expect(appPath(p)).toBe(p);
   });
 
   it("sends mail as a form post from the person's own mailbox", async () => {

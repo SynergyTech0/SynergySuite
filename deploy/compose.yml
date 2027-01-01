@@ -265,6 +265,10 @@ services:
     environment:
       <<: *app-env
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/chat
+      CHAT_WEBHOOK_ALLOW_HOSTS: ${CHAT_WEBHOOK_ALLOW_HOSTS:-}
+      DRIVE_INTERNAL_URL: http://drive:3180
+      CHAT_MAX_FILE_MB: ${CHAT_MAX_FILE_MB:-250}
+      CHAT_WEBHOOK_AGENT_TURNS: ${CHAT_WEBHOOK_AGENT_TURNS:-20}
 
   forms:
     image: ${SYNERGY_REGISTRY:-ghcr.io/synergytech0}/synergysuite-forms:${SYNERGY_IMAGE_TAG:-latest}

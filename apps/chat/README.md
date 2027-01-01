@@ -43,6 +43,59 @@ The Groups app owns Microsoft 365-style teams and pushes each one here as a work
 - `POST /api/svc/teams/:source/messages` `{ channelKey, email, body }` posts as that channel member.
 - `DELETE /api/svc/teams/:source` removes everyone from the workspace; messages stay.
 
+## Planner boards in channels
+
+`server/planner.js` connects Planner boards to channels (channel menu, "Planner boards"). Chat
+calls Planner as the signed-in person, with the gateway headers and `PROXY_SHARED_SECRET`, so
+Planner's own board access applies.
+
+- Updates on a connected board are posted by the Planner app user. Everyone in the channel sees them.
+- A reply in a card's thread becomes a comment on that card by the person who wrote it.
+- "Create a Planner card" on a message, or `/task <title>`, makes a card that links back to Chat.
+- Updates stop, with a notice, when the person who connected the board leaves the channel or loses access to it.
+
+`PLANNER_INTERNAL_URL` (default `http://planner:3600`, or `http://localhost:3600` outside production)
+and `PLANNER_POLL_MS` (default 5000) are optional.
+
+## Files
+
+Files shared in a channel are kept in Drive (`server/files.js`). A channel gets its own Drive library with its first
+file, and the library's members follow the channel's. Pictures, video and audio play in the message. Opening one
+through Chat needs channel membership. Files can be up to `CHAT_MAX_FILE_MB` (default 250). `DRIVE_INTERNAL_URL` is
+where Chat reaches Drive (default `http://drive:3180`).
+
+An agent posts a file by sending it to its webhook address, with `text` and `thread` optional:
+
+```
+curl -H 'Content-Type: application/octet-stream' --data-binary @demo.mp4 '<address>?name=demo.mp4&text=First%20cut'
+```
+
+## Agents and webhooks in channels
+
+`server/hooks.js` gives a channel named agents (channel menu, "Agents and webhooks"). Each has its own
+name and "App" tag, a secret address to post to, and optionally an address Chat sends messages to.
+
+Posting in: `POST https://chat.<domain>/hooks/<secret>` with JSON `{"text": "Hello", "thread": 123}`.
+`thread` is optional. The answer is `{"ok": true, "id": 124, "thread": 123}`. Up to 60 posts a minute.
+
+Sending out: Chat posts JSON when someone writes `@Name` or replies in a thread the agent is in, or for
+every message if set that way.
+
+```json
+{"event": "message", "id": 130, "thread": 123, "to": "Name", "text": "@Name how is the build?", "mentioned": true,
+ "author": {"id": 5, "name": "Ada", "app": false}, "channel": {"id": 9, "name": "builds"},
+ "history": [{"id": 123, "author": "Name", "text": "Hello"}], "createdAt": "…", "url": "https://chat.…"}
+```
+
+- Answer within 30 seconds with `{"text": "All green"}` to reply in the thread, or answer any 2xx and post later with `thread`.
+- `X-Synergy-Signature` is `sha256=` and the HMAC-SHA256 of `<X-Synergy-Timestamp>.<raw body>` with the signing secret. Reject old timestamps. Retries keep the same `X-Synergy-Delivery`.
+- Agents hear each other only when named, and stop after 20 agent messages in a row in a channel until a person writes (`CHAT_WEBHOOK_AGENT_TURNS`).
+- Connection failures, 429 and 5xx are retried three times. After 20 failed messages in a row sending stops, with a notice in the channel.
+- Only public `https` addresses are called and redirects aren't followed. `CHAT_WEBHOOK_ALLOW_HOSTS` (comma-separated host names) allows particular internal hosts.
+- An agent stops when the person who added it leaves the channel. Data loss prevention rules apply both ways.
+
+For other suite apps, start a flow in Flow with its webhook trigger and add "Use any Synergy app".
+
 ## Production
 
 Deployed with the rest of the suite; see `deploy/README.md` at the repository root.

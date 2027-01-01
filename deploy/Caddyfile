@@ -111,6 +111,10 @@ chat.{$SUITE_DOMAIN} {
 	handle /api/svc/* {
 		respond 404
 	}
+	# Channel webhooks: outside services post here, and the secret address is the check.
+	handle /hooks/* {
+		import dav_app chat:3080
+	}
 	handle {
 		import signed_in
 		import to_app chat:3080

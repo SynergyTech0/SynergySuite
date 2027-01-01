@@ -4,42 +4,19 @@ const hub = require('./ws');
 const compliance = require('./compliance');
 const suiteSearch = require('./search');
 const whiteboard = require('./whiteboard');
+const planner = require('./planner');
+const hooks = require('./hooks');
+const files = require('./files');
 const { SearchInputError } = require('@synergy/search');
+const { appUrl } = require('@synergy/config');
 
 const router = express.Router();
 const wrap = fn => (req, res, next) => fn(req, res).catch(next);
 
-// ---- SynergyDrive integration: attachments are stored in the user's Drive ----
-// We relay the raw multipart upload to the Drive auth-shim, passing the signed-in
-// email; the shim mints the Drive identity (uuid5 of email + domain tenant) and
-// forwards to the Drive API. So chat files land in the exact same Drive the user
-// sees at drive.<SUITE_DOMAIN> — no separate blob store, no duplicated auth.
-const DRIVE_UPLOAD_URL = process.env.DRIVE_UPLOAD_URL || 'http://shim:8012';
-const DRIVE_PUBLIC_URL = process.env.DRIVE_PUBLIC_URL || `https://drive.${process.env.SUITE_DOMAIN}`;
-
-router.post('/upload', express.raw({ type: () => true, limit: '64mb' }), wrap(async (req, res) => {
-  const body = req.body;
-  if (!Buffer.isBuffer(body) || body.length === 0) return res.status(400).json({ error: 'Empty upload' });
-  const ct = req.headers['content-type'] || 'application/octet-stream';
-  let r;
-  try {
-    r = await fetch(`${DRIVE_UPLOAD_URL}/files/upload`, {
-      method: 'POST',
-      headers: { 'Content-Type': ct, 'X-Auth-Request-Email': req.user.email },
-      body,
-    });
-  } catch (e) {
-    return res.status(502).json({ error: 'Could not reach SynergyDrive: ' + (e.message || e) });
-  }
-  const text = await r.text();
-  if (!r.ok) return res.status(502).json({ error: 'Drive rejected the upload', detail: text.slice(0, 300) });
-  let f;
-  try { f = JSON.parse(text); } catch { return res.status(502).json({ error: 'Bad response from Drive' }); }
-  res.json({ id: f.id, name: f.name, size: f.size_bytes ?? null, mimetype: f.mimetype, url: `${DRIVE_PUBLIC_URL}/preview/${f.id}` });
-}));
-
 const MSG_COLS = `m.id, m.channel_id, m.user_id, m.parent_id, m.body,
-  m.created_at, m.edited_at, m.deleted_at`;
+  m.created_at, m.edited_at, m.deleted_at,
+  (SELECT json_build_object('boardId', pc.board_id, 'cardId', pc.card_id, 'key', pc.card_key, 'created', pc.created)
+     FROM planner_cards pc WHERE pc.message_id = m.id) AS planner`;
 
 async function messageRow(id) {
   const { rows } = await db.q(
@@ -56,9 +33,16 @@ router.get('/me', wrap(async (req, res) => {
   const me = req.user;
   const workspaces = await db.userWorkspaces(me.id);
   const online = hub.onlineIds();
-  const directory = (await db.q('SELECT id, email, name, color FROM users ORDER BY name')).rows;
+  const directory = (await db.q('SELECT id, email, name, color FROM users WHERE NOT is_app ORDER BY name')).rows;
+  const apps = (await db.q(
+    `SELECT u.id, u.name, u.color, u.is_app, h.channel_id::int AS channel_id FROM users u LEFT JOIN channel_hooks h ON h.user_id = u.id
+      WHERE u.is_app AND (u.email = 'planner@apps.invalid'
+        OR EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = h.channel_id AND cm.user_id = $1)
+        OR EXISTS (SELECT 1 FROM messages m JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = $1 WHERE m.user_id = u.id))`,
+    [me.id])).rows;
+  const plannerUrl = appUrl('planner');
   if (!workspaces.length) {
-    return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, channels: [], browsable: [], online });
+    return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, apps, plannerUrl, driveUrl: appUrl('drive'), channels: [], browsable: [], online });
   }
   let wsId = Number(req.query.ws) || 0;
   if (!workspaces.some(w => Number(w.id) === wsId)) wsId = Number(workspaces[0].id);
@@ -91,7 +75,7 @@ router.get('/me', wrap(async (req, res) => {
        (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = $1)
      ORDER BY lower(c.name)`, [me.id, wsId])).rows;
 
-  res.json({ me, workspaces, activeWorkspace: wsId, users, directory, channels, browsable, online });
+  res.json({ me, workspaces, activeWorkspace: wsId, users, directory, apps, plannerUrl, driveUrl: appUrl('drive'), channels, browsable, online });
 }));
 
 // ---- workspaces ----
@@ -136,6 +120,7 @@ router.post('/channels/:id/join', wrap(async (req, res) => {
     `INSERT INTO channel_members (channel_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
     [chId, req.user.id]);
   hub.broadcastChannel(chId, { type: 'member.joined', channelId: chId, userId: Number(req.user.id) });
+  files.changed(chId);
   res.json({ ok: true });
 }));
 
@@ -145,6 +130,7 @@ router.post('/channels/:id/invite', wrap(async (req, res) => {
   if (!await db.isMember(chId, req.user.id)) return res.status(403).json({ error: 'not a member' });
   const ch = (await db.q(`SELECT * FROM channels WHERE id = $1 AND kind <> 'dm'`, [chId])).rows[0];
   if (!ch) return res.status(404).json({ error: 'not found' });
+  if (!(await db.q('SELECT 1 FROM users WHERE id = $1 AND NOT is_app', [userId])).rows[0]) return res.status(404).json({ error: 'no such person' });
   // Inviting into a channel also brings the person into that channel's workspace.
   if (ch.workspace_id) {
     await db.q('INSERT INTO workspace_members (workspace_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ch.workspace_id, userId]);
@@ -154,12 +140,14 @@ router.post('/channels/:id/invite', wrap(async (req, res) => {
     [chId, userId]);
   hub.sendTo(userId, { type: 'channel.invited', channel: ch });
   hub.broadcastChannel(chId, { type: 'member.joined', channelId: chId, userId });
+  files.changed(chId);
   res.json({ ok: true });
 }));
 
 router.post('/channels/:id/leave', wrap(async (req, res) => {
   const chId = Number(req.params.id);
   await db.q('DELETE FROM channel_members WHERE channel_id = $1 AND user_id = $2', [chId, req.user.id]);
+  await files.changed(chId);
   res.json({ ok: true });
 }));
 
@@ -194,6 +182,7 @@ router.delete('/channels/:id', wrap(async (req, res) => {
       return res.status(409).json({ error: 'Someone in this channel is under a legal hold, so it has to stay.' });
     }
   }
+  await files.drop(chId);
   const members = await db.memberIds(chId);
   await db.q('DELETE FROM channels WHERE id = $1', [chId]);
   for (const uid of members) hub.sendTo(Number(uid), { type: 'channel.removed', channelId: chId });
@@ -274,7 +263,9 @@ router.post('/channels/:id/messages', wrap(async (req, res) => {
     `UPDATE channel_members SET last_read_msg = GREATEST(last_read_msg, $3)
      WHERE channel_id = $1 AND user_id = $2`, [chId, req.user.id, msg.id]);
   hub.broadcastChannel(chId, { type: 'message.new', message: msg });
-  res.json(msg);
+  hooks.dispatch(msg.id);
+  const notice = await planner.syncReply(req.identity, parentId, msg.id, body);
+  res.json(notice ? { ...msg, notice } : msg);
 }));
 
 // ---- whiteboard: the channel's board in the Whiteboard app, which every member can draw on ----
@@ -318,7 +309,8 @@ router.patch('/messages/:id', wrap(async (req, res) => {
   const msg = await messageRow(id);
   dlp.report(id);
   hub.broadcastChannel(Number(rows[0].channel_id), { type: 'message.edited', message: msg });
-  res.json(msg);
+  const notice = await planner.syncChange(req.identity, id, body);
+  res.json(notice ? { ...msg, notice } : msg);
 }));
 
 router.delete('/messages/:id', wrap(async (req, res) => {
@@ -330,7 +322,8 @@ router.delete('/messages/:id', wrap(async (req, res) => {
     channelId: Number(rows[0].channel_id),
     parentId: rows[0].parent_id ? Number(rows[0].parent_id) : null,
   });
-  res.json({ ok: true });
+  const notice = await planner.syncChange(req.identity, id, null);
+  res.json(notice ? { ok: true, notice } : { ok: true });
 }));
 
 router.post('/messages/:id/reactions', wrap(async (req, res) => {

@@ -46,15 +46,23 @@ export const api = {
   whiteboard: id => req('POST', `/api/channels/${id}/whiteboard`),
   markRead: (id, lastMessageId) => req('POST', `/api/channels/${id}/read`, { lastMessageId }),
   search: (q, ws) => req('GET', `/api/search?q=${encodeURIComponent(q)}${ws ? `&ws=${ws}` : ''}`),
-  // Upload an attachment; the server stores it in SynergyDrive and returns
-  // { id, name, size, url }. Uses FormData so the browser sets the multipart
-  // boundary — do NOT set Content-Type by hand here.
-  upload: async file => {
-    const fd = new FormData();
-    fd.append('file', file);
-    const headers = {};
+  plannerBoards: () => req('GET', '/api/planner/boards'),
+  plannerLists: boardId => req('GET', `/api/planner/boards/${boardId}/lists`),
+  plannerCard: cardId => req('GET', `/api/planner/cards/${cardId}`),
+  plannerLinks: id => req('GET', `/api/planner/channels/${id}`),
+  plannerConnect: (id, boardId, events) => req('PUT', `/api/planner/channels/${id}/boards/${boardId}`, { events }),
+  plannerDisconnect: (id, boardId) => req('DELETE', `/api/planner/channels/${id}/boards/${boardId}`),
+  hooks: id => req('GET', `/api/hooks/channels/${id}`),
+  hookAdd: (id, b) => req('POST', `/api/hooks/channels/${id}`, b),
+  hookChange: (id, hook, b) => req('PATCH', `/api/hooks/channels/${id}/${hook}`, b),
+  hookAddress: (id, hook) => req('POST', `/api/hooks/channels/${id}/${hook}/address`),
+  hookRemove: (id, hook) => req('DELETE', `/api/hooks/channels/${id}/${hook}`),
+  plannerCreate: (id, card) => req('POST', `/api/planner/channels/${id}/cards`, card),
+  fileUrl: (id, file) => `/api/channels/${id}/files/${file}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
+  upload: async (id, file) => {
+    const headers = { 'Content-Type': 'application/octet-stream' };
     if (DEV_AS) headers['x-dev-user'] = DEV_AS;
-    const res = await fetch('/api/upload', { method: 'POST', headers, body: fd, credentials: 'same-origin' });
+    const res = await fetch(`/api/channels/${id}/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers, body: file, credentials: 'same-origin' });
     if (!res.ok) {
       let msg = res.statusText;
       try { msg = (await res.json()).error || msg; } catch {}

@@ -23,7 +23,7 @@ async function migrate() {
   // Any channel that predates workspaces joins the default workspace.
   await q('UPDATE channels SET workspace_id = $1 WHERE workspace_id IS NULL', [defId]);
   // Everyone is a member of the default (company) workspace.
-  await q('INSERT INTO workspace_members (workspace_id, user_id) SELECT $1, id FROM users ON CONFLICT DO NOTHING', [defId]);
+  await q('INSERT INTO workspace_members (workspace_id, user_id) SELECT $1, id FROM users WHERE NOT is_app ON CONFLICT DO NOTHING', [defId]);
   // Ensure the default workspace has a #general.
   await q(
     `INSERT INTO channels (kind, name, topic, workspace_id)

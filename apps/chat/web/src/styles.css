@@ -418,3 +418,51 @@ button { font-family: inherit; }
 .chan-menu { left: 0; right: auto; }
 .invite-row.danger { color: #b42318; }
 .files-list a.invite-row { text-decoration: none; }
+
+/* ---------- Planner ---------- */
+.msg-app { font-size: 10.5px; font-weight: 700; color: var(--muted); background: #ececec; border-radius: 4px; padding: 1px 5px; }
+.file-embed { display: block; width: fit-content; max-width: 100%; margin-top: 6px; border-radius: 10px; }
+.file-embed img, video.file-embed { display: block; max-width: min(480px, 100%); max-height: 360px; border-radius: 10px; border: 1px solid var(--line, #d2d2d7); }
+video.file-embed { background: #000; }
+audio.file-embed { width: min(420px, 100%); }
+a.file-embed:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.planner-card {
+  display: flex; flex-direction: column; gap: 4px; width: fit-content; min-width: 240px; max-width: min(480px, 100%);
+  margin: 6px 0 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius);
+  color: var(--fg); text-decoration: none; background: var(--main-bg);
+}
+.planner-card:hover { border-color: #b5b5b7; }
+.planner-card:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.planner-card-top { display: flex; gap: 8px; font-size: 12px; color: var(--muted); }
+.planner-card-title { font-weight: 700; overflow-wrap: anywhere; }
+.planner-card-title.done { color: var(--muted); text-decoration: line-through; }
+.planner-card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; color: var(--muted); }
+.planner-card-facts .late { color: #b42318; font-weight: 700; }
+.planner-list { background: #ececec; color: var(--fg); border-radius: 4px; padding: 1px 7px; font-weight: 700; }
+.planner-list.done { background: #d9f0e6; color: #00553e; }
+.planner-hint { font-size: 12.5px; color: var(--muted); padding: 0 2px 6px; }
+.planner-modal { width: 520px; max-height: 88vh; overflow-y: auto; }
+.planner-link { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin: 0 0 12px; min-width: 0; }
+.planner-link-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.planner-link-head a { color: var(--link); font-weight: 800; overflow-wrap: anywhere; }
+.planner-link button, .planner-go { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: #fff; color: var(--fg); font-weight: 700; font-size: 13px; cursor: pointer; }
+.planner-link button:disabled, .planner-go:disabled { opacity: .5; cursor: default; }
+.planner-paused { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: 13.5px; color: #b42318; }
+.planner-events { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-top: 10px; }
+.planner-events label { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; font-size: 13.5px; }
+.planner-add { display: flex; gap: 8px; margin-top: 6px; }
+.planner-where { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.planner-modal select, .planner-modal textarea { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #868686; border-radius: 8px; background: #fff; color: var(--fg); font: inherit; font-weight: 400; }
+.planner-where select, .planner-modal textarea { margin-top: 6px; }
+.planner-modal textarea { resize: vertical; }
+.planner-modal select:focus-visible, .planner-modal textarea:focus-visible { outline: 2px solid var(--aubergine); outline-offset: 0; }
+.planner-problem { margin: 0 0 12px; font-size: 13.5px; color: #b42318; }
+.planner-modal input:not([type=checkbox]) { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #868686; border-radius: 8px; background: #fff; color: var(--fg); font: inherit; font-weight: 400; }
+.hook-form { display: grid; gap: 12px; margin-top: 10px; }
+.hook-form label input, .hook-form label select { margin-top: 6px; }
+.hook-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.hook-facts, .hook-fresh p { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); }
+.hook-fresh { display: grid; gap: 10px; }
+.hook-fresh p { margin: 0; }
+.planner-link .planner-problem { margin: 8px 0 0; }
+@media (max-width: 480px) { .planner-events, .planner-where { grid-template-columns: 1fr; } }
