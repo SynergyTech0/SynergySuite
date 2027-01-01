@@ -33,7 +33,8 @@ afterEach(() => {
 
 describe('matching accounts to rules', () => {
   it.each([
-    ['Travel and Entertainment', ['travel', 'entertainment']],
+    ['Travel and Entertainment', ['travel', 'meals', 'entertainment']],
+    ['Professional Fees', ['general', 'contractors']],
     ['Meals & Entertainment', ['meals', 'entertainment']],
     ['Payroll Taxes Expense', ['payroll_tax']],
     ['Salaries and Wages', ['wages']],
