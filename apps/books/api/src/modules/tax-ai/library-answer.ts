@@ -6,7 +6,7 @@ export const LIBRARY_SYSTEM =
   'Answer only from the sources, and put the source number in square brackets after each statement that rests on it, like [2]. ' +
   'Give the date of the text when a rate, limit or deadline matters. If the sources do not answer the task, say exactly that ' +
   'and name what is missing. Never use a section, rate or dollar figure that is not in the sources. Prefer statutes and ' +
-  'regulations over other sources. Be short and plain. No accountant has reviewed this, so never call it advice.';
+  'regulations over other sources. Be short and plain, under 250 words, and finish every sentence. Write plain text: no asterisks, no headings, a hyphen for a list line. No accountant has reviewed this, so never call it advice.';
 
 const PER_SOURCE = 6000;
 const tidy = (text: string) => text.replace(/<\/?\s*source\b[^>]*>/gi, '');
@@ -20,6 +20,13 @@ export function libraryPrompt(task: string, hits: TaxHit[]): string {
   return `<task>\n${task}\n</task>\n\n${sources.join('\n\n')}`;
 }
 
+const plain = (text: string) =>
+  text
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/^\s*\*\s+/gm, '- ')
+    .trim();
+
 export function settle(answer: string, hits: TaxHit[]) {
   const used: number[] = [];
   const text = answer.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, list: string) => {
@@ -31,7 +38,7 @@ export function settle(answer: string, hits: TaxHit[]) {
     return good.map((n) => `[${used.indexOf(n) + 1}]`).join('');
   });
   return {
-    answer: text.trim(),
+    answer: plain(text),
     citations: used.map((n) => {
       const h = hits[n - 1];
       return { section: h.citation, title: h.title, url: h.source_url || null, asOf: h.current_as_of || null };
