@@ -155,6 +155,19 @@ ALTER TABLE channels ADD COLUMN IF NOT EXISTS canvas_url TEXT;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS canvas_synced TEXT;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS canvas_edit TEXT;
 
+CREATE TABLE IF NOT EXISTS channel_templates (
+    id           BIGSERIAL PRIMARY KEY,
+    workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    created_by   BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    name         TEXT NOT NULL,
+    about        TEXT NOT NULL DEFAULT '',
+    icon         TEXT NOT NULL DEFAULT '',
+    spec         TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS channel_templates_ws_idx ON channel_templates (workspace_id);
+
 CREATE TABLE IF NOT EXISTS planner_replies (
     message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

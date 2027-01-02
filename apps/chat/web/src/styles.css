@@ -637,3 +637,25 @@ button.later-open:not(:disabled):hover .later-text { text-decoration: underline;
 .canvas-tab iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
 .canvas-who { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 6px 16px; font-size: 13px; color: var(--muted); }
 .canvas-quote { border-left: 4px solid #e0b200; margin: 10px 0; padding: 2px 0 2px 12px; max-height: 120px; overflow-y: auto; }
+
+/* ---------- channel templates ---------- */
+.tpl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.tpl-card { display: flex; gap: 10px; align-items: flex-start; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--fg); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.tpl-card:hover { background: #f8f8f8; }
+.tpl-card[aria-pressed=true] { border-color: var(--active-blue); box-shadow: 0 0 0 1px var(--active-blue); background: #f1f7fc; }
+.tpl-card strong, .tpl-card .opt { display: block; overflow-wrap: anywhere; }
+.tpl-card > span:last-child { min-width: 0; }
+.tpl-card .opt { font-size: 12.5px; line-height: 1.35; }
+.tpl-icon { flex: none; width: 24px; font-size: 18px; line-height: 1.2; text-align: center; }
+.tpl-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.tpl-set { border: 0; margin: 0 0 16px; padding: 0; min-width: 0; }
+.tpl-set legend { padding: 0; margin-bottom: 8px; font-size: 14px; font-weight: 800; }
+.tpl-set label.row { margin-bottom: 8px; }
+.tpl-people .dm-picker { max-height: 190px; }
+.tpl-name { display: grid; grid-template-columns: 72px 1fr; gap: 12px; }
+.tpl-name input, .planner-modal > label > input:not([type=checkbox]) { margin-top: 6px; }
+.planner-modal .input-hash input:not([type=checkbox]) { padding-left: 0; border: 0; border-radius: 0; outline: none; }
+.tpl-hint { display: block; margin-top: 6px; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.tpl-problems { margin: 0 0 16px; padding-left: 18px; font-size: 14px; }
+@media (max-width: 480px) { .tpl-grid { grid-template-columns: 1fr; } }
+@media (pointer: coarse) { .tpl-links .planner-go { min-height: 40px; } }

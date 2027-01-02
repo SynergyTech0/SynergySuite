@@ -44,6 +44,21 @@ Vite dev server with HMR: `cd web; npm run dev` (proxies /api + /ws to :3080).
 
 `CHAT_TIMER_MS` (default 10000) is how often reminders and scheduled messages are checked.
 
+## Channel templates
+
+**Create a channel** can start from a template: client project, incident, product launch, team or customer support, or
+one your workspace has saved. The channel opens with its canvas filled in, a Planner board connected, its apps added and
+the people you choose (`server/templates.js`, `server/template-list.js`). Everything is made as the person creating the
+channel, so a part they aren't allowed to make is reported and the channel is still created.
+
+- **Save as a template** in a channel's menu copies its canvas, board lists, apps and people, but no messages or cards.
+  The canvas text can be changed before saving, and everyone in the workspace can read it once saved.
+- Only the person who made a template, or the workspace's owner, can change or delete it.
+- `{{channel}}`, `{{owner}}` and `{{date}}` in the canvas and the starting cards are filled in when the channel is made.
+
+Agents and scripts use `GET /api/templates?ws=` and `POST /api/channels` with `template` (and optionally `parts` and
+`memberIds`).
+
 ## Canvas
 
 Every channel and direct message has a **Canvas** tab: one shared page for notes, checklists, tables and links that

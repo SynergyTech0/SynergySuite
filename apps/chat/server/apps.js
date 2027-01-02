@@ -237,19 +237,16 @@ router.get('/:app/targets', wrap(async (req, res) => {
   res.json(s.targets ? await s.targets(req.identity, req.user) : []);
 }));
 
-router.put('/channels/:id/:app', wrap(async (req, res) => {
-  const ch = await channelFor(req);
-  const app = req.params.app;
+async function addApp(req, ch, app, b) {
   const s = source(app);
-  const b = req.body || {};
   const events = Array.isArray(b.events) ? s.events.map(([id]) => id).filter(id => b.events.includes(id)) : s.defaults;
   const options = s.optionsOf ? s.optionsOf(b.options) : {};
-  if (s.pushed && !b.target) return res.json(await addGithub(req, ch, events));
+  if (s.pushed && !b.target) return addGithub(req, ch, events);
   const target = s.targets || s.pushed ? String(b.target || '').slice(0, 200) : '';
   const same = (await db.q('SELECT * FROM app_links WHERE channel_id = $1 AND app = $2 AND target = $3', [ch.id, app, target])).rows[0];
   if (same && !same.paused && (Number(same.linked_by) === Number(req.user.id) || events.every(e => same.events.includes(e)))) {
     const row = (await db.q('UPDATE app_links SET events = $2, options = $3 WHERE id = $1 RETURNING *', [same.id, events, JSON.stringify(options)])).rows[0];
-    if (row) return res.json(linkRow(row));
+    if (row) return linkRow(row);
   }
   if (s.pushed) throw same && !same.paused ? fail(403, 'Only the person who added it can turn on more updates.') : fail(409, 'Remove this one, then add GitHub again to get a new address.');
   let targetName = '';
@@ -272,7 +269,11 @@ router.put('/channels/:id/:app', wrap(async (req, res) => {
   if (!same || same.paused) {
     await post(app, ch.id, [`**${plain(req.user.name)}** added ${titled(row)} to this channel. Everyone here sees its updates.`, first.note, s.hint].filter(Boolean).join(' '));
   }
-  res.json(linkRow(row));
+  return linkRow(row);
+}
+
+router.put('/channels/:id/:app', wrap(async (req, res) => {
+  res.json(await addApp(req, await channelFor(req), req.params.app, req.body || {}));
 }));
 
 router.delete('/channels/:id/links/:link', wrap(async (req, res) => {
@@ -348,4 +349,7 @@ router.post('/messages/:message/reply', wrap(async (req, res) => {
 
 router.use((err, req, res, next) => err.status ? res.status(err.status).json({ error: err.message }) : next(err));
 
-module.exports = { router, start, pollAll, take, github: fromGithub, APP_NAMES: Object.values(SOURCES).map(s => s.name) };
+const forTemplate = app => Object.hasOwn(SOURCES, app) && !SOURCES[app].pushed ? SOURCES[app].name : null;
+const templateApps = () => catalog().filter(a => !a.pushed && !a.targets).map(({ id, name, about }) => ({ id, name, about }));
+
+module.exports = { router, addApp, forTemplate, templateApps, start, pollAll, take, github: fromGithub, APP_NAMES: Object.values(SOURCES).map(s => s.name) };

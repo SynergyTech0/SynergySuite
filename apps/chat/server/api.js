@@ -10,6 +10,7 @@ const suiteApps = require('./apps');
 const hooks = require('./hooks');
 const files = require('./files');
 const canvas = require('./canvas');
+const templates = require('./templates');
 const people = require('./people');
 const { SearchInputError } = require('@synergy/search');
 const { appUrl } = require('@synergy/config');
@@ -121,6 +122,10 @@ router.post('/channels', wrap(async (req, res) => {
   const clean = String(name || '').trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '');
   if (!clean) return res.status(400).json({ error: 'invalid channel name' });
   if (!['public', 'private'].includes(kind)) return res.status(400).json({ error: 'invalid kind' });
+  const { template, parts, memberIds } = req.body;
+  const from = template ? await templates.find(wsId, template, req.user) : null;
+  const inWs = new Set(await db.workspaceMemberIds(wsId));
+  const joining = [...new Set((Array.isArray(memberIds) ? memberIds : []).map(Number))].filter(id => inWs.has(id) && id !== Number(req.user.id)).slice(0, 200);
   let ch;
   try {
     ch = (await db.q(
@@ -134,9 +139,13 @@ router.post('/channels', wrap(async (req, res) => {
   // Notify only this workspace's members (other workspaces don't care).
   if (kind === 'public') {
     const event = { type: 'channel.created', channel: { ...ch, member_count: 1 } };
-    for (const uid of await db.workspaceMemberIds(wsId)) hub.sendTo(uid, event);
+    for (const uid of inWs) hub.sendTo(uid, event);
   }
-  res.json(ch);
+  for (const id of joining) {
+    await db.q('INSERT INTO channel_members (channel_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ch.id, id]);
+    hub.sendTo(id, { type: 'channel.invited', channel: ch });
+  }
+  res.json(from ? { ...ch, setup: await templates.apply(req, ch, from, parts) } : ch);
 }));
 
 router.post('/channels/:id/join', wrap(async (req, res) => {
