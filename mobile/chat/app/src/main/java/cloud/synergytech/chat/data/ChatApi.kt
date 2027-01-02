@@ -5,11 +5,16 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.Callback
@@ -33,6 +38,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
+
+private val NOTHING = JsonObject(emptyMap())
 
 class ChatApi(private val server: String, private val vault: SessionVault) {
     private val root = server.toHttpUrl()
@@ -97,6 +104,102 @@ class ChatApi(private val server: String, private val vault: SessionVault) {
     suspend fun join(channel: Long) {
         text(request("POST", "api/channels/$channel/join", body(JsonObject(emptyMap()))))
     }
+
+    suspend fun createWorkspace(name: String): Workspace = write("POST", "api/workspaces", buildJsonObject { put("name", name) })
+
+    suspend fun createChannel(name: String, topic: String, hidden: Boolean, workspace: Long?): Channel = write("POST", "api/channels", buildJsonObject {
+        put("name", name)
+        put("topic", topic)
+        put("kind", if (hidden) "private" else "public")
+        workspace?.let { put("workspaceId", it) }
+    })
+
+    suspend fun invite(channel: Long, person: Long) = tell("POST", "api/channels/$channel/invite", buildJsonObject { put("userId", person) })
+
+    suspend fun leave(channel: Long) = tell("POST", "api/channels/$channel/leave")
+
+    suspend fun deleteChannel(channel: Long) = tell("DELETE", "api/channels/$channel")
+
+    suspend fun files(channel: Long): List<FileRow> = get("api/channels/$channel/files")
+
+    suspend fun whiteboard(channel: Long): Whiteboard = write("POST", "api/channels/$channel/whiteboard", NOTHING)
+
+    suspend fun boards(): List<Board> = get("api/planner/boards")
+
+    suspend fun lists(board: String): List<Board> = get("api/planner/boards/$board/lists")
+
+    suspend fun boardLinks(channel: Long): BoardLinks = get("api/planner/channels/$channel")
+
+    suspend fun connectBoard(channel: Long, board: String, events: List<String>?) = tell("PUT", "api/planner/channels/$channel/boards/$board", buildJsonObject {
+        events?.let { all -> putJsonArray("events") { all.forEach { add(it) } } }
+    })
+
+    suspend fun disconnectBoard(channel: Long, board: String) = tell("DELETE", "api/planner/channels/$channel/boards/$board")
+
+    suspend fun createCard(channel: Long, board: String, list: String, title: String, about: String, message: Long?): NewCard =
+        write("POST", "api/planner/channels/$channel/cards", buildJsonObject {
+            put("boardId", board)
+            put("listId", list)
+            put("title", title)
+            put("description", about)
+            message?.let { put("messageId", it) }
+        })
+
+    suspend fun card(id: String): Card = get("api/planner/cards/$id")
+
+    suspend fun cardOptions(id: String, channel: Long): CardOptions = get("api/planner/cards/$id/options") { addQueryParameter("channel", "$channel") }
+
+    suspend fun changeCard(id: String, channel: Long, change: Map<String, JsonElement>): Card =
+        write("PATCH", "api/planner/cards/$id", JsonObject(change + ("channelId" to JsonPrimitive(channel))))
+
+    suspend fun handCard(id: String, channel: Long, message: Long, agent: Long) = tell("POST", "api/planner/cards/$id/handoff", buildJsonObject {
+        put("channelId", channel)
+        put("messageId", message)
+        put("agentId", agent)
+    })
+
+    suspend fun planner(): Opened = write("POST", "api/planner/dm", NOTHING)
+
+    suspend fun channelApps(channel: Long): ChannelApps = get("api/apps/channels/$channel")
+
+    suspend fun targets(app: String): List<Target> = get("api/apps/$app/targets")
+
+    suspend fun addApp(channel: Long, app: String, target: String?, events: List<String>?, options: AppOptions?) =
+        tell("PUT", "api/apps/channels/$channel/$app", buildJsonObject {
+            target?.let { put("target", it) }
+            events?.let { all -> putJsonArray("events") { all.forEach { add(it) } } }
+            options?.let { put("options", json.encodeToJsonElement(it)) }
+        })
+
+    suspend fun removeApp(channel: Long, link: Long) = tell("DELETE", "api/apps/channels/$channel/links/$link")
+
+    suspend fun hooks(channel: Long): List<Hook> = get("api/hooks/channels/$channel")
+
+    suspend fun addHook(channel: Long, name: String, url: String, on: String, auth: String): Hook =
+        write("POST", "api/hooks/channels/$channel", hook(url, on, auth) + ("name" to JsonPrimitive(name)))
+
+    suspend fun changeHook(channel: Long, id: Long, url: String, on: String, auth: String): Hook = write("PATCH", "api/hooks/channels/$channel/$id", hook(url, on, auth))
+
+    suspend fun resumeHook(channel: Long, id: Long): Hook = write("PATCH", "api/hooks/channels/$channel/$id", NOTHING)
+
+    suspend fun renewHook(channel: Long, id: Long): Hook = write("POST", "api/hooks/channels/$channel/$id/address", NOTHING)
+
+    suspend fun removeHook(channel: Long, id: Long) = tell("DELETE", "api/hooks/channels/$channel/$id")
+
+    private fun hook(url: String, on: String, auth: String) = buildJsonObject {
+        put("url", url)
+        put("on", on)
+        if (auth.isNotBlank()) put("auth", auth)
+    }
+
+    private operator fun JsonObject.plus(more: Pair<String, JsonElement>) = JsonObject(toMap() + more)
+
+    private suspend fun tell(method: String, path: String, value: JsonObject? = null) {
+        text(request(method, path, if (method == "DELETE") null else body(value ?: NOTHING)))
+    }
+
+    suspend fun replyItem(message: Long, body: String, email: Boolean): AppItem =
+        write("POST", "api/apps/messages/$message/reply", buildJsonObject { put("body", body); put("email", email) })
 
     suspend fun appItem(message: Long): AppItem = get("api/apps/messages/$message")
 

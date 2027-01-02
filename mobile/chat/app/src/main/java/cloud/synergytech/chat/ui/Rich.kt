@@ -31,6 +31,34 @@ fun fileIn(body: String, drive: String): SharedFile? {
     return SharedFile(id, name, m.groupValues[2], kind, m.groupValues[4].trim(), m.groupValues[3])
 }
 
+private val CARD = Regex("https?://[^\\s/<>\"]+/b/[0-9a-f-]{36}\\?card=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", RegexOption.IGNORE_CASE)
+private val LOOP = Regex("https?://[^\\s/<>\"]+/(?:c|embed)/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", RegexOption.IGNORE_CASE)
+
+private fun from(pattern: Regex, body: String, server: String): List<MatchResult> {
+    val base = runCatching { URI(server) }.getOrNull()?.takeIf { it.authority != null } ?: return emptyList()
+    return pattern.findAll(body).filter { m -> runCatching { URI(m.value) }.getOrNull()?.let { it.scheme == base.scheme && it.authority == base.authority } == true }
+        .distinctBy { it.groupValues[1].lowercase() }.take(3).toList()
+}
+
+fun cardsIn(body: String, planner: String) = from(CARD, body, planner).map { it.groupValues[1].lowercase() }
+
+fun loopsIn(body: String, loop: String) = from(LOOP, body, loop).map { it.value }
+
+data class Typed(val text: String, val start: Int, val end: Int)
+
+fun wrap(t: Typed, before: String, after: String = before): Typed {
+    val inner = t.text.substring(t.start, t.end).ifEmpty { "text" }
+    val at = t.start + before.length
+    return Typed(t.text.take(t.start) + before + inner + after + t.text.drop(t.end), at, at + inner.length)
+}
+
+fun lead(t: Typed, mark: String): Typed {
+    val line = if (t.start == 0) 0 else t.text.lastIndexOf('\n', t.start - 1) + 1
+    return Typed(t.text.take(line) + mark + t.text.drop(line), t.start + mark.length, t.end + mark.length)
+}
+
+fun insert(t: Typed, what: String) = (t.start + what.length).let { Typed(t.text.take(t.start) + what + t.text.drop(t.end), it, it) }
+
 private val FENCE = Regex("```\\n?([\\s\\S]*?)```")
 private val BULLET = Regex("^\\s*[-*]\\s+(.*)$")
 private val NUMBER = Regex("^\\s*(\\d+)\\.\\s+(.*)$")

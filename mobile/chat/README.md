@@ -3,12 +3,19 @@
 A native app for [Chat](../../apps/chat): channels, direct messages and alerts. Kotlin and Jetpack
 Compose, on the shared look in [`mobile/synergy-ui`](../synergy-ui).
 
-- **Channels and direct messages**: threads, reactions, edits, mentions, typing and who is online.
-  A wide screen, such as an unfolded phone, shows the list beside the conversation.
-- **Files**: photos show in the conversation; other files open in the phone's own apps. Anything on
-  the phone can be attached.
-- **App cards**: items from linked apps show with their state and can be changed in place.
-- **Search** across every conversation the person can read.
+- **Home, DMs, Activity and More**: every conversation, channels to join, people to write to, unread
+  messages and mentions, workspaces, and links to Drive, Meet and Planner. Channels and workspaces
+  can be created here. A wide screen, such as an unfolded phone, shows the list beside the
+  conversation.
+- **Conversations**: threads, reactions, edits, mentions, typing and who is online. The composer has
+  formatting, emoji, photos, the camera, files and voice clips. `/task` opens a Planner card form.
+- **Channel details**: members, adding people, files, huddles, a whiteboard, leaving and deleting.
+  Apps, Planner boards, agents and webhooks are set up here too.
+- **Files**: photos zoom, and video and audio play in the app. Other files open in the phone's own
+  apps. Anything on the phone can be attached, or shared into Chat from another app.
+- **Cards**: Planner cards and items from linked apps show with their state and can be changed in
+  place.
+- **Search** across every conversation the person can read. A result opens at its message.
 - **Alerts**: for direct messages and mentions, every message, or nothing. A message can be answered
   or marked as read from the alert.
 

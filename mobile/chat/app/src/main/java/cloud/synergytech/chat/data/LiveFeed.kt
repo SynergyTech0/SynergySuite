@@ -63,6 +63,11 @@ class LiveFeed(private val scope: CoroutineScope, connectivity: ConnectivityMana
         }
     }
 
+    @Synchronized
+    fun typing(channel: Long) {
+        socket?.takeIf { connected.value }?.send("""{"type":"typing","channelId":$channel}""")
+    }
+
     private fun stop() {
         waiting?.cancel()
         waiting = null

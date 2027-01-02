@@ -8,8 +8,14 @@ import cloud.synergytech.chat.data.json
 import cloud.synergytech.chat.data.mergeCookies
 import cloud.synergytech.chat.ui.Block
 import cloud.synergytech.chat.ui.blocks
+import cloud.synergytech.chat.ui.Typed
+import cloud.synergytech.chat.ui.cardsIn
 import cloud.synergytech.chat.ui.fileIn
+import cloud.synergytech.chat.ui.insert
+import cloud.synergytech.chat.ui.lead
+import cloud.synergytech.chat.ui.loopsIn
 import cloud.synergytech.chat.ui.plainText
+import cloud.synergytech.chat.ui.wrap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -79,5 +85,26 @@ class ChatTest {
         assertEquals("a=1; b=2", mergeCookies("a=1; b=2", emptyList()))
         assertEquals("a=9; b=2; c=x=y", mergeCookies("a=1; b=2", listOf("a=9; Path=/; HttpOnly", "c=x=y; Max-Age=60")))
         assertEquals("b=2", mergeCookies("a=1; b=2", listOf("a=; Max-Age=0", "a=z; max-age=0; Path=/")))
+    }
+
+    @Test
+    fun formatsWhatIsTyped() {
+        assertEquals(Typed("a **b** c", 4, 5), wrap(Typed("a b c", 2, 3), "**"))
+        assertEquals(Typed("`text`", 1, 5), wrap(Typed("", 0, 0), "`"))
+        assertEquals(Typed("one\n- two", 9, 9), lead(Typed("one\ntwo", 7, 7), "- "))
+        assertEquals(Typed("> one\ntwo", 2, 2), lead(Typed("one\ntwo", 0, 0), "> "))
+        assertEquals(Typed("hi @", 4, 4), insert(Typed("hi ", 3, 3), "@"))
+    }
+
+    @Test
+    fun cardsAndListsOnlyFromTheSuite() {
+        val board = "11111111-1111-4111-8111-111111111111"
+        val card = "22222222-2222-4222-8222-222222222222"
+        val good = "https://planner.x.test/b/$board?card=$card"
+        assertEquals(listOf(card), cardsIn("see $good and $good", "https://planner.x.test"))
+        assertEquals(emptyList<String>(), cardsIn("see $good", "https://other.x.test"))
+        assertEquals(emptyList<String>(), cardsIn("see $good", ""))
+        assertEquals(1, loopsIn("https://loop.x.test/c/$card", "https://loop.x.test").size)
+        assertEquals("https://loop.suite.x.test", siblingOf("https://chat.suite.x.test", "loop"))
     }
 }

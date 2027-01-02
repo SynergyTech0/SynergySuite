@@ -14,6 +14,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cloud.synergytech.chat.data.AppItem
+import cloud.synergytech.chat.data.Card
 import cloud.synergytech.chat.data.Channel
 import cloud.synergytech.chat.data.ChatError
 import cloud.synergytech.chat.data.Dlp
@@ -35,18 +36,31 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.net.URI
+import java.util.UUID
 
 enum class Stage { WELCOME, SIGNING_IN, READY }
 
+enum class Tab { HOME, DIRECT, ACTIVITY, MORE }
+
+enum class Panel { DETAILS, PEOPLE, INVITE, FILES, APPS, BOARDS, HOOKS }
+
+data class CardDraft(val title: String, val about: String = "", val message: Message? = null)
+
+data class Shared(val text: String, val files: List<Uri>)
+
 data class Refusal(val message: String, val dlp: Dlp, val answer: CompletableDeferred<String?>)
+
+fun siblingOf(server: String, name: String): String = URI(server).let { "${it.scheme}://$name.${it.authority.substringAfter('.')}" }
 
 class AppModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ChatApp
-    private val api get() = app.api
     private var opening: Job? = null
     private var refreshing: Job? = null
     private var visible = false
-    private var wanted: Long? = null
+    private var wanted: Pair<Long, Long?>? = null
+    private var said = 0L
+    val calls get() = app.api
 
     var stage by mutableStateOf(if (app.signedIn) Stage.READY else Stage.WELCOME)
         private set
@@ -70,6 +84,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val typing = mutableStateMapOf<Pair<Long, Long>, Long>()
     val drafts = mutableStateMapOf<String, String>()
     val items = mutableStateMapOf<String, AppItem>()
+    val cards = mutableStateMapOf<String, Card>()
+    val staged = mutableStateMapOf<String, List<Uri>>()
+    var tab by mutableStateOf(Tab.HOME)
+    var panel by mutableStateOf<Panel?>(null)
+    var card by mutableStateOf<CardDraft?>(null)
+    var shared by mutableStateOf<Shared?>(null)
+    var jump by mutableStateOf<Long?>(null)
+    var mentions by mutableStateOf<List<Found>?>(null)
+        private set
     var editing by mutableStateOf<Message?>(null)
     var sending by mutableStateOf<String?>(null)
         private set
@@ -115,6 +138,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         leave()
         drafts.clear()
         items.clear()
+        cards.clear()
+        staged.clear()
+        shared = null
+        mentions = null
+        tab = Tab.HOME
         found = null
         searching = false
         stage = Stage.WELCOME
@@ -149,15 +177,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun load(workspace: Long?) {
         try {
-            val next = api.home(workspace)
+            val next = calls.home(workspace)
             home = next
             app.home = next
             online = next.online.toSet()
             problem = null
             channel?.let { open -> next.channels.firstOrNull { it.id == open.id }?.let { channel = it } }
-            wanted?.let { id ->
+            wanted?.let { (id, at) ->
                 wanted = null
-                openById(id)
+                openById(id, at)
             }
         } catch (e: SignedOut) {
             throw e
@@ -167,49 +195,82 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openById(id: Long) {
+    fun openById(id: Long, at: Long? = null) {
         val now = home
         if (now == null) {
-            wanted = id
+            wanted = id to at
             return
         }
-        now.channels.firstOrNull { it.id == id }?.let { return open(it) }
+        now.channels.firstOrNull { it.id == id }?.let { return open(it, at) }
         act {
             for (w in now.workspaces) {
                 if (w.id == now.activeWorkspace) continue
-                val there = api.home(w.id)
+                val there = calls.home(w.id)
                 val hit = there.channels.firstOrNull { it.id == id } ?: continue
                 home = there
                 app.home = there
-                open(hit)
+                open(hit, at)
                 return@act
             }
             notice = "That conversation isn't there any more."
         }
     }
 
-    fun open(next: Channel) {
+    fun open(next: Channel, at: Long? = null) {
+        shared?.let {
+            shared = null
+            val key = draftKey(next.id, null)
+            if (it.text.isNotBlank()) drafts[key] = listOf(drafts[key].orEmpty(), it.text).filter(String::isNotBlank).joinToString("\n").take(8000)
+            if (it.files.isNotEmpty()) staged[key] = (staged[key].orEmpty() + it.files).distinct()
+        }
         if (channel?.id == next.id && messages.isNotEmpty()) {
             closeThread()
+            panel = null
+            if (at != null) act { find(next, at) }
             return
         }
         leave()
         channel = next
         if (visible) app.showing = next.id
-        fetch(next)
+        fetch(next, at)
     }
 
-    private fun fetch(next: Channel) {
+    private suspend fun find(here: Channel, at: Long) {
+        for (i in 0 until 20) {
+            val first = messages.firstOrNull()?.id ?: return
+            if (at >= first || !older) break
+            val list = calls.messages(here.id, before = first)
+            if (channel?.id != here.id) return
+            messages.addAll(0, list)
+            older = list.size >= PAGE
+        }
+        if (messages.any { it.id == at }) {
+            jump = at
+            return
+        }
+        for (root in messages.filter { it.reply_count > 0 && it.id < at }.takeLast(10).reversed()) {
+            if (calls.messages(here.id, parent = root.id).none { it.id == at }) continue
+            if (channel?.id != here.id) return
+            openThread(root)
+            jump = at
+            return
+        }
+        notice = "That message is too far back to jump to."
+    }
+
+    private fun fetch(next: Channel, at: Long? = null) {
         opening?.cancel()
         opening = act {
             loading = messages.isEmpty()
             try {
-                val list = api.messages(next.id)
+                val list = calls.messages(next.id)
                 if (channel?.id != next.id) return@act
                 messages.clear()
                 messages.addAll(list)
                 older = list.size >= PAGE
                 markRead(next)
+                loading = false
+                if (at != null) find(next, at)
             } finally {
                 loading = false
             }
@@ -221,7 +282,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val first = messages.firstOrNull()?.id ?: return
         if (!older || opening?.isActive == true) return
         opening = act {
-            val list = api.messages(here.id, before = first)
+            val list = calls.messages(here.id, before = first)
             if (channel?.id != here.id) return@act
             messages.addAll(0, list)
             older = list.size >= PAGE
@@ -235,6 +296,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         messages.clear()
         older = false
         editing = null
+        panel = null
+        card = null
+        jump = null
         closeThread()
     }
 
@@ -242,7 +306,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         thread = message
         replies.clear()
         act {
-            val list = api.messages(message.channel_id, parent = message.id)
+            val list = calls.messages(message.channel_id, parent = message.id)
             if (thread?.id == message.id) {
                 replies.clear()
                 replies.addAll(list)
@@ -260,7 +324,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val last = maxOf(messages.lastOrNull()?.id ?: 0, replies.lastOrNull()?.id ?: 0)
         change(at.id) { it.copy(unread = 0, has_mention = false) }
         app.scope.launch { app.notices.seen(at.id) }
-        if (last > 0) act(quiet = true) { api.read(at.id, last) }
+        if (last > 0) act(quiet = true) { calls.read(at.id, last) }
     }
 
     private fun change(id: Long, how: (Channel) -> Channel) {
@@ -270,37 +334,110 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun direct(person: Person) = act {
         val workspace = home?.activeWorkspace ?: return@act
-        val made = api.direct(person.id, workspace)
+        val made = calls.direct(person.id, workspace)
         load(workspace)
         home?.channels?.firstOrNull { it.id == made.id }?.let(::open)
     }
 
+    fun planner() = act {
+        val made = calls.planner()
+        load(made.workspaceId)
+        openById(made.id)
+    }
+
+    fun createChannel(name: String, topic: String, hidden: Boolean) = act {
+        val made = calls.createChannel(name.trim(), topic.trim(), hidden, home?.activeWorkspace)
+        load(home?.activeWorkspace)
+        openById(made.id)
+    }
+
+    fun createWorkspace(name: String) = act {
+        val made = calls.createWorkspace(name.trim())
+        leave()
+        load(made.id)
+        tab = Tab.HOME
+    }
+
+    fun quit(here: Channel, forEveryone: Boolean) = act {
+        if (forEveryone) calls.deleteChannel(here.id) else calls.leave(here.id)
+        if (channel?.id == here.id) leave()
+        load(home?.activeWorkspace)
+    }
+
+    fun whiteboard(here: Channel, go: (String) -> Unit) = act { go(calls.whiteboard(here.id).url) }
+
+    fun huddle(here: Channel, go: (String) -> Unit) = act {
+        val url = "${sibling("meet")}/room/chat-${here.id}-${UUID.randomUUID().toString().take(8)}"
+        add(calls.send(here.id, "📞 started a huddle — [Join the call]($url)", null, null))
+        go(url)
+    }
+
+    fun sibling(name: String) = siblingOf(BuildConfig.SERVER, name)
+
+    fun linkTo(m: Message) = "${BuildConfig.SERVER}/?ws=${home?.activeWorkspace}&channel=${m.channel_id}&msg=${m.id}" + (m.parent_id?.let { "&thread=$it" } ?: "")
+
+    fun openLink(url: String): Boolean {
+        val uri = Uri.parse(url)
+        val mine = Uri.parse(BuildConfig.SERVER)
+        if (uri.scheme != mine.scheme || uri.authority != mine.authority) return false
+        val id = uri.getQueryParameter("channel")?.toLongOrNull() ?: return false
+        openById(id, uri.getQueryParameter("msg")?.toLongOrNull())
+        return true
+    }
+
+    fun loadMentions() = act(quiet = true) {
+        val name = me?.name ?: return@act
+        mentions = calls.search("@$name", home?.activeWorkspace).filter { it.user_id != me?.id }
+    }
+
+    fun typed(here: Long) {
+        val now = System.currentTimeMillis()
+        if (now - said < 2000) return
+        said = now
+        app.live.typing(here)
+    }
+
+    fun expired() {
+        if (visible && stage == Stage.READY) stage = Stage.SIGNING_IN
+    }
+
+    fun loadCard(id: String) = act(quiet = true) { cards[id] = calls.card(id) }
+
     fun join(what: Channel) = act {
-        api.join(what.id)
+        calls.join(what.id)
         load(home?.activeWorkspace)
         home?.channels?.firstOrNull { it.id == what.id }?.let(::open)
     }
 
     fun search(text: String) = act {
-        found = if (text.trim().length < 2) null else api.search(text.trim(), home?.activeWorkspace)
+        found = if (text.trim().length < 2) null else calls.search(text.trim(), home?.activeWorkspace)
     }
 
     fun openFound(hit: Found) {
         searching = false
         found = null
-        openById(hit.channel_id)
+        openById(hit.channel_id, hit.id)
     }
 
     fun send(parent: Message?) {
         val here = channel ?: return
         val key = draftKey(here.id, parent?.id)
-        val text = drafts[key].orEmpty().trim()
-        if (text.isEmpty() || sending != null) return
+        val typed = drafts[key].orEmpty().trim()
+        val files = staged[key].orEmpty()
+        if ((typed.isEmpty() && files.isEmpty()) || sending != null) return
+        val task = TASK.find(typed)
+        if (task != null && files.isEmpty()) {
+            drafts.remove(key)
+            card = CardDraft(task.groupValues[1].replace(Regex("\\s+"), " ").trim())
+            return
+        }
+        if (files.isNotEmpty()) return attach(here, parent, key, typed, files)
+        val text = typed.replace(PLANNER, "@Planner")
         sending = "Sending"
         act {
             try {
-                val saved = asking { api.send(here.id, text, parent?.id, it) } ?: return@act
-                if (drafts[key]?.trim() == text) drafts.remove(key)
+                val saved = asking { calls.send(here.id, text, parent?.id, it) } ?: return@act
+                if (drafts[key]?.trim() == typed) drafts.remove(key)
                 add(saved)
                 notice = saved.notice
             } finally {
@@ -313,7 +450,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val message = editing ?: return
         if (text.isBlank()) return
         act {
-            val saved = asking { api.edit(message.id, text.trim(), it) } ?: return@act
+            val saved = asking { calls.edit(message.id, text.trim(), it) } ?: return@act
             editing = null
             swap(saved)
             notice = saved.notice
@@ -321,43 +458,63 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun delete(message: Message) = act {
-        api.delete(message.id)
+        calls.delete(message.id)
         drop(message.id, message.parent_id)
     }
 
-    fun react(message: Message, emoji: String) = act { swap(api.react(message.id, emoji)) }
+    fun react(message: Message, emoji: String) = act { swap(calls.react(message.id, emoji)) }
 
-    fun attach(uri: Uri, parent: Message?) {
-        val here = channel ?: return
-        if (sending != null) return
-        sending = "Sending the file"
+    fun stage(files: List<Uri>, parent: Message?) {
+        val key = draftKey(channel?.id ?: return, parent?.id)
+        staged[key] = (staged[key].orEmpty() + files).distinct()
+    }
+
+    fun unstage(file: Uri, parent: Message?) {
+        val key = draftKey(channel?.id ?: return, parent?.id)
+        staged[key] = staged[key].orEmpty() - file
+    }
+
+    fun named(uri: Uri): Pair<String, Long> {
+        if (uri.scheme == "file") return File(uri.path.orEmpty()).let { it.name to it.length() }
+        return runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+                if (it.moveToFirst()) (it.getString(0) ?: "file") to (if (it.isNull(1)) -1L else it.getLong(1)) else null
+            }
+        }.getOrNull() ?: ("file" to -1L)
+    }
+
+    private fun attach(here: Channel, parent: Message?, key: String, text: String, files: List<Uri>) {
+        sending = "Sending"
         act {
             try {
-                val resolver = app.contentResolver
-                val (name, size) = withContext(Dispatchers.IO) {
-                    runCatching {
-                        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
-                            if (it.moveToFirst()) it.getString(0) to (if (it.isNull(1)) -1L else it.getLong(1)) else null
-                        }
-                    }.getOrNull()
-                } ?: ("file" to -1L)
-                val key = draftKey(here.id, parent?.id)
-                val text = drafts[key].orEmpty().trim()
-                val file = api.upload(here.id, name ?: "file", size) { resolver.openInputStream(uri) ?: throw java.io.IOException("gone") }
-                val saved = asking { api.send(here.id, if (text.isEmpty()) file.body else "${file.body}\n$text", parent?.id, it) } ?: return@act
-                if (drafts[key]?.trim() == text) drafts.remove(key)
-                add(saved)
+                var words = text
+                for ((i, uri) in files.withIndex()) {
+                    sending = if (files.size == 1) "Sending the file" else "Sending file ${i + 1} of ${files.size}"
+                    val (name, size) = withContext(Dispatchers.IO) { named(uri) }
+                    val file = calls.upload(here.id, name, size) {
+                        runCatching { app.contentResolver.openInputStream(uri) }.getOrNull() ?: throw java.io.IOException("gone")
+                    }
+                    val saved = asking { calls.send(here.id, if (words.isEmpty()) file.body else "${file.body}\n$words", parent?.id, it) } ?: return@act
+                    staged[key] = staged[key].orEmpty() - uri
+                    if (words.isNotEmpty() && drafts[key]?.trim() == text) drafts.remove(key)
+                    words = ""
+                    add(saved)
+                }
             } finally {
                 sending = null
             }
         }
     }
 
+    fun scratch(name: String) = File(app.cacheDir, "files/made").apply { mkdirs() }.let { File(it, name) }
+
+    fun shareable(file: File): Uri = FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+
     suspend fun file(channel: Long, file: SharedFile): File {
         val folder = File(app.cacheDir, "files/${file.id}").apply { mkdirs() }
         val name = file.name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim('.', ' ').takeLast(120).ifEmpty { "file" }
         val target = File(folder, name)
-        if (!target.exists()) api.download(channel, file.id, target)
+        if (!target.exists()) calls.download(channel, file.id, target)
         return target
     }
 
@@ -365,7 +522,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         notice = "Opening ${file.name}"
         val local = file(channel, file)
         val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(local.extension.lowercase()) ?: "application/octet-stream"
-        val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", local)
+        val uri = shareable(local)
         runCatching { start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
             .onFailure { notice = "No app on this phone opens ${file.name}." }
     }
@@ -373,14 +530,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun loadItem(message: Message) {
         val ref = message.app_item ?: return
         if (ref.key in items) return
-        act(quiet = true) { items[ref.key] = api.appItem(message.id) }
+        act(quiet = true) { items[ref.key] = calls.appItem(message.id) }
     }
 
     fun changeItem(message: Message, action: String, value: String) = act {
         val ref = message.app_item ?: return@act
-        val next = api.changeItem(message.id, action, value)
+        val next = calls.changeItem(message.id, action, value)
         items[ref.key] = next
         notice = next.warning
+    }
+
+    fun replyItem(message: Message, body: String, email: Boolean, done: () -> Unit) = act {
+        val ref = message.app_item ?: return@act
+        val next = calls.replyItem(message.id, body, email)
+        items[ref.key] = next
+        notice = next.warning
+        done()
     }
 
     private suspend fun <T> asking(attempt: suspend (String?) -> T): T? {
@@ -426,6 +591,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             "app.item" -> event.item?.let { key ->
                 if (items.remove(key) != null) (messages + replies).firstOrNull { it.app_item?.key == key }?.let(::loadItem)
             }
+            "planner.card" -> event.cardId?.takeIf { it in cards }?.let(::loadCard)
             "channel.created", "channel.invited", "channel.removed", "member.joined", "app.updated" -> {
                 if (event.type == "channel.removed" && event.channelId == channel?.id) leave()
                 refresh()
@@ -473,7 +639,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         try {
             work()
         } catch (e: SignedOut) {
-            if (visible && stage == Stage.READY) stage = Stage.SIGNING_IN
+            expired()
         } catch (e: ChatError) {
             if (!quiet) notice = e.message
         }
@@ -486,6 +652,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val PAGE = 50
+        private val TASK = Regex("^/task(?:\\s+([\\s\\S]*))?$")
+        private val PLANNER = Regex("^/planner(?=\\s|$)", RegexOption.IGNORE_CASE)
         fun draftKey(channel: Long, parent: Long?) = "$channel/${parent ?: 0}"
     }
 }
