@@ -596,7 +596,7 @@ function HooksModal({ channel, label, onClose }) {
             <b>{fresh.name} is ready. Copy these now; they aren’t shown again.</b>
             <CopyField label="Address to post to" value={fresh.address} />
             <CopyField label="Signing secret, to check messages came from Chat" value={fresh.secret} />
-            <p>Post JSON such as <code>{'{"text": "Hello"}'}</code>. Anyone with the address can post here.</p>
+            <p>Post JSON such as <code>{'{"text": "Hello"}'}</code>. Anyone with the address can post here. Add <code>/whiteboard</code> to the end of it to read this channel’s whiteboard or draw on it.</p>
             <div className="hook-buttons"><button type="button" onClick={() => setFresh(null)}>I’ve copied them</button></div>
           </div>
         )}

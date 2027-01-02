@@ -223,7 +223,7 @@ async function conversation(channelId, userId) {
 
 // Returns { refuse: { status, body } } when the message can't be saved as it is, otherwise
 // { report(messageId) } to call once it is saved.
-async function checkMessageDlp(user, { channelId, text, reply = false, edit = false, override }) {
+async function checkMessageDlp(user, { channelId, text, reply = false, edit = false, what = edit ? 'Edited message' : reply ? 'Reply' : 'Message', override }) {
   const none = { report() {} };
   const settings = await policy.dlpSettings();
   if (!settings.rules.some(r => r.enabled)) return none;
@@ -233,7 +233,6 @@ async function checkMessageDlp(user, { channelId, text, reply = false, edit = fa
   const decision = await policy.checkDlp({ text, recipients });
   if (decision.action === 'allow') return none;
   const place = conv.kind === 'dm' ? `direct message to ${recipients.join(', ') || 'yourself'}` : `#${conv.name}`;
-  const what = edit ? 'Edited message' : reply ? 'Reply' : 'Message';
   const justification = justificationOf(override);
   const overridden = decision.action === 'warn' && !!justification;
   const report = target => policy.reportDlp({
