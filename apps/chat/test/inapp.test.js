@@ -18,6 +18,13 @@ test('only the suite apps that work in a panel open in one', async () => {
   ]) assert.strictEqual(placeOf(url, '', loc), null, url);
 });
 
+test('Social opens in one panel, and its public links open outside', async () => {
+  const { placeOf } = await load();
+  const loc = at('chat.example.com');
+  assert.deepStrictEqual([placeOf('https://social.example.com/', '', loc).key, placeOf('https://social.example.com/', '', loc).title], ['social', 'Social']);
+  for (const p of ['go/abc', 'p/ann', 'm/x.mp4']) assert.strictEqual(placeOf(`https://social.example.com/${p}`, '', loc), null);
+});
+
 test('calls, files and Office documents', async () => {
   const { placeOf } = await load();
   const loc = at('chat.example.com');

@@ -17,6 +17,7 @@
 | Forms | Surveys, quizzes | synergyforms + workspace `forms` | Have |
 | Planner | Team task boards | synergyboards | Have |
 | To Do | Personal tasks | `apps/todo` | Have |
+| Viva Amplify | One post to many channels | `apps/social` (Instagram, Facebook Pages, YouTube, TikTok, X) | Partial |
 | Whiteboard | Infinite collaborative canvas | `apps/whiteboard` (Excalidraw, live with Yjs) | Have |
 | Lists | Structured lists/trackers | none | **Gap** |
 | Loop | Shared live components | none | **Gap** |

@@ -104,6 +104,7 @@ jobs:
           npx tsc --noEmit -p apps/groups
           npx tsc --noEmit -p apps/contracts
           npx tsc --noEmit -p apps/status
+          npx tsc --noEmit -p apps/social
           npx tsc --noEmit -p apps/analytics
           npx tsc --noEmit -p apps/livechat
           npx tsc --noEmit -p apps/shifts
@@ -241,6 +242,13 @@ jobs:
         run: |
           psql postgres://postgres:postgres@localhost:5432/postgres -qc "CREATE DATABASE status_test"
           npm test --workspace apps/status
+      - name: Social tests
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/social_test
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+          psql postgres://postgres:postgres@localhost:5432/postgres -qc "CREATE DATABASE social_test"
+          npm test --workspace apps/social
       - name: Analytics tests
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/analytics_test

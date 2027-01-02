@@ -88,7 +88,7 @@ const BY_SLUG: Record<string, string> = {
   budget: 'piechart', budgets: 'piechart', forecasting: 'piechart',
   billing: 'card',
   book: 'booking', booking: 'booking', bookings: 'booking', appointments: 'booking',
-  referrals: 'share', referral: 'share', affiliates: 'share',
+  referrals: 'share', referral: 'share', affiliates: 'share', social: 'heartbubble',
   learn: 'cap', learning: 'cap', training: 'cap', courses: 'cap',
   shifts: 'roster', roster: 'roster', rota: 'roster', scheduling: 'roster',
   hire: 'personplus', hiring: 'personplus', recruiting: 'personplus', ats: 'personplus',
@@ -551,6 +551,11 @@ function Shape({ shape }: { shape: string }) {
         <rect x="7" y="9" width="28" height="20" rx="3" fill={fill} />
         <path d="M13 16l4 3-4 3M21 22h7" stroke={pale} strokeWidth="2.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
         <path d="M15 33h12" stroke={deep} strokeWidth="2.8" strokeLinecap="round" />
+      </>);
+    case 'heartbubble':
+      return (<>
+        <path d="M12 9h18a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H20l-6.5 5.5V29H12a4 4 0 0 1-4-4V13a4 4 0 0 1 4-4Z" fill={fill} />
+        <path d="M21 25.6l-5.6-5.4a3.6 3.6 0 0 1 5.1-5.1l.5.5.5-.5a3.6 3.6 0 0 1 5.1 5.1Z" fill={pale} />
       </>);
     case 'megaphone':
       return (<>

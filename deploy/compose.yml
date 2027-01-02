@@ -1063,6 +1063,20 @@ services:
       STATUS_RETENTION_DAYS: ${STATUS_RETENTION_DAYS:-}
       STATUS_API_TOKEN: ${STATUS_API_TOKEN:-}
 
+  social:
+    image: ${SYNERGY_REGISTRY:-ghcr.io/synergytech0}/synergysuite-social:${SYNERGY_IMAGE_TAG:-latest}
+    <<: *next
+    build: { <<: *next-build, args: { APP: social, APT_PACKAGES: ffmpeg } }
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/social
+      SOCIAL_DIR: /data/social
+      SOCIAL_SECRET: ${SOCIAL_SECRET:-}
+      SOCIAL_ADMIN_EMAILS: ${SOCIAL_ADMIN_EMAILS:-${ADMIN_EMAILS:-}}
+      SOCIAL_MAX_FILE_MB: ${SOCIAL_MAX_FILE_MB:-}
+    volumes:
+      - social-files:/data/social
+
   # Privacy-friendly website analytics: a cookie-free tracking script and a dashboard per site.
   analytics:
     image: ${SYNERGY_REGISTRY:-ghcr.io/synergytech0}/synergysuite-analytics:${SYNERGY_IMAGE_TAG:-latest}
@@ -1561,6 +1575,7 @@ volumes:
   planner-attachments: {}
   photo-files: {}
   stream-files: {}
+  social-files: {}
   cad-files: {}
   drive-files: {}
   sign-files: {}
