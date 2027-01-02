@@ -101,19 +101,28 @@ private class SuiteSignIn(
         Uri.parse(url).takeIf(::ours)?.let { seen += it.host.orEmpty() to origin(it.host.orEmpty(), server) }
     }
 
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = arrived(view, url)
+
     override fun onPageFinished(view: WebView, url: String) {
         val page = Uri.parse(url)
         if (finished || !ours(page)) return
         if (page.host != server.host) {
             view.evaluateJavascript(HIDE_PASSKEY, null)
             onForm(true)
-            return
-        }
-        finished = true
+        } else arrived(view, url)
+    }
+
+    private fun arrived(view: WebView, url: String) {
+        if (finished || Uri.parse(url).let { !ours(it) || it.host != server.host }) return
         val jar = CookieManager.getInstance()
-        val cookies = seen.mapNotNull { (host, origin) -> jar.getCookie(origin)?.let { host to it } }.toMap()
-        forget(view)
-        if (cookies[server.host] == null) onProblem() else onDone(cookies)
+        val cookies = (seen + (server.host.orEmpty() to origin(server.host.orEmpty(), server))).mapNotNull { (host, origin) -> jar.getCookie(origin)?.let { host to it } }.toMap()
+        if (cookies[server.host] == null) return onProblem()
+        finished = true
+        view.post {
+            view.stopLoading()
+            forget(view)
+            onDone(cookies)
+        }
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
