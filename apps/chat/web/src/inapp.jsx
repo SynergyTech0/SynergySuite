@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { GUEST } from './api.js';
 import { callRequest, closed, framePermissions, inAppReducer, interruptsCall, openRequest, placeOf } from './inapp.js';
 
 const narrow = () => window.matchMedia('(max-width: 900px)').matches;
 
 async function signedOut() {
   try {
+    if (GUEST) return (await fetch('/guest/api/me', { cache: 'no-store' })).status === 401;
     const res = await fetch('/', { method: 'HEAD', redirect: 'manual', cache: 'no-store' });
     return res.type === 'opaqueredirect' || res.status === 401;
   } catch { return false; }
 }
 
-export function useInApp(activeId, onThread) {
+export function useInApp(activeId, onThread, divert) {
   const [state, dispatch] = useReducer(inAppReducer, closed);
   const [expired, setExpired] = useState(false);
   const frames = useRef(new Map());
@@ -18,6 +20,8 @@ export function useInApp(activeId, onThread) {
   stateRef.current = state;
   const threadRef = useRef(onThread);
   threadRef.current = onThread;
+  const divertRef = useRef(divert);
+  divertRef.current = divert;
 
   const check = useCallback(() => { signedOut().then(setExpired); }, []);
 
@@ -40,7 +44,7 @@ export function useInApp(activeId, onThread) {
     const place = placeOf(a.href, a.dataset.name ?? a.textContent ?? '');
     if (!place) return;
     e.preventDefault();
-    openPlace(place);
+    if (!divertRef.current?.(place)) openPlace(place);
   }, [openPlace]);
 
   useEffect(() => {
@@ -53,7 +57,7 @@ export function useInApp(activeId, onThread) {
       }
       if (call) return;
       const place = openRequest(e, stateRef.current.apps, frames.current);
-      if (place) openPlace(place);
+      if (place && !divertRef.current?.(place)) openPlace(place);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);

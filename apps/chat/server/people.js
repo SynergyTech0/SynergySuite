@@ -13,7 +13,7 @@ const RESERVED = [...EVERYONE, 'planner', 'desk', 'crm', 'calendar', 'status'];
 const MAX_EMOJI = 128 * 1024;
 
 const mine = async id => (await db.q(
-  `SELECT u.id, u.email, u.name, u.color, ${STATUS}, u.dnd_until, u.dnd_from, u.dnd_to FROM users u WHERE u.id = $1`, [id])).rows[0];
+  `SELECT u.id, COALESCE(u.guest_email, u.email) AS email, u.name, u.color, ${STATUS}, u.dnd_until, u.dnd_from, u.dnd_to FROM users u WHERE u.id = $1`, [id])).rows[0];
 
 function when(v, what) {
   if (v == null || v === '') return null;
@@ -40,7 +40,7 @@ router.patch('/me', wrap(async (req, res) => {
   const me = await mine(id);
   hub.sendTo(id, { type: 'me.changed', me });
   if (b.status !== undefined) {
-    hub.broadcastAll({ type: 'user.status', userId: id, status_emoji: me.status_emoji, status_text: me.status_text, status_until: me.status_until });
+    await hub.broadcastAbout(id, { type: 'user.status', userId: id, status_emoji: me.status_emoji, status_text: me.status_text, status_until: me.status_until });
   }
   res.json(me);
 }));
@@ -133,7 +133,10 @@ router.post('/emoji', express.raw({ type: 'application/octet-stream', limit: MAX
 }));
 router.get('/emoji/:id', wrap(async (req, res) => {
   const e = (await db.q('SELECT workspace_id, type, data FROM custom_emoji WHERE id = $1', [Number(req.params.id) || 0])).rows[0];
-  if (!e || !await db.isWorkspaceMember(e.workspace_id, req.user.id)) throw fail(404, 'not found');
+  const here = e && (req.user.is_guest
+    ? (await db.q('SELECT 1 FROM guest_channels g JOIN channels c ON c.id = g.channel_id WHERE g.user_id = $1 AND c.workspace_id = $2', [req.user.id, e.workspace_id])).rowCount
+    : await db.isWorkspaceMember(e.workspace_id, req.user.id));
+  if (!here) throw fail(404, 'not found');
   res.set({ 'content-type': e.type, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" });
   res.end(Buffer.from(e.data, 'base64'));
 }));
@@ -149,4 +152,4 @@ router.use((err, req, res, next) => {
   return err.status ? res.status(err.status).json({ error: err.message }) : next(err);
 });
 
-module.exports = { router, mine, groupsIn, emojiIn, STATUS, EVERYONE };
+module.exports = { router, mine, groupsIn, emojiIn, STATUS, EVERYONE, RESERVED };

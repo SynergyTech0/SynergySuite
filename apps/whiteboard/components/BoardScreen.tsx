@@ -23,15 +23,16 @@ const STATUS_TEXT: Record<Status, string> = {
 type Me = { email: string; name: string; ai: boolean };
 
 /** One board: its header (name, people, sticky notes, Drive, sharing) over the live canvas. */
-export function BoardScreen({ id, me, collabUrl }: { id: string; me: Me; collabUrl: string }) {
-  const [board, setBoard] = useState<Board | null>(null);
+export function BoardScreen({ id, me, collabUrl, guestBoard }: { id: string; me: Me; collabUrl: string; guestBoard?: Board }) {
+  const guest = !!guestBoard;
+  const [board, setBoard] = useState<Board | null>(guestBoard ?? null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState<Status>("connecting");
   const [peers, setPeers] = useState<Peer[]>([]);
   const [toast, setToast] = useState<{ text: string; href?: string } | null>(null);
   const [dialog, setDialog] = useState<"share" | "ideas" | null>(null);
   const [driveMenu, setDriveMenu] = useState(false);
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(guestBoard?.title ?? "");
   const actions = useRef<CanvasActions | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -42,7 +43,7 @@ export function BoardScreen({ id, me, collabUrl }: { id: string; me: Me; collabU
   }, []);
 
   useEffect(() => {
-    api<Board>(`/api/boards/${id}`).then(
+    if (!guest) api<Board>(`/api/boards/${id}`).then(
       (b) => {
         setBoard(b);
         setTitle(b.title);
@@ -53,7 +54,7 @@ export function BoardScreen({ id, me, collabUrl }: { id: string; me: Me; collabU
     const close = () => setDriveMenu(false);
     document.addEventListener("click", close);
     return () => document.removeEventListener("click", close);
-  }, [id]);
+  }, [id, guest]);
 
   if (error) {
     return (
@@ -99,12 +100,12 @@ export function BoardScreen({ id, me, collabUrl }: { id: string; me: Me; collabU
   return (
     <div className="board">
       <div className="boardbar">
-        <a className="iconbtn" href="/" aria-label="All boards" title="All boards"><ArrowLeft size={18} /></a>
+        {!guest && <a className="iconbtn" href="/" aria-label="All boards" title="All boards"><ArrowLeft size={18} /></a>}
         <input
           className="boardtitle"
           aria-label="Board name"
           value={title}
-          disabled={!canEdit}
+          disabled={!canEdit || guest}
           size={Math.max(8, Math.min(40, title.length + 1))}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={rename}
@@ -141,7 +142,7 @@ export function BoardScreen({ id, me, collabUrl }: { id: string; me: Me; collabU
             <Sparkles size={16} /> Ideas
           </button>
         )}
-        <span className="menuwrap">
+        {!guest && <span className="menuwrap">
           <button className="btn ghost" aria-expanded={driveMenu} onClick={(e) => { e.stopPropagation(); setDriveMenu((v) => !v); }}>
             <CloudUpload size={16} /> Save to Drive
           </button>
@@ -152,10 +153,10 @@ export function BoardScreen({ id, me, collabUrl }: { id: string; me: Me; collabU
               <button onClick={() => saveToDrive("svg")}>Drawing (.svg)</button>
             </div>
           )}
-        </span>
-        <button className="btn primary" onClick={() => setDialog("share")}>
+        </span>}
+        {!guest && <button className="btn primary" onClick={() => setDialog("share")}>
           <Share2 size={16} /> Share
-        </button>
+        </button>}
       </div>
       <div className="canvas">
         <BoardCanvas
@@ -163,6 +164,7 @@ export function BoardScreen({ id, me, collabUrl }: { id: string; me: Me; collabU
           me={me}
           collabUrl={collabUrl}
           readOnly={!canEdit || status === "denied"}
+          guest={guest}
           onStatus={setStatus}
           onPeers={setPeers}
           onReady={(a) => (actions.current = a)}

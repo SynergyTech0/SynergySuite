@@ -7,6 +7,8 @@ export default defineConfig({
     port: 5180,
     proxy: {
       '/api': 'http://127.0.0.1:3080',
+      '/guest/api': 'http://127.0.0.1:3080',
+      '/guest/ws': { target: 'ws://127.0.0.1:3080', ws: true },
       '/ws': { target: 'ws://127.0.0.1:3080', ws: true },
     },
   },

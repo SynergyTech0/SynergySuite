@@ -13,6 +13,7 @@ import pg from "pg";
 import * as Y from "yjs";
 import { ACCESS_SQL, RANK, UUID, roleFrom } from "../lib/access.mjs";
 import { DrawError, draw, read } from "../lib/draw.mjs";
+import { GUEST_BOARD_SQL, guestFor } from "../lib/guest.mjs";
 import { ELEMENTS, FILES, MAX_FILE_CHARS, sceneSummary } from "../lib/scene.mjs";
 
 const pool = new pg.Pool({
@@ -122,7 +123,13 @@ const server = new Hocuspocus({
     return Promise.reject();
   },
 
-  async onConnect({ requestHeaders, documentName, connection }) {
+  async onConnect({ requestHeaders, requestParameters, documentName, connection }) {
+    const ticket = requestParameters?.get("ticket");
+    if (ticket) {
+      const guest = await guestFor(ticket);
+      if (!guest || !UUID.test(documentName) || !(await pool.query(GUEST_BOARD_SQL, [documentName, guest.source])).rowCount) throw new Error("forbidden");
+      return { email: guest.email, role: "editor", ticket };
+    }
     const who = identify(requestHeaders || {}, optionsFromEnv());
     if (!who) throw new Error("unauthenticated");
     if (!UUID.test(documentName)) throw new Error("forbidden");
@@ -159,6 +166,17 @@ const server = new Hocuspocus({
     );
   },
 });
+
+async function checkGuests() {
+  const open = [...server.documents.values()].flatMap((d) => d.getConnections()).filter((c) => c.context?.ticket);
+  const checks = new Map();
+  for (const c of open) {
+    const { ticket } = c.context;
+    if (!checks.has(ticket)) checks.set(ticket, guestFor(ticket).then((g) => !!g, () => true));
+    if (!(await checks.get(ticket))) c.close({ code: 4403, reason: "forbidden" });
+  }
+}
+setInterval(() => void checkGuests().catch((e) => console.error("[whiteboard] guests", e.message)), Number(process.env.GUEST_CHECK_MS) || 15000).unref();
 
 server.listen().then(() => {
   console.log(`Synergy Whiteboard collaboration server on ${process.env.COLLAB_ADDRESS || "127.0.0.1"}:${PORT}`);

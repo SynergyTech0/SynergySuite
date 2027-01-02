@@ -167,10 +167,10 @@ const dispatch = id => { deliverAll(id).catch(e => console.error('[chat] webhook
 
 async function deliverAll(messageId) {
   const m = (await db.q(
-    `SELECT m.id, m.channel_id, m.user_id, m.parent_id, m.body, m.created_at, u.name, u.is_app,
+    `SELECT m.id, m.channel_id, m.user_id, m.parent_id, m.body, m.created_at, u.name, u.is_app, u.is_guest,
        EXISTS (SELECT 1 FROM users a WHERE a.id = m.user_id AND a.email LIKE 'hook-%@apps.invalid') AS by_hook
      FROM messages m JOIN users u ON u.id = m.user_id WHERE m.id = $1 AND m.deleted_at IS NULL`, [messageId])).rows[0];
-  if (!m) return;
+  if (!m || m.is_guest) return;
   const hooks = (await db.q(
     `${HOOK} WHERE h.channel_id = $1 AND h.out_url IS NOT NULL AND NOT h.paused AND h.user_id <> $2`, [m.channel_id, m.user_id])).rows.filter(h => h.here);
   if (!hooks.length) return;
@@ -184,7 +184,7 @@ async function deliverAll(messageId) {
   }
   const root = Number(m.parent_id || m.id);
   const thread = (await db.q(
-    `SELECT t.id, t.user_id, t.body, u.name FROM messages t JOIN users u ON u.id = t.user_id
+    `SELECT t.id, t.user_id, t.body, CASE WHEN u.is_guest THEN u.name || ' (guest)' ELSE u.name END AS name FROM messages t JOIN users u ON u.id = t.user_id
       WHERE (t.id = $1 OR t.parent_id = $1) AND t.id < $2 AND t.deleted_at IS NULL ORDER BY t.id DESC LIMIT 20`, [root, m.id])).rows.reverse();
   await Promise.all(hooks.map(async h => {
     const mentioned = mentions(m.body, h.name);

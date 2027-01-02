@@ -12,6 +12,7 @@ const files = require('./files');
 const canvas = require('./canvas');
 const templates = require('./templates');
 const people = require('./people');
+const guests = require('./guests');
 const { SearchInputError } = require('@synergy/search');
 const { appUrl } = require('@synergy/config');
 
@@ -42,12 +43,35 @@ async function messageRow(id) {
   return rows[0];
 }
 
+async function channelsFor(userId, wsId, mentionNames) {
+  const channels = (await db.q(
+    `SELECT c.id, c.kind, c.name, c.topic, c.dm_key, c.created_by, c.source_key IS NOT NULL AS from_team, c.archived_at, c.canvas_edit, cm.last_read_msg, cm.notify, cm.starred,
+       (SELECT count(*) FROM channel_members x WHERE x.channel_id = c.id)::int AS member_count,
+       COALESCE((SELECT count(*) FROM messages m
+          WHERE m.channel_id = c.id AND m.id > cm.last_read_msg
+            AND m.deleted_at IS NULL AND m.user_id <> $1), 0)::int AS unread,
+       (SELECT json_agg(x.user_id) FROM channel_members x WHERE x.channel_id = c.id) AS member_ids
+     FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $1
+     WHERE c.workspace_id = $2
+     ORDER BY c.kind = 'dm', lower(c.name)`, [userId, wsId])).rows;
+  const likes = mentionNames.map((_, i) => `m.body ILIKE $${i + 3}`).join(' OR ');
+  const named = channels.some(c => c.unread) ? (await db.q(
+    `SELECT m.channel_id, m.body FROM messages m JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = $1
+       JOIN channels c ON c.id = m.channel_id AND c.workspace_id = $2
+      WHERE m.id > cm.last_read_msg AND m.deleted_at IS NULL AND m.user_id <> $1 AND (${likes}) ORDER BY m.id DESC LIMIT 500`,
+    [userId, wsId, ...mentionNames.map(n => `%@${n.replace(/[\\%_]/g, '\\$&')}%`)])).rows : [];
+  const calledIn = new Set(named.filter(m => mentionNames.some(n => hooks.mentions(m.body, n))).map(m => Number(m.channel_id)));
+  for (const c of channels) c.has_mention = calledIn.has(Number(c.id));
+  return channels;
+}
+
 // ---- bootstrap ---- (scoped to a workspace; ?ws=<id>, defaults to the first)
 router.get('/me', wrap(async (req, res) => {
   const me = await people.mine(req.user.id);
   const workspaces = await db.userWorkspaces(me.id);
   const online = hub.onlineIds();
-  const directory = (await db.q('SELECT id, email, name, color FROM users WHERE NOT is_app ORDER BY name')).rows;
+  const directory = (await db.q('SELECT id, email, name, color FROM users WHERE NOT is_app AND NOT is_guest ORDER BY name')).rows;
+  const outside = await guests.guestsSeenBy(me.id);
   const apps = (await db.q(
     `SELECT u.id, u.name, u.color, u.is_app, h.channel_id::int AS channel_id FROM users u LEFT JOIN channel_hooks h ON h.user_id = u.id
       WHERE u.is_app AND (u.email = 'planner@apps.invalid'
@@ -56,7 +80,7 @@ router.get('/me', wrap(async (req, res) => {
     [me.id])).rows;
   const plannerUrl = appUrl('planner');
   if (!workspaces.length) {
-    return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, apps, plannerUrl, driveUrl: appUrl('drive'), channels: [], browsable: [], archived: [], elsewhere: [], groups: [], emoji: [], saved: [], mentionNames: [me.name, ...people.EVERYONE], online });
+    return res.json({ me, workspaces: [], activeWorkspace: null, users: directory, directory, guests: outside, apps, plannerUrl, driveUrl: appUrl('drive'), channels: [], browsable: [], archived: [], elsewhere: [], groups: [], emoji: [], saved: [], mentionNames: [me.name, ...people.EVERYONE], online });
   }
   let wsId = Number(req.query.ws) || 0;
   if (!workspaces.some(w => Number(w.id) === wsId)) wsId = Number(workspaces[0].id);
@@ -70,24 +94,7 @@ router.get('/me', wrap(async (req, res) => {
   const groups = await people.groupsIn(wsId);
   const mentionNames = [me.name, ...people.EVERYONE, ...groups.filter(g => g.memberIds.includes(Number(me.id))).map(g => g.handle)];
 
-  const channels = (await db.q(
-    `SELECT c.id, c.kind, c.name, c.topic, c.dm_key, c.created_by, c.source_key IS NOT NULL AS from_team, c.archived_at, c.canvas_edit, cm.last_read_msg, cm.notify, cm.starred,
-       (SELECT count(*) FROM channel_members x WHERE x.channel_id = c.id)::int AS member_count,
-       COALESCE((SELECT count(*) FROM messages m
-          WHERE m.channel_id = c.id AND m.id > cm.last_read_msg
-            AND m.deleted_at IS NULL AND m.user_id <> $1), 0)::int AS unread,
-       (SELECT json_agg(x.user_id) FROM channel_members x WHERE x.channel_id = c.id) AS member_ids
-     FROM channels c JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = $1
-     WHERE c.workspace_id = $2
-     ORDER BY c.kind = 'dm', lower(c.name)`, [me.id, wsId])).rows;
-  const likes = mentionNames.map((_, i) => `m.body ILIKE $${i + 3}`).join(' OR ');
-  const named = channels.some(c => c.unread) ? (await db.q(
-    `SELECT m.channel_id, m.body FROM messages m JOIN channel_members cm ON cm.channel_id = m.channel_id AND cm.user_id = $1
-       JOIN channels c ON c.id = m.channel_id AND c.workspace_id = $2
-      WHERE m.id > cm.last_read_msg AND m.deleted_at IS NULL AND m.user_id <> $1 AND (${likes}) ORDER BY m.id DESC LIMIT 500`,
-    [me.id, wsId, ...mentionNames.map(n => `%@${n.replace(/[\\%_]/g, '\\$&')}%`)])).rows : [];
-  const calledIn = new Set(named.filter(m => mentionNames.some(n => hooks.mentions(m.body, n))).map(m => Number(m.channel_id)));
-  for (const c of channels) c.has_mention = calledIn.has(Number(c.id));
+  const channels = await channelsFor(me.id, wsId, mentionNames);
   const saved = (await db.q('SELECT message_id::int AS id FROM saved_messages WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1000', [me.id])).rows.map(r => r.id);
 
   const elsewhere = workspaces.length > 1 ? (await db.q(
@@ -102,7 +109,7 @@ router.get('/me', wrap(async (req, res) => {
        (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = $1)
      ORDER BY lower(c.name)`, [me.id, wsId])).rows;
 
-  res.json({ me, workspaces, activeWorkspace: wsId, users, directory, apps, plannerUrl, driveUrl: appUrl('drive'),
+  res.json({ me, workspaces, activeWorkspace: wsId, users, directory, guests: outside, apps, plannerUrl, driveUrl: appUrl('drive'),
     channels: channels.filter(c => !c.archived_at), archived: channels.filter(c => c.archived_at), browsable, elsewhere, groups, emoji: await people.emojiIn(wsId), saved, mentionNames, online });
 }));
 
@@ -151,7 +158,7 @@ router.post('/channels', wrap(async (req, res) => {
 router.post('/channels/:id/join', wrap(async (req, res) => {
   const chId = Number(req.params.id);
   const ch = (await db.q(`SELECT * FROM channels WHERE id = $1`, [chId])).rows[0];
-  if (!ch || ch.kind !== 'public') return res.status(404).json({ error: 'not found' });
+  if (!ch || ch.kind !== 'public' || !await db.isWorkspaceMember(ch.workspace_id, req.user.id)) return res.status(404).json({ error: 'not found' });
   await db.q(
     `INSERT INTO channel_members (channel_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
     [chId, req.user.id]);
@@ -167,7 +174,7 @@ router.post('/channels/:id/invite', wrap(async (req, res) => {
   if (!await db.isMember(chId, req.user.id)) return res.status(403).json({ error: 'not a member' });
   const ch = (await db.q(`SELECT * FROM channels WHERE id = $1 AND kind <> 'dm'`, [chId])).rows[0];
   if (!ch) return res.status(404).json({ error: 'not found' });
-  if (!(await db.q('SELECT 1 FROM users WHERE id = $1 AND NOT is_app', [userId])).rows[0]) return res.status(404).json({ error: 'no such person' });
+  if (!(await db.q('SELECT 1 FROM users WHERE id = $1 AND NOT is_app AND NOT is_guest', [userId])).rows[0]) return res.status(404).json({ error: 'no such person' });
   // Inviting into a channel also brings the person into that channel's workspace.
   if (ch.workspace_id) {
     await db.q('INSERT INTO workspace_members (workspace_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ch.workspace_id, userId]);
@@ -214,7 +221,7 @@ router.delete('/channels/:id', wrap(async (req, res) => {
     return res.status(403).json({ error: 'Only the person who created this channel can delete it.' });
   }
   const authors = (await db.q(
-    `SELECT DISTINCT u.email FROM messages m JOIN users u ON u.id = m.user_id WHERE m.channel_id = $1`, [chId])).rows;
+    `SELECT DISTINCT COALESCE(u.guest_email, u.email) AS email FROM messages m JOIN users u ON u.id = m.user_id WHERE m.channel_id = $1`, [chId])).rows;
   for (const a of authors) {
     if (await compliance.policy.onHold(a.email)) {
       return res.status(409).json({ error: 'Someone in this channel is under a legal hold, so it has to stay.' });
@@ -225,6 +232,7 @@ router.delete('/channels/:id', wrap(async (req, res) => {
   const members = await db.memberIds(chId);
   await db.q('DELETE FROM channels WHERE id = $1', [chId]);
   for (const uid of members) hub.sendTo(Number(uid), { type: 'channel.removed', channelId: chId });
+  await guests.sweep();
   res.json({ ok: true });
 }));
 
@@ -265,8 +273,14 @@ router.post('/dms', wrap(async (req, res) => {
   const others = [...new Set((Array.isArray(b.userIds) ? b.userIds : [b.userId]).map(Number))].filter((id, _, all) => id !== me || all.length === 1);
   if (!others.length || others.some(id => !Number.isSafeInteger(id) || id <= 0)) return res.status(400).json({ error: 'userId required' });
   if (others.length > 8) return res.status(400).json({ error: 'A group message can have up to 9 people. Make a channel for more.' });
-  if (!wsId || !await db.isWorkspaceMember(wsId, me)) return res.status(403).json({ error: 'not a workspace member' });
-  for (const id of others) if (!await db.isWorkspaceMember(wsId, id)) return res.status(400).json({ error: 'that person is not in this workspace' });
+  const everyone = [...new Set([me, ...others])];
+  const visiting = (await db.q('SELECT id FROM users WHERE id = ANY($1::bigint[]) AND is_guest', [everyone])).rows.map(r => Number(r.id));
+  for (const id of visiting) {
+    const near = wsId ? await db.companions(id, wsId) : [];
+    if (everyone.some(x => x !== id && !near.includes(x))) return res.status(400).json({ error: 'You can only message a guest who is in a channel with everyone here.' });
+  }
+  if (!wsId || (!visiting.includes(me) && !await db.isWorkspaceMember(wsId, me))) return res.status(403).json({ error: 'not a workspace member' });
+  for (const id of others) if (!visiting.includes(id) && !await db.isWorkspaceMember(wsId, id)) return res.status(400).json({ error: 'that person is not in this workspace' });
   const key = (others.length === 1 ? [me, others[0]] : [me, ...others]).sort((x, y) => x - y).join(':');
   let ch = (await db.q('SELECT * FROM channels WHERE workspace_id = $1 AND dm_key = $2 AND kind = \'dm\'', [wsId, key])).rows[0];
   if (!ch) {
@@ -285,6 +299,8 @@ router.post('/dms', wrap(async (req, res) => {
     }
     const withMembers = { ...ch, member_ids: [me, ...others], member_count: others.length + 1 };
     for (const id of others) hub.sendTo(id, { type: 'channel.invited', channel: withMembers });
+  } else if (visiting.length) {
+    for (const id of visiting) await db.q('INSERT INTO channel_members (channel_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ch.id, id]);
   }
   res.json(ch);
 }));
@@ -328,6 +344,7 @@ async function postMessage(identity, user, { channelId: chId, body, parentId, ov
     `UPDATE channel_members SET last_read_msg = GREATEST(last_read_msg, $3)
      WHERE channel_id = $1 AND user_id = $2`, [chId, user.id, msg.id]);
   hub.broadcastChannel(chId, { type: 'message.new', message: msg });
+  if (user.is_guest) return { message: msg };
   hooks.dispatch(msg.id);
   const asked = await plannerBot.take(identity, user, msg) || await suiteApps.take(identity, user, msg);
   const notice = asked ? null : await planner.syncReply(identity, parentId, msg.id, body);
@@ -381,8 +398,10 @@ async function boardChannel(req) {
 }
 
 router.post('/channels/:id/whiteboard', boardWrap(async (req, res) => {
-  const board = await whiteboard.openBoard(await boardChannel(req), req.user);
-  res.json({ url: board.url, created: board.created });
+  const chId = await boardChannel(req);
+  const board = await whiteboard.openBoard(chId, req.user);
+  const url = req.user.is_guest ? `${new URL(board.url).origin}/guest/${board.id}#${guests.ticket(req.user, 'whiteboard', chId)}` : board.url;
+  res.json({ url, created: board.created });
 }));
 
 router.get('/channels/:id/whiteboard/drawing', boardWrap(async (req, res) => {
@@ -430,7 +449,7 @@ router.patch('/messages/:id', wrap(async (req, res) => {
   const msg = await messageRow(id);
   dlp.report(id);
   hub.broadcastChannel(Number(rows[0].channel_id), { type: 'message.edited', message: msg });
-  const notice = await planner.syncChange(req.identity, id, body);
+  const notice = req.user.is_guest ? null : await planner.syncChange(req.identity, id, body);
   res.json(notice ? { ...msg, notice } : msg);
 }));
 
@@ -443,7 +462,7 @@ router.delete('/messages/:id', wrap(async (req, res) => {
     channelId: Number(rows[0].channel_id),
     parentId: rows[0].parent_id ? Number(rows[0].parent_id) : null,
   });
-  const notice = await planner.syncChange(req.identity, id, null);
+  const notice = req.user.is_guest ? null : await planner.syncChange(req.identity, id, null);
   res.json(notice ? { ok: true, notice } : { ok: true });
 }));
 
@@ -536,4 +555,5 @@ router.use((err, req, res, next) => err.status ? res.status(err.status).json({ e
 
 module.exports = router;
 module.exports.postMessage = postMessage;
+module.exports.channelsFor = channelsFor;
 module.exports.messageRow = messageRow; // shared with the team service routes (teams.js)

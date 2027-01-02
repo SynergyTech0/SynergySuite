@@ -16,6 +16,8 @@ export function suiteBase(id, loc = location) {
   return `${loc.protocol}//${loc.host.replace(/^[^.]+/, id)}`;
 }
 
+export const bare = url => url.split('#')[0];
+
 export function placeOf(href, name = '', loc = location) {
   let url;
   try { url = new URL(href); } catch { return null; }
@@ -29,7 +31,7 @@ export function placeOf(href, name = '', loc = location) {
     return { key: open, app: 'office', call: false, title: label, icon: APPS.office.icon, url: open };
   }
   const call = app === 'meet' && url.pathname.startsWith('/room/');
-  const key = app === 'drive' || app === 'meet' || app === 'social' ? app : app === 'loop' ? url.origin + url.pathname : url.href;
+  const key = app === 'drive' || app === 'meet' || app === 'social' ? app : app === 'loop' ? url.origin + url.pathname : bare(url.href);
   const title = call ? 'Huddle' : UUID.test(file) && label ? label : APPS[app].title;
   return { key, app, call, title, icon: call ? 'headphones' : APPS[app].icon, url: url.href };
 }
@@ -47,7 +49,7 @@ export function inAppReducer(state, action) {
       const { place } = action;
       const had = state.apps.find(a => a.key === place.key);
       if (had?.call && !place.call) return { ...state, shown: had.key };
-      return { ...state, shown: place.key, apps: had ? state.apps.map(a => (a.key === place.key ? place : a)) : [...state.apps, place] };
+      return { ...state, shown: place.key, apps: had ? state.apps.map(a => (a.key === place.key && bare(a.url) !== bare(place.url) ? place : a)) : [...state.apps, place] };
     }
     case 'show': return state.apps.some(a => a.key === action.key) ? { ...state, shown: action.key } : state;
     case 'hide': return { ...state, shown: null, full: false };
@@ -63,7 +65,7 @@ export function inAppReducer(state, action) {
   }
 }
 
-export const interruptsCall = (state, place) => place.call && state.apps.some(a => a.call && a.key === place.key && a.url !== place.url);
+export const interruptsCall = (state, place) => place.call && state.apps.some(a => a.call && a.key === place.key && bare(a.url) !== bare(place.url));
 
 export function callRequest(event, apps, frames) {
   const type = event.data?.type;

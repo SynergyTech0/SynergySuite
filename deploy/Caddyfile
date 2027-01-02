@@ -115,6 +115,12 @@ chat.{$SUITE_DOMAIN} {
 	handle /hooks/* {
 		import dav_app chat:3080
 	}
+	# Channel guests have no suite account: their invitation link gives them a cookie that works
+	# only under /guest. No suite identity reaches the app on these paths.
+	@guest path /guest /guest/* /assets/* /favicon.png
+	handle @guest {
+		import dav_app chat:3080
+	}
 	handle {
 		import signed_in
 		import to_app chat:3080
@@ -666,9 +672,17 @@ whiteboard.{$SUITE_DOMAIN} {
 	handle /api/svc/* {
 		respond 404
 	}
+	# Chat guests open their channel's board with a ticket the app checks with Chat.
+	handle /collab/guest* {
+		import dav_app whiteboard-collab:3751
+	}
 	handle /collab* {
 		import signed_in
 		import to_app whiteboard-collab:3751
+	}
+	@guest path /guest/* /_next/* /fonts/* /icon.png /apple-icon.png
+	handle @guest {
+		import dav_app whiteboard:3750
 	}
 	handle {
 		import signed_in

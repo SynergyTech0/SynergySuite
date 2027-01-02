@@ -23,7 +23,7 @@ async function migrate() {
   // Any channel that predates workspaces joins the default workspace.
   await q('UPDATE channels SET workspace_id = $1 WHERE workspace_id IS NULL', [defId]);
   // Everyone is a member of the default (company) workspace.
-  await q('INSERT INTO workspace_members (workspace_id, user_id) SELECT $1, id FROM users WHERE NOT is_app ON CONFLICT DO NOTHING', [defId]);
+  await q('INSERT INTO workspace_members (workspace_id, user_id) SELECT $1, id FROM users WHERE NOT is_app AND NOT is_guest ON CONFLICT DO NOTHING', [defId]);
   // Ensure the default workspace has a #general.
   await q(
     `INSERT INTO channels (kind, name, topic, workspace_id)
@@ -121,12 +121,20 @@ async function isMember(channelId, userId) {
   return rows.length > 0;
 }
 
+async function companions(userId, wsId = null) {
+  const { rows } = await q(
+    `SELECT DISTINCT b.user_id FROM channel_members a JOIN channel_members b ON b.channel_id = a.channel_id AND b.user_id <> a.user_id
+       JOIN channels c ON c.id = a.channel_id AND c.kind <> 'dm' JOIN users u ON u.id = b.user_id AND NOT u.is_app
+      WHERE a.user_id = $1 AND ($2::bigint IS NULL OR c.workspace_id = $2)`, [userId, wsId]);
+  return rows.map(r => Number(r.user_id));
+}
+
 async function openChannel(channelId) {
   const ch = (await q('SELECT archived_at FROM channels WHERE id = $1', [channelId])).rows[0];
   if (ch?.archived_at) throw Object.assign(new Error('This channel is archived. Unarchive it to post here.'), { status: 409 });
 }
 
 module.exports = {
-  pool: db.pool, q, migrate, upsertUser, memberIds, isMember, openChannel, slugify, colorFor,
+  pool: db.pool, q, migrate, upsertUser, memberIds, isMember, companions, openChannel, slugify, colorFor,
   defaultWorkspaceId, userWorkspaces, isWorkspaceMember, workspaceMemberIds, createWorkspace,
 };

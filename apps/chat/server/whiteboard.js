@@ -42,13 +42,15 @@ async function openBoard(channelId, user) {
   const ch = (await db.q(
     `SELECT c.id, c.kind, c.name, o.email AS creator FROM channels c
        LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = c.created_by
-       LEFT JOIN users o ON o.id = cm.user_id WHERE c.id = $1`, [channelId])).rows[0];
+       LEFT JOIN users o ON o.id = cm.user_id AND NOT o.is_guest WHERE c.id = $1`, [channelId])).rows[0];
   if (!ch) throw Object.assign(new Error('not found'), { status: 404 });
   await db.openChannel(channelId);
   const people = (await db.q(
-    'SELECT u.email FROM channel_members cm JOIN users u ON u.id = cm.user_id WHERE cm.channel_id = $1', [channelId])).rows.map(r => r.email);
-  const owner = user.email.endsWith('.invalid') && ch.creator ? ch.creator : user.email;
-  const board = await channelBoard(ch, owner, [...new Set([...people, user.email])]);
+    'SELECT u.email FROM channel_members cm JOIN users u ON u.id = cm.user_id AND NOT u.is_guest WHERE cm.channel_id = $1', [channelId])).rows.map(r => r.email);
+  const stand = ch.creator || people.find(e => !e.endsWith('.invalid'));
+  if (user.is_guest && !stand) throw Object.assign(new Error('Only people with an account can start a whiteboard here.'), { status: 403 });
+  const owner = user.is_guest || (user.email.endsWith('.invalid') && ch.creator) ? stand : user.email;
+  const board = await channelBoard(ch, owner, [...new Set(user.is_guest ? people : [...people, user.email])]);
   if (board.created) {
     const { rows } = await db.q('INSERT INTO messages (channel_id, user_id, body) VALUES ($1,$2,$3) RETURNING id',
       [channelId, user.id, `Started a whiteboard for everyone here: [Open the whiteboard](${board.url})`]);

@@ -14,6 +14,7 @@ const {
 const APP = 'chat';
 const KINDS = ['message'];
 const policy = createPolicyClient({ app: APP });
+const addressOf = user => user.guest_email || user.email;
 
 function bad(message) {
   return Object.assign(new Error(message), { status: 400 });
@@ -77,10 +78,10 @@ const placeName = r => r.channel_kind === 'dm'
 // unless an earlier version was kept for a hold.
 const ROWS = `
   SELECT m.id, m.channel_id, m.parent_id, m.created_at, m.edited_at, m.deleted_at,
-         COALESCE(m.held_body, m.body) AS text, lower(u.email) AS owner, u.name AS owner_name,
+         COALESCE(m.held_body, m.body) AS text, lower(COALESCE(u.guest_email, u.email)) AS owner, u.name AS owner_name,
          (SELECT string_agg(v.body, E'\n' ORDER BY v.id) FROM message_held_versions v WHERE v.message_id = m.id) AS history,
          c.kind AS channel_kind, c.name AS channel_name, c.topic AS channel_topic, w.name AS workspace,
-         COALESCE((SELECT array_agg(lower(x.email) ORDER BY lower(x.email))
+         COALESCE((SELECT array_agg(lower(COALESCE(x.guest_email, x.email)) ORDER BY lower(COALESCE(x.guest_email, x.email)))
                      FROM channel_members cm JOIN users x ON x.id = cm.user_id
                     WHERE cm.channel_id = m.channel_id AND x.id <> m.user_id), '{}') AS participants
     FROM messages m
@@ -142,7 +143,7 @@ async function exportItems(body) {
   const rows = (await db.q(
     `SELECT x.*,
        (SELECT count(*) FROM messages r WHERE r.parent_id = x.id AND r.deleted_at IS NULL)::int AS reply_count,
-       COALESCE((SELECT json_agg(json_build_object('emoji', rx.emoji, 'user', lower(ru.email)))
+       COALESCE((SELECT json_agg(json_build_object('emoji', rx.emoji, 'user', lower(COALESCE(ru.guest_email, ru.email))))
                    FROM reactions rx JOIN users ru ON ru.id = rx.user_id WHERE rx.message_id = x.id), '[]') AS reactions,
        COALESCE((SELECT json_agg(json_build_object('body', v.body, 'replacedAt', v.replaced_at) ORDER BY v.id)
                    FROM message_held_versions v WHERE v.message_id = x.id), '[]') AS previous_versions
@@ -170,7 +171,7 @@ async function exportItems(body) {
 
 // Edit a user's message; a sender on hold keeps the text it replaces.
 async function editMessage(user, id, body) {
-  const held = await policy.onHold(user.email);
+  const held = await policy.onHold(addressOf(user));
   return (await db.q(
     `WITH old AS (
        SELECT id, body FROM messages WHERE id = $2 AND user_id = $3 AND deleted_at IS NULL FOR UPDATE
@@ -185,7 +186,7 @@ async function editMessage(user, id, body) {
 // except that a sender on hold keeps the text in held_body for compliance search. Without a
 // hold, versions kept by an earlier hold go too.
 async function deleteMessages(user, ids) {
-  const held = await policy.onHold(user.email);
+  const held = await policy.onHold(addressOf(user));
   if (!held) {
     await db.q(
       `DELETE FROM message_held_versions v USING messages m
@@ -215,7 +216,7 @@ function justificationOf(override) {
 async function conversation(channelId, userId) {
   return (await db.q(
     `SELECT c.kind, c.name,
-       COALESCE((SELECT array_agg(lower(u.email) ORDER BY lower(u.email))
+       COALESCE((SELECT array_agg(lower(COALESCE(u.guest_email, u.email)) ORDER BY lower(COALESCE(u.guest_email, u.email)))
                    FROM channel_members cm JOIN users u ON u.id = cm.user_id
                   WHERE cm.channel_id = c.id AND u.id <> $2), '{}') AS recipients
        FROM channels c WHERE c.id = $1`, [channelId, userId])).rows[0];
@@ -229,7 +230,7 @@ async function checkTextDlp(user, { text, recipients, title, override }) {
   const justification = justificationOf(override);
   const overridden = decision.action === 'warn' && !!justification;
   const report = target => policy.reportDlp({
-    actor: String(user.email).toLowerCase(),
+    actor: String(addressOf(user)).toLowerCase(),
     title,
     ...(target != null ? { target: `message:${target}` } : {}),
     action: decision.action,
@@ -262,11 +263,11 @@ async function sweepRetention() {
   if (days == null) return 0;
   const cutoff = new Date(Date.now() - days * 86400000);
   const owners = (await db.q(
-    `SELECT DISTINCT u.id, u.email FROM messages m JOIN users u ON u.id = m.user_id
+    `SELECT DISTINCT u.id, u.email, u.guest_email FROM messages m JOIN users u ON u.id = m.user_id
       WHERE m.deleted_at IS NULL AND m.created_at < $1`, [cutoff])).rows;
   let n = 0;
   for (const u of owners) {
-    if (await policy.onHold(u.email)) continue;
+    if (await policy.onHold(addressOf(u))) continue;
     const ids = (await db.q(
       'SELECT id FROM messages WHERE user_id = $1 AND deleted_at IS NULL AND created_at < $2',
       [u.id, cutoff])).rows.map(r => r.id);

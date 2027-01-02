@@ -2,17 +2,22 @@
 // request (the server ignores it unless DEV_USER_EMAIL is set).
 const DEV_AS = new URLSearchParams(location.search).get('as');
 
+export const GUEST = /^\/guest(\/|$)/.test(location.pathname);
+const BASE = GUEST ? '/guest' : '';
+const ended = () => { if (GUEST) window.dispatchEvent(new Event('guest-ended')); };
+
 async function req(method, url, body) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (DEV_AS) headers['x-dev-user'] = DEV_AS;
-  const res = await fetch(url, {
+  const res = await fetch(BASE + url, {
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
   if (!res.ok) {
+    if (res.status === 401) ended();
     let msg = res.statusText;
     let data = null;
     try { data = await res.json(); msg = data.error || msg; } catch {}
@@ -26,7 +31,7 @@ async function req(method, url, body) {
 async function sendFile(url, file) {
   const headers = { 'Content-Type': 'application/octet-stream' };
   if (DEV_AS) headers['x-dev-user'] = DEV_AS;
-  const res = await fetch(url, { method: 'POST', headers, body: file, credentials: 'same-origin' });
+  const res = await fetch(BASE + url, { method: 'POST', headers, body: file, credentials: 'same-origin' });
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).error || msg; } catch {}
@@ -45,6 +50,15 @@ export const api = {
   templateDelete: id => req('DELETE', `/api/templates/${id}`),
   joinChannel: id => req('POST', `/api/channels/${id}/join`),
   invite: (id, userId) => req('POST', `/api/channels/${id}/invite`, { userId }),
+  guests: id => req('GET', `/api/channels/${id}/guests`),
+  guestInvite: (id, b) => req('POST', `/api/channels/${id}/guests`, b),
+  guestLink: (id, guest) => req('POST', `/api/channels/${id}/guests/${guest}/link`),
+  guestChange: (id, guest, b) => req('PATCH', `/api/channels/${id}/guests/${guest}`, b),
+  guestRemove: (id, guest) => req('DELETE', `/api/channels/${id}/guests/${guest}`),
+  invitation: token => req('POST', '/api/invitation', { token }),
+  guestJoin: token => req('POST', '/api/join', { token }),
+  guestSignOut: () => req('POST', '/api/signout'),
+  canvasText: id => req('GET', `/api/channels/${id}/canvas/content`),
   leaveChannel: id => req('POST', `/api/channels/${id}/leave`),
   deleteChannel: id => req('DELETE', `/api/channels/${id}`),
   channelFiles: id => req('GET', `/api/channels/${id}/files`),
@@ -66,7 +80,7 @@ export const api = {
   groupSave: (id, b) => req(id ? 'PUT' : 'POST', `/api/groups${id ? `/${id}` : ''}`, b),
   groupDelete: id => req('DELETE', `/api/groups/${id}`),
   emojiRemove: id => req('DELETE', `/api/emoji/${id}`),
-  emojiUrl: id => `/api/emoji/${id}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
+  emojiUrl: id => `${BASE}/api/emoji/${id}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
   emojiAdd: (ws, name, file) => sendFile(`/api/emoji?ws=${ws}&name=${encodeURIComponent(name)}`, file),
   messages: (id, opts = {}) => {
     const p = new URLSearchParams();
@@ -113,7 +127,7 @@ export const api = {
   appItemChange: (message, action, value) => req('PATCH', `/api/apps/messages/${message}`, { action, value }),
   appItemReply: (message, body, email) => req('POST', `/api/apps/messages/${message}/reply`, { body, email }),
   plannerCreate: (id, card) => req('POST', `/api/planner/channels/${id}/cards`, card),
-  fileUrl: (id, file) => `/api/channels/${id}/files/${file}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
+  fileUrl: (id, file) => `${BASE}/api/channels/${id}/files/${file}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
   upload: (id, file) => sendFile(`/api/channels/${id}/files?name=${encodeURIComponent(file.name)}`, file),
 };
 
@@ -124,13 +138,14 @@ export function connectWs(onEvent, onStatus) {
 
   function open() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws${location.search}`);
+    ws = new WebSocket(`${proto}://${location.host}${BASE}/ws${location.search}`);
     ws.onopen = () => { retry = 500; onStatus?.(true); };
     ws.onmessage = e => {
       try { onEvent(JSON.parse(e.data)); } catch {}
     };
-    ws.onclose = () => {
+    ws.onclose = e => {
       onStatus?.(false);
+      if (e.code === 4401) { closed = true; ended(); }
       if (!closed) setTimeout(open, retry = Math.min(retry * 2, 8000));
     };
     ws.onerror = () => ws.close();

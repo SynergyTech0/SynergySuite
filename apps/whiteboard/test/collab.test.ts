@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { type Server, createServer as createHttp } from "node:http";
 import { createServer } from "node:net";
 import path from "node:path";
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
@@ -21,9 +22,13 @@ const until = async (ok: () => unknown) => {
   expect(await ok()).toBeTruthy();
 };
 
+afterAll(async () => {
+  if (url) await (await import("../lib/db")).db().close();
+});
+
 describe.skipIf(!url)("drawing through the collaboration server", async () => {
   const { linkedBoard, share } = await import("../lib/boards");
-  const { q, db } = await import("../lib/db");
+  const { q } = await import("../lib/db");
   const owner = { email: "draw-owner@example.com", name: "Owner" };
   const source = `chat:draw-${Date.now()}`;
   let child: ChildProcess, base: string, id: string;
@@ -46,7 +51,6 @@ describe.skipIf(!url)("drawing through the collaboration server", async () => {
   afterAll(async () => {
     child?.kill();
     await q("DELETE FROM boards WHERE source = $1", [source]);
-    await db().close();
   });
 
   it("shows an agent's drawing live to someone with the board open, and saves it", async () => {
@@ -96,5 +100,70 @@ describe.skipIf(!url)("drawing through the collaboration server", async () => {
     expect((await call("POST", "claude@agents.invalid", drawing, "wrong")).status).toBe(404);
     expect((await call("POST", null, drawing)).status).toBe(404);
     expect((await call("POST", "claude@agents.invalid", { items: [{ id: "a", type: "star" }] })).status).toBe(400);
+  });
+});
+
+describe.skipIf(!url)("a Chat guest drawing with a ticket", async () => {
+  const { linkedBoard, guestBoard } = await import("../lib/boards");
+  const { q } = await import("../lib/db");
+  const source = `chat:guest-${Date.now()}`;
+  const guest = { email: "guest-0011223344556677@guests.invalid", name: "Dana" };
+  const open = new Map([["good", source], ["elsewhere", "chat:other"]]);
+  let child: ChildProcess, chat: Server, base: string, id: string;
+
+  beforeAll(async () => {
+    ({ id } = await linkedBoard({ source, title: "Guest", owner: "guest-owner@example.com", people: [] }));
+    chat = createHttp(async (req, res) => {
+      let raw = "";
+      for await (const c of req) raw += c;
+      const from = open.get(JSON.parse(raw).ticket);
+      const ours = req.url === "/api/svc/guests/access" && req.headers["x-proxy-auth-secret"] === SECRET;
+      res.end(JSON.stringify(ours && from ? { ok: true, source: from, guest } : { ok: false }));
+    });
+    await new Promise<void>((r) => chat.listen(0, "127.0.0.1", r));
+    const port = await freePort();
+    base = `http://127.0.0.1:${port}`;
+    child = spawn(process.execPath, ["server/collab.mjs"], {
+      cwd: path.resolve(import.meta.dirname, ".."), stdio: "inherit",
+      env: {
+        ...process.env, DATABASE_URL: url, COLLAB_PORT: String(port), PROXY_SHARED_SECRET: SECRET, NODE_ENV: "production", GUEST_CHECK_MS: "300",
+        CHAT_INTERNAL_URL: `http://127.0.0.1:${(chat.address() as { port: number }).port}`,
+      },
+    });
+    await until(() => fetch(base).then((r) => r.ok, () => false));
+  }, 20_000);
+  afterAll(async () => {
+    child?.kill();
+    chat?.close();
+    await q("DELETE FROM boards WHERE source = $1", [source]);
+  });
+
+  const join = (ticket: string) => {
+    const doc = new Y.Doc();
+    const socket = new HocuspocusProviderWebsocket({ url: `${base.replace("http", "ws")}/collab/guest?ticket=${ticket}`, WebSocketPolyfill: WebSocket });
+    const provider = new HocuspocusProvider({ websocketProvider: socket, name: id, document: doc });
+    return { doc, provider, leave: () => { provider.destroy(); socket.destroy(); } };
+  };
+
+  it("lets the ticket's guest draw, and nobody else", async () => {
+    const a = join("good"), b = join("elsewhere"), c = join("made-up");
+    try {
+      await until(() => a.provider.synced);
+      a.doc.getMap("elements").set("x", JSON.stringify({ id: "x", type: "text", text: "From outside", x: 0, y: 0, version: 1, versionNonce: 1, index: "a0", isDeleted: false }));
+      await until(async () => (await q<{ text: string }>("SELECT text FROM boards WHERE id = $1", [id]))[0].text.includes("From outside"));
+      expect([b.provider.synced, c.provider.synced]).toEqual([false, false]);
+      expect(b.doc.getMap("elements").size + c.doc.getMap("elements").size).toBe(0);
+
+      open.delete("good");
+      await until(() => !a.provider.synced);
+    } finally {
+      for (const x of [a, b, c]) x.leave();
+    }
+  }, 30_000);
+
+  it("shows a guest only their own channel's board, without staff addresses", async () => {
+    expect(await guestBoard(source, id)).toMatchObject({ id, role: "editor", owner: "", modifiedBy: null });
+    await expect(guestBoard("chat:other", id)).rejects.toMatchObject({ status: 404 });
+    await expect(guestBoard(source, "x")).rejects.toMatchObject({ status: 404 });
   });
 });
