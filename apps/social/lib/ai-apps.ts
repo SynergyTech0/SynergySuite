@@ -128,7 +128,8 @@ export async function token(f: Record<string, string | undefined>) {
     await q("UPDATE ai_apps SET connected_at = now(), last_used = now() WHERE id = $1", [t.app_id]);
     return issue(t.app_id);
   }
-  const [used] = await q<{ late: boolean }>("UPDATE ai_tokens SET used_at = COALESCE(used_at, now()) WHERE hash = $1 RETURNING used_at < now() - $2::float8 * interval '1 second' AS late", [secret, GRACE]);
+  await q("UPDATE ai_tokens SET used_at = COALESCE(used_at, now()) WHERE hash = $1", [secret]);
+  const [used] = await q<{ late: boolean }>("SELECT used_at < now() - $2::float8 * interval '1 second' AS late FROM ai_tokens WHERE hash = $1", [secret, GRACE]);
   if (!used || used.late) {
     await q("DELETE FROM ai_apps WHERE id = $1", [t.app_id]);
     throw invalid();
