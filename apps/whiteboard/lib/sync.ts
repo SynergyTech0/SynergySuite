@@ -91,3 +91,10 @@ export function freeSpot(x: number, y: number, taken: { x: number; y: number }[]
   }
   return at;
 }
+
+export function inOrder<T extends { id: string; index?: string | null }>(elements: readonly T[]): T[] {
+  return [...elements].sort((a, b) => {
+    if (!a.index || !b.index) return a.index ? -1 : b.index ? 1 : 0;
+    return a.index < b.index ? -1 : a.index > b.index ? 1 : a.id < b.id ? -1 : 1;
+  });
+}

@@ -8,16 +8,92 @@
 // the gateway signs people in and passes who they are; someone who can only view the board is
 // connected read-only, so their client can watch but its changes are dropped here.
 import { Hocuspocus } from "@hocuspocus/server";
-import { identify, optionsFromEnv } from "@synergy/identity";
+import { cameThroughGateway, identify, optionsFromEnv } from "@synergy/identity";
 import pg from "pg";
 import * as Y from "yjs";
 import { ACCESS_SQL, RANK, UUID, roleFrom } from "../lib/access.mjs";
+import { DrawError, draw, read } from "../lib/draw.mjs";
 import { ELEMENTS, FILES, MAX_FILE_CHARS, sceneSummary } from "../lib/scene.mjs";
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL ?? "postgres://postgres@127.0.0.1:5499/whiteboard",
   max: 8,
 });
+
+const DRAWING = /^\/svc\/boards\/([0-9a-f-]{36})\/drawing$/i;
+const MAX_BODY = 2 * 1024 * 1024;
+
+async function bodyOf(request) {
+  const parts = [];
+  let size = 0;
+  for await (const part of request) {
+    size += part.length;
+    if (size > MAX_BODY) throw new DrawError("That drawing is too large", 413);
+    parts.push(part);
+  }
+  try {
+    return JSON.parse(Buffer.concat(parts).toString("utf8"));
+  } catch {
+    throw new DrawError("Send JSON");
+  }
+}
+
+const turns = new Map();
+
+async function inTurn(id, work) {
+  const turn = (turns.get(id) ?? Promise.resolve()).then(work);
+  const settled = turn.catch(() => {});
+  turns.set(id, settled);
+  try {
+    return await turn;
+  } finally {
+    if (turns.get(id) === settled) turns.delete(id);
+  }
+}
+
+async function elementsNow(id, hocuspocus) {
+  await hocuspocus.loadingDocuments.get(id);
+  let doc = hocuspocus.documents.get(id);
+  if (!doc) {
+    const { rows } = await pool.query("SELECT ydoc FROM boards WHERE id = $1", [id]);
+    doc = new Y.Doc();
+    if (rows[0]?.ydoc) Y.applyUpdate(doc, new Uint8Array(rows[0].ydoc));
+  }
+  return [...doc.getMap(ELEMENTS).values()];
+}
+
+async function drawing(request, id, hocuspocus) {
+  const options = optionsFromEnv();
+  if (options.production && !options.proxySecret) throw new DrawError("Not found", 404);
+  const who = cameThroughGateway(request.headers, options.proxySecret) ? identify(request.headers, options) : null;
+  if (!who || !UUID.test(id)) throw new DrawError("Not found", 404);
+  const { rows } = await pool.query(ACCESS_SQL, [id, who.email]);
+  const role = roleFrom(rows[0], who.email);
+  if (!role) throw new DrawError("Not found", 404);
+  const write = request.method === "POST";
+  if (!write && request.method !== "GET") throw new DrawError("Not found", 404);
+  if (write && RANK[role] < RANK.editor) throw new DrawError("You can only view this board", 403);
+  const input = write ? await bodyOf(request) : null;
+  return inTurn(id, async () => {
+    const now = await elementsNow(id, hocuspocus);
+    if (!write) return read(now);
+    draw(now, input, who.name);
+    const connection = await hocuspocus.openDirectConnection(id, { email: who.email, role });
+    try {
+      let done;
+      await connection.transact((doc) => doc.transact(() => {
+        const elements = doc.getMap(ELEMENTS);
+        const { changed, ...summary } = draw(elements.values(), input, who.name);
+        for (const el of changed) elements.set(el.id, JSON.stringify(el));
+        done = summary;
+      }));
+      return done;
+    } finally {
+      await connection.disconnect();
+      await new Promise(setImmediate);
+    }
+  });
+}
 
 const PORT = Number(process.env.COLLAB_PORT || 3751);
 
@@ -29,6 +105,22 @@ const server = new Hocuspocus({
   debounce: 2000,
   maxDebounce: 10000,
   quiet: true,
+
+  async onRequest({ request, response, instance }) {
+    const path = DRAWING.exec(request.url ?? "");
+    if (!path) return;
+    let status = 200, out;
+    try {
+      out = await drawing(request, path[1], instance);
+    } catch (e) {
+      status = e instanceof DrawError ? e.status : 500;
+      out = { error: e instanceof DrawError ? e.message : "Something went wrong" };
+      if (status === 500) console.error("[whiteboard] drawing", e);
+    }
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(JSON.stringify(out));
+    return Promise.reject();
+  },
 
   async onConnect({ requestHeaders, documentName, connection }) {
     const who = identify(requestHeaders || {}, optionsFromEnv());

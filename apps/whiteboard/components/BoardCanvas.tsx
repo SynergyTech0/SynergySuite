@@ -19,7 +19,7 @@ import { useEffect, useRef } from "react";
 import * as Y from "yjs";
 import type { Board } from "@/lib/boards";
 import { ELEMENTS, FILES, MAX_FILE_CHARS } from "@/lib/scene.mjs";
-import { type Peer, type Presence, centreOn, changedSince, freeSpot, peersFrom, viewportCenter } from "@/lib/sync";
+import { type Peer, type Presence, centreOn, changedSince, freeSpot, inOrder, peersFrom, viewportCenter } from "@/lib/sync";
 import { type Skeleton, STICKY_SIZE, sticky, stickyGrid, templateById } from "@/lib/templates";
 import { api, colorFor } from "./client";
 
@@ -187,7 +187,7 @@ export default function BoardCanvas({
         /* skip a bad entry */
       }
     }
-    const remote = restoreElements(parsed, null) as RemoteExcalidrawElement[];
+    const remote = restoreElements(inOrder(parsed), null) as RemoteExcalidrawElement[];
     for (const el of remote) known.current.set(el.id, el.version);
     const elements = reconcileElements(ex.getSceneElementsIncludingDeleted(), remote, ex.getAppState());
     const files: BinaryFileData[] = [];
@@ -222,7 +222,7 @@ export default function BoardCanvas({
     applyTimer.current = null;
     const ex = apiRef.current;
     if (!ex || !incoming.current.length) return;
-    const batch = restoreElements(incoming.current, null) as RemoteExcalidrawElement[];
+    const batch = restoreElements(inOrder(incoming.current), null) as RemoteExcalidrawElement[];
     incoming.current = [];
     const elements = reconcileElements(ex.getSceneElementsIncludingDeleted(), batch, ex.getAppState());
     ex.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
