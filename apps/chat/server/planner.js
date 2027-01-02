@@ -281,7 +281,7 @@ async function pollLink(id) {
 }
 
 async function pollAll() {
-  const { rows } = await db.q('SELECT id, board_id FROM planner_links WHERE NOT paused ORDER BY id');
+  const { rows } = await db.q('SELECT l.id, l.board_id FROM planner_links l JOIN channels c ON c.id = l.channel_id AND c.archived_at IS NULL WHERE NOT l.paused ORDER BY l.id');
   const next = async () => {
     for (let l = rows.shift(); l; l = rows.shift()) {
       const { id, board_id } = l;
@@ -339,6 +339,7 @@ async function syncChange(who, messageId, body) {
 async function channelFor(req, res) {
   const id = Number(req.params.id);
   if (!id || !await db.isMember(id, req.user.id)) { res.status(403).json({ error: 'not a member' }); return null; }
+  if (req.method !== 'GET') await db.openChannel(id);
   return (await db.q('SELECT id, kind, name, workspace_id FROM channels WHERE id = $1', [id])).rows[0];
 }
 

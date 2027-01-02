@@ -29,6 +29,21 @@ $env:DEV_USER_EMAIL='you@example.com'; node server/index.js
 
 Vite dev server with HMR: `cd web; npm run dev` (proxies /api + /ws to :3080).
 
+## Everyday tools
+
+- Group messages with up to 9 people. Anyone in the workspace can be added when it is started.
+- Star or mute a conversation, or be told about every message, from its menu. Other people don't see these choices.
+- A message's ⋯ menu pins it, saves it for later, sets a reminder or marks the conversation unread from there.
+- The clock beside Send schedules a message. It is checked again when it goes out, so it fails, with the reason in Later, if the
+  sender has left, the channel is archived or a data loss prevention rule stops it.
+- People have a status and do-not-disturb hours. Reminders still arrive during do not disturb.
+- Browser notifications need Chat open in a tab.
+- Teams such as `@sales` and custom emoji such as `:logo:` belong to a workspace. Emoji are PNG, JPEG, GIF or WebP up to 128 KB.
+- Search takes `from:`, `in:`, `has:file|link|pin`, `before:`, `after:` and `on:` with dates as `2027-01-31` (UTC).
+- The person who created a channel can archive it. It can then be read but not changed, and its apps and webhooks stop posting.
+
+`CHAT_TIMER_MS` (default 10000) is how often reminders and scheduled messages are checked.
+
 ## Team service routes (Groups)
 
 The Groups app owns Microsoft 365-style teams and pushes each one here as a workspace

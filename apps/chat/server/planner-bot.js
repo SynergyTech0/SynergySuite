@@ -377,6 +377,7 @@ async function handOff({ who, user, ch, parentId, agent, cardId, request }) {
     ...String(k.description || '').slice(0, 3000).split('\n').filter(s => s.trim()).map(s => `> ${s}`),
     ...(comments.length ? ['> Comments:', ...comments] : []),
   ].join('\n');
+  await db.openChannel(ch.id);
   const dlp = await compliance.checkMessageDlp(user, { channelId: Number(ch.id), text: body, reply: !!parentId });
   if (dlp.refuse) throw fail(422, 'Your organization’s rules don’t allow sharing that card here.');
   const { rows } = await db.q('INSERT INTO messages (channel_id, user_id, parent_id, body) VALUES ($1,$2,$3,$4) RETURNING id',

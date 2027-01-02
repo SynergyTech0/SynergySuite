@@ -55,6 +55,7 @@ async function allowedHere(h, text, parentId) {
 async function say(h, text, thread) {
   const body = String(text ?? '').slice(0, 8000).trim();
   if (!body) throw fail(400, 'Send JSON with a "text" field.');
+  await db.openChannel(h.channel_id);
   const parentId = await rootOf(h, thread);
   const dlp = await allowedHere(h, body, parentId);
   const m = await insert(h.channel_id, h.user_id, body, parentId);
@@ -83,6 +84,7 @@ incoming.post('/:token', wrap(async (req, res) => {
   if (name) {
     if (req.is('json')) throw fail(415, 'Send the file with the content type application/octet-stream.');
     thread = req.query.thread;
+    await db.openChannel(h.channel_id);
     const caption = String(req.query.text ?? '').slice(0, 7000).trim();
     await allowedHere(h, `${name}\n${caption}`, await rootOf(h, thread));
     const email = (await db.q('SELECT email FROM users WHERE id = $1', [h.user_id])).rows[0].email;
@@ -189,6 +191,7 @@ const router = express.Router();
 async function channelFor(req) {
   const id = Number(req.params.id);
   if (!id || !await db.isMember(id, req.user.id)) throw fail(403, 'not a member');
+  if (['POST', 'PATCH'].includes(req.method)) await db.openChannel(id);
   const ch = (await db.q('SELECT id, kind, name FROM channels WHERE id = $1', [id])).rows[0];
   if (ch.kind === 'dm') throw fail(400, 'Webhooks belong to channels, not direct messages.');
   return ch;

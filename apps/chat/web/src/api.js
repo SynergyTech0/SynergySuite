@@ -23,6 +23,18 @@ async function req(method, url, body) {
   return res.json();
 }
 
+async function sendFile(url, file) {
+  const headers = { 'Content-Type': 'application/octet-stream' };
+  if (DEV_AS) headers['x-dev-user'] = DEV_AS;
+  const res = await fetch(url, { method: 'POST', headers, body: file, credentials: 'same-origin' });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).error || msg; } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
 export const api = {
   me: ws => req('GET', '/api/me' + (ws ? `?ws=${ws}` : '')),
   createWorkspace: name => req('POST', '/api/workspaces', { name }),
@@ -33,6 +45,25 @@ export const api = {
   deleteChannel: id => req('DELETE', `/api/channels/${id}`),
   channelFiles: id => req('GET', `/api/channels/${id}/files`),
   openDm: (userId, workspaceId) => req('POST', '/api/dms', { userId, workspaceId }),
+  openGroup: (userIds, workspaceId) => req('POST', '/api/dms', { userIds, workspaceId }),
+  channelMine: (id, b) => req('PATCH', `/api/channels/${id}/mine`, b),
+  archive: (id, on) => req('POST', `/api/channels/${id}/${on ? 'archive' : 'unarchive'}`),
+  pins: id => req('GET', `/api/channels/${id}/pins`),
+  pin: (id, on) => req(on ? 'PUT' : 'DELETE', `/api/messages/${id}/pin`),
+  save: (id, on) => req(on ? 'PUT' : 'DELETE', `/api/messages/${id}/saved`),
+  markUnread: (id, messageId) => req('POST', `/api/channels/${id}/unread`, { messageId }),
+  later: () => req('GET', '/api/later'),
+  remind: b => req('POST', '/api/reminders', b),
+  reminderDone: id => req('DELETE', `/api/reminders/${id}`),
+  schedule: (id, body, at, parentId, dlpOverride) => req('POST', `/api/channels/${id}/scheduled`, { body, at, parentId, dlpOverride }),
+  scheduledCancel: id => req('DELETE', `/api/scheduled/${id}`),
+  scheduledNow: id => req('POST', `/api/scheduled/${id}/send`),
+  changeMe: b => req('PATCH', '/api/me', b),
+  groupSave: (id, b) => req(id ? 'PUT' : 'POST', `/api/groups${id ? `/${id}` : ''}`, b),
+  groupDelete: id => req('DELETE', `/api/groups/${id}`),
+  emojiRemove: id => req('DELETE', `/api/emoji/${id}`),
+  emojiUrl: id => `/api/emoji/${id}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
+  emojiAdd: (ws, name, file) => sendFile(`/api/emoji?ws=${ws}&name=${encodeURIComponent(name)}`, file),
   messages: (id, opts = {}) => {
     const p = new URLSearchParams();
     if (opts.before) p.set('before', opts.before);
@@ -70,17 +101,7 @@ export const api = {
   appItemReply: (message, body, email) => req('POST', `/api/apps/messages/${message}/reply`, { body, email }),
   plannerCreate: (id, card) => req('POST', `/api/planner/channels/${id}/cards`, card),
   fileUrl: (id, file) => `/api/channels/${id}/files/${file}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
-  upload: async (id, file) => {
-    const headers = { 'Content-Type': 'application/octet-stream' };
-    if (DEV_AS) headers['x-dev-user'] = DEV_AS;
-    const res = await fetch(`/api/channels/${id}/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers, body: file, credentials: 'same-origin' });
-    if (!res.ok) {
-      let msg = res.statusText;
-      try { msg = (await res.json()).error || msg; } catch {}
-      throw new Error(msg);
-    }
-    return res.json();
-  },
+  upload: (id, file) => sendFile(`/api/channels/${id}/files?name=${encodeURIComponent(file.name)}`, file),
 };
 
 export function connectWs(onEvent, onStatus) {
