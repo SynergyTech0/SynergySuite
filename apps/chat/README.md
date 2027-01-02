@@ -93,6 +93,13 @@ Chat calls each app as the signed-in person, like Planner above, so each app's o
 - `@Desk printer`, `@CRM Acme`, `@Calendar tomorrow` and `@Status` answer in a thread, where the app has been added.
   Desk, CRM and Status use the access of the person who asked. Calendar shows the calendars added to the channel.
 
+`server/github.js` adds GitHub in the same menu. It makes an address and a secret for a repository's or organization's
+webhook settings, and GitHub posts to it directly, so no GitHub account is connected.
+
+- Every event must carry a valid signature made with that secret. A repeated delivery is posted once.
+- News about a pull request or issue goes in the thread of its first message. Names such as `@channel` in GitHub text call nobody.
+- Everyone in the channel sees the updates, including from private repositories. They stop when the person who added GitHub leaves.
+
 `DESK_INTERNAL_URL`, `CRM_INTERNAL_URL`, `CALENDAR_INTERNAL_URL` and `STATUS_INTERNAL_URL` default to `http://<app>:<port>`.
 `APPS_POLL_MS` (default 5000) scales how often apps are checked. `CHAT_TIMEZONE` also sets the morning list's and reminders' times.
 

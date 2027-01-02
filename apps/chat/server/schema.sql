@@ -190,6 +190,11 @@ CREATE TABLE IF NOT EXISTS app_items (
     item_id     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS app_items_item_idx ON app_items (app, kind, item_id);
+CREATE TABLE IF NOT EXISTS github_hooks (
+    link_id     BIGINT PRIMARY KEY REFERENCES app_links(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,
+    secret      TEXT NOT NULL
+);
 
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
 ALTER TABLE channel_members ADD COLUMN IF NOT EXISTS notify TEXT NOT NULL DEFAULT 'mentions';
