@@ -244,7 +244,7 @@ private fun Details(model: AppModel, channel: Channel, name: String, back: () ->
                 }
                 row("Pins", Icons.Outlined.PushPin) { model.panel = Panel.PINS }
             }
-            if (open) row("Start a huddle", Icons.Outlined.Headphones, "Video call in SynergyMeet. A join link is posted here.") { model.huddle(channel, links::openUri) }
+            if (open) row("Huddle", Icons.Outlined.Headphones, "Talk with the people here. Joins the one already going, if there is one.") { model.huddle(channel, links::openUri) }
             if (other != null && !other.is_app && other.id != home.me.id && other.email.isNotBlank()) {
                 row("Call ${other.name}", Icons.Outlined.Call) { links.openUri("${model.sibling("phone")}/?call=${android.net.Uri.encode(other.email)}") }
             }

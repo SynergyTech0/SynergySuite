@@ -266,3 +266,22 @@ CREATE TABLE IF NOT EXISTS custom_emoji (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (workspace_id, name)
 );
+CREATE TABLE IF NOT EXISTS huddles (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    room        TEXT NOT NULL UNIQUE,
+    message_id  BIGINT REFERENCES messages(id) ON DELETE SET NULL,
+    started_by  BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    empty_since TIMESTAMPTZ DEFAULT now(),
+    ended_at    TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS huddles_live_uq ON huddles (channel_id) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS huddles_message_idx ON huddles (message_id);
+CREATE TABLE IF NOT EXISTS huddle_people (
+    huddle_id   BIGINT NOT NULL REFERENCES huddles(id) ON DELETE CASCADE,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    joined_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    left_at     TIMESTAMPTZ,
+    PRIMARY KEY (huddle_id, user_id)
+);

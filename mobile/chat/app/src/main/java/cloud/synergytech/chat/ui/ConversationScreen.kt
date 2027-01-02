@@ -204,7 +204,7 @@ fun ConversationScreen(model: AppModel, wide: Boolean) {
             },
             actions = {
                 if (thread == null) {
-                    if (!channel.archived) IconButton({ model.huddle(channel, links::openUri) }) { Icon(Icons.Outlined.Headphones, "Start a huddle") }
+                    if (!channel.archived) IconButton({ model.huddle(channel, links::openUri) }) { Icon(Icons.Outlined.Headphones, "Huddle") }
                     IconButton({ model.panel = Panel.DETAILS }) { Icon(Icons.Outlined.MoreVert, "Conversation details") }
                 }
             },
@@ -513,7 +513,7 @@ private fun Composer(model: AppModel, channel: Channel, thread: Message?, names:
             row("Create a Planner card", Icons.Outlined.ViewKanban) { model.card = CardDraft("") }
             if (basics) row("Send later", Icons.Outlined.Schedule) { if (model.canSchedule(thread)) timing = true }
             if (thread == null) {
-                row("Start a huddle", Icons.Outlined.Headphones) { model.huddle(channel, links::openUri) }
+                row("Huddle", Icons.Outlined.Headphones) { model.huddle(channel, links::openUri) }
                 row("Whiteboard", Icons.Outlined.Draw) { model.whiteboard(channel, links::openUri) }
             }
         }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "@/lib/session";
+import { huddleRefusal } from "@/lib/huddles";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,8 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const room = String(body.room || "").trim();
   if (!room) return NextResponse.json({ error: "room required" }, { status: 400 });
+  const refused = await huddleRefusal(room, session.user.email);
+  if (refused) return NextResponse.json({ error: refused.error }, { status: refused.status });
 
   const captions = Boolean(body.captions);
   const running = Boolean(body.transcript) || captions; // captions implies the bot must run

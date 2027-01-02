@@ -181,6 +181,9 @@ button { font-family: inherit; }
   display: flex; align-items: center; gap: 5px; background: none; border: none; cursor: pointer;
   font-weight: 900; font-size: 18px; color: var(--fg); padding: 3px 6px; border-radius: 6px;
 }
+.chan-name { min-width: 0; }
+.chan-name svg, .chan-name .presence, .chan-ic, .chan-tools { flex: none; }
+.chan-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chan-name:hover { background: #f6f6f6; }
 .chan-ic { opacity: .7; font-weight: 400; }
 .chan-caret { opacity: .6; }
@@ -603,3 +606,30 @@ button.later-open:not(:disabled):hover .later-text { text-decoration: underline;
 .ai-box > .tool-btn { position: absolute; top: 4px; right: 4px; }
 @media (max-width: 1100px) { .ai-panel { position: fixed; right: 0; top: 93px; bottom: 0; z-index: 60; box-shadow: -8px 0 30px rgba(0,0,0,.2); } }
 @media (max-width: 900px) { .ai-panel { top: 44px; width: min(380px, 100vw); min-width: 0; } .ai-sources button { padding: 7px 10px; } .ai-panel .planner-go { min-height: 40px; } }
+.huddle-card { width: fit-content; min-width: min(320px, 100%); max-width: min(480px, 100%); margin: 6px 0 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--main-bg); }
+.huddle-card.live { border-color: #8fd0ab; background: #f3faf6; }
+.huddle-card-top { display: flex; align-items: center; gap: 10px; padding: 12px; }
+.huddle-ic { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #ececec; color: #555; }
+.live > .huddle-card-top .huddle-ic, .huddle-ic.live { background: #d3ecdd; color: #0b5340; }
+.huddle-what { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; overflow-wrap: anywhere; }
+.huddle-what span { color: #555; font-size: 13px; }
+.huddle-faces { display: flex; flex: none; }
+.huddle-faces > * { margin-left: -6px; box-shadow: 0 0 0 2px #fff; border-radius: 12px; }
+.huddle-more { display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 5px; background: #ececec; font-size: 11px; font-weight: 800; }
+.planner-card-actions .huddle-join { background: #00704f; border-color: #00704f; color: #fff; }
+.planner-card-actions .huddle-join:hover { background: #005c41; }
+.side-huddle { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding: 1px 6px; border-radius: 9px; background: #1f7a55; color: #fff; font-size: 11px; font-weight: 800; flex: none; }
+.side-huddle + .badge { margin-left: 4px; }
+.tool-btn.call-btn.live { width: auto; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; background: #00704f; color: #fff; font-weight: 800; font-size: 13px; white-space: nowrap; }
+.tool-btn.call-btn.live:hover { background: #005c41; color: #fff; }
+.ring-card { position: fixed; right: 20px; top: 64px; z-index: 120; width: min(340px, calc(100vw - 24px)); background: #fff; color: var(--fg); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 18px 60px rgba(0,0,0,.35); }
+.ring-actions { display: flex; gap: 8px; padding: 0 12px 12px; }
+.ring-actions button { flex: 1; min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--fg); font: inherit; font-weight: 800; cursor: pointer; }
+.ring-actions .primary { background: #00704f; border-color: #00704f; color: #fff; }
+.ring-actions button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.huddle-head { margin: 16px 0 6px; font-size: 14px; }
+.huddle-start { display: flex; gap: 8px; }
+.huddle-start select { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #868686; border-radius: 8px; background: #fff; color: var(--fg); font: inherit; }
+.huddle-pick { max-height: 40vh; overflow-y: auto; margin-bottom: 12px; }
+.huddle-pick .pick-row { align-items: center; gap: 10px; padding: 7px 2px; cursor: pointer; }
+@media (max-width: 900px) { .ring-card { right: 12px; left: 12px; width: auto; top: 12px; } }

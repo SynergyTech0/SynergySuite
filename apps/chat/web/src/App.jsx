@@ -7,6 +7,8 @@ import {
 import { AiPanel, ThreadSummary } from './ai.jsx';
 import { suiteBase } from './inapp.js';
 import { InAppBar, InAppPanel, useInApp } from './inapp.jsx';
+import { huddleIn, inHuddle, putHuddle, ringOver, shouldRing } from './huddles.js';
+import { HuddleCard, HuddlesModal, InviteModal, RingCard } from './huddles.jsx';
 
 // ---------- markdown-ish renderer ----------
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -860,7 +862,9 @@ export default function App() {
   const [modal, setModal] = useState(null);
   const [said, setSaid] = useState('');
   const [searching, setSearching] = useState(false);
-  const inApp = useInApp(activeId);
+  const [huddles, setHuddles] = useState([]);
+  const [ring, setRing] = useState(null);
+  const inApp = useInApp(activeId, url => openHuddleThread(url));
 
   useEffect(() => {
     askDlp = (error, attempt) => new Promise((resolve, reject) => setDlpPrompt({ error, attempt, resolve, reject }));
@@ -887,6 +891,9 @@ export default function App() {
   const messagesRef = useRef(messages);
   const revealRef = useRef(null);
   messagesRef.current = messages;
+  const huddlesRef = useRef(huddles);
+  huddlesRef.current = huddles;
+  const roomsRef = useRef(new Map());
 
   const mentionable = id => [...users, ...groups.map(g => ({ id: `team-${g.id}`, name: g.handle, color: '#57534e' })), ...apps.filter(a => a.channel_id == null ? SUITE_APPS.includes(a.name) : Number(a.channel_id) === Number(id))];
   const usersById = useMemo(() => Object.fromEntries([...apps, ...users].map(u => [u.id, u])), [apps, users]);
@@ -945,6 +952,7 @@ export default function App() {
       case 'hello':
         setOnline(new Set(ev.online));
         loadLater();
+        api.huddles(activeWsRef.current).then(d => setHuddles(d.live), () => {});
         break;
       case 'presence':
         setOnline(prev => {
@@ -1011,6 +1019,18 @@ export default function App() {
         setThread(prev => prev && { ...prev, replies: prev.replies.filter(x => Number(x.id) !== Number(ev.messageId)) });
         break;
       }
+      case 'huddle':
+        ev.huddle.here.forEach(meetUser);
+        setHuddles(prev => putHuddle(prev, ev.huddle));
+        setRing(r => (r && ringOver(r, ev.huddle, meRef.current?.id) ? null : r));
+        break;
+      case 'huddle.ring': {
+        const place = placesRef.current.get(ev.huddle.channelId);
+        if (!shouldRing(meRef.current, putHuddle(huddlesRef.current, ev.huddle), place, isQuiet(meRef.current))) break;
+        setRing({ ...ev, at: Date.now() });
+        notice(`${ev.from.name} invites you to a huddle`, place?.kind === 'dm' ? 'Join from Chat' : `In #${place?.name || 'a channel'}`, `h${ev.huddle.id}`, () => {});
+        break;
+      }
       case 'app.item':
         window.dispatchEvent(new CustomEvent(ITEM_CHANGED, { detail: ev.item }));
         break;
@@ -1054,6 +1074,7 @@ export default function App() {
       case 'channel.invited':
       case 'channel.removed':
         loadMe().catch(() => {});
+        api.huddles(activeWsRef.current).then(d => setHuddles(d.live), () => {});
         break;
       case 'app.updated':
         setApps(prev => [...prev.filter(a => Number(a.id) !== Number(ev.app.id)), ev.app]);
@@ -1169,6 +1190,21 @@ export default function App() {
     } catch (e) { flashError(e); }
   }, [loadMe, flashError, pickChannel]);
 
+  const joinHuddle = useCallback(async channelId => {
+    setRing(r => (r?.huddle.channelId === Number(channelId) ? null : r));
+    try {
+      const { url, huddle } = await api.huddle(channelId);
+      roomsRef.current.set(url, huddle);
+      setHuddles(prev => putHuddle(prev, huddle));
+      inApp.open(url);
+    } catch (e) { flashError(e); }
+  }, [inApp.open, flashError]);
+
+  function openHuddleThread(url) {
+    const h = roomsRef.current.get(url) || huddles.find(x => x.here.includes(Number(me?.id)));
+    if (h?.messageId) reveal({ channelId: h.channelId, messageId: h.messageId, parentId: h.messageId, workspaceId: placesRef.current.get(h.channelId)?.workspace_id });
+  }
+
   const openPlanner = useCallback(async () => {
     try {
       const ch = await api.plannerDm();
@@ -1186,8 +1222,11 @@ export default function App() {
   const active = channels.find(c => Number(c.id) === activeId) || archived.find(c => Number(c.id) === activeId);
   useEffect(() => { loadLater(); }, [loadLater]);
 
+  const huddleKit = { Avatar, Icon, join: joinHuddle, invite: huddle => setModal({ kind: 'huddle-invite', huddleId: huddle.id }) };
   const tools = {
     saved,
+    huddles,
+    huddleKit,
     pin: m => api.pin(m.id, !m.pinned).catch(flashError),
     save: m => {
       const on = !saved.has(Number(m.id));
@@ -1244,6 +1283,7 @@ export default function App() {
   const dmWith = u => channels.find(c => c.kind === 'dm' && !isGroup(c) && (c.member_ids || []).map(Number).includes(Number(u.id)));
   const waiting = later.reminders.filter(r => r.due).length + later.scheduled.filter(s => s.state === 'failed').length;
   const f = filter.trim().toLowerCase();
+  const busyTalking = inHuddle(huddles);
   const shownChannels = f ? publicChannels.filter(c => c.name.toLowerCase().includes(f)) : publicChannels;
   const plannerApp = apps.find(a => a.channel_id == null && a.name === 'Planner');
   const dmUsers = [...(plannerApp ? [plannerApp] : []), ...users.filter(u => Number(u.id) !== Number(me.id))];
@@ -1262,6 +1302,7 @@ export default function App() {
         <span className="side-ic">{c.kind === 'dm' ? (isGroup(c) ? <span className="group-count">{c.member_ids.length - 1}</span> : <Avatar user={usersById[c.member_ids.map(Number).find(id => id !== Number(me.id))]} size={20} radius={5} />)
           : c.kind === 'private' ? <Icon name="lock" size={15} /> : <span className="hashmark">#</span>}</span>
         <span className="side-label">{channelLabel(c)}</span>
+        {huddleIn(huddles, c.id) && <span className="side-huddle" title="Huddle happening now"><Icon name="headphones" size={13} />{huddleIn(huddles, c.id).here.length || ''}</span>}
         {c.unread > 0 && !off && <span className={`badge ${c.has_mention ? 'mention-badge' : ''}`}>{c.unread}</span>}
       </button>
     );
@@ -1374,10 +1415,10 @@ export default function App() {
           </div>
 
           <div className="rail-links">
-            <div className="rail-link" role="button" tabIndex={0} title="Start a huddle in SynergyMeet"
-              onClick={() => inApp.open(MEET_BASE)}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inApp.open(MEET_BASE); } }}>
-              <span className="rail-ic"><Icon name="headphones" size={17} /></span>Huddles</div>
+            <div className="rail-link" role="button" tabIndex={0} title="Huddles in your conversations"
+              onClick={() => setModal({ kind: 'huddles' })}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setModal({ kind: 'huddles' }); } }}>
+              <span className="rail-ic"><Icon name="headphones" size={17} /></span>Huddles{huddles.length > 0 && <span className="side-huddle">{huddles.length}</span>}</div>
             <div className="rail-link" role="button" tabIndex={0} title="Your files in SynergyDrive"
               onClick={() => inApp.open(DRIVE_BASE)}
               onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inApp.open(DRIVE_BASE); } }}>
@@ -1427,6 +1468,7 @@ export default function App() {
                     <span className="side-ic"><Avatar user={u} size={20} radius={5} />{!u.is_app && <span className={`presence ${online.has(Number(u.id)) ? 'on' : ''}`} />}</span>
                     <span className="side-label">{u.name}{Number(u.id) === Number(me.id) ? ' (you)' : ''}</span>
                     <StatusMark user={u} />
+                    {busyTalking.has(Number(u.id)) && <span className="side-huddle" title="In a huddle"><Icon name="headphones" size={13} /></span>}
                     {u.is_app && <span className="msg-app">App</span>}
                     {dm?.unread > 0 && !off && <span className="badge">{dm.unread}</span>}
                   </button>
@@ -1465,6 +1507,8 @@ export default function App() {
               missed={ai.on && missed?.channelId === activeId ? missed : null}
               onMissedDone={() => setMissed(null)}
               onAi={ai.on ? catchUp => openAi({ catchUp, channelId: activeId, after: missed?.channelId === activeId ? missed.after : undefined }) : null}
+              huddle={huddleIn(huddles, active.id)}
+              onHuddle={() => joinHuddle(Number(active.id))}
             />
           ) : <div className="empty">Select a channel to get started</div>}
         </main>
@@ -1549,6 +1593,15 @@ export default function App() {
         />
       )}
 
+      {modal?.kind === 'huddles' && <HuddlesModal huddles={huddles} workspaceId={activeWs} places={placesRef.current} labelOf={channelLabel} me={me} usersById={usersById} kit={huddleKit}
+        onClose={() => setModal(null)} onReveal={reveal} onMeet={() => { setModal(null); inApp.open(MEET_BASE); }} />}
+      {modal?.kind === 'huddle-invite' && huddles.some(h => h.id === modal.huddleId) && (() => {
+        const huddle = huddles.find(h => h.id === modal.huddleId);
+        const channel = channels.find(c => Number(c.id) === huddle.channelId);
+        return <InviteModal huddle={huddle} channel={channel} label={channelLabel(channel)} me={me} usersById={usersById} kit={huddleKit} onClose={() => setModal(null)} say={say} />;
+      })()}
+      {ring && <RingCard ring={ring} place={placesRef.current.get(ring.huddle.channelId)} label={placesRef.current.get(ring.huddle.channelId)?.name} caller={usersById[ring.from.id]} kit={huddleKit}
+        onJoin={() => joinHuddle(ring.huddle.channelId)} onClose={() => setRing(null)} />}
       {modal?.kind === 'later' && <LaterModal later={later} onClose={() => setModal(null)} onReveal={reveal} onRemind={() => setModal({ kind: 'remind' })} onChanged={loadLater} />}
       {modal?.kind === 'status' && <StatusModal me={me} onClose={() => setModal(null)} onSaved={setMe} />}
       {modal?.kind === 'teams' && <TeamsModal groups={groups} people={users} me={me} workspaceId={activeWs} onClose={() => setModal(null)} onChanged={() => loadMe()} />}
@@ -1632,7 +1685,7 @@ function DlpDialog({ prompt, onDone }) {
 }
 
 // ---------- channel view ----------
-function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp, missed, onMissedDone, onAi }) {
+function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp, huddle, onHuddle, missed, onMissedDone, onAi }) {
   const invitable = (directory && directory.length ? directory : users);
   const listRef = useRef(null);
   const fileRef = useRef(null);
@@ -1681,14 +1734,6 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
     try { await api.deleteChannel(chId); onGone(); } catch (e) { flashError(e); }
   }
   const dmUser = isDm && !isGroup ? [...users, ...mentionable.filter(u => u.is_app)].find(u => (channel.member_ids || []).map(Number).includes(Number(u.id)) && Number(u.id) !== Number(me.id)) : null;
-
-  // Start a SynergyMeet video huddle for this channel and drop a join link in.
-  async function startCall() {
-    const room = `chat-${chId}-${Math.random().toString(36).slice(2, 8)}`;
-    const url = `${MEET_BASE}/room/${room}`;
-    onOpenApp(url);
-    try { await api.send(chId, `📞 started a huddle — [Join the call](${url})`); } catch (e) { flashError(e); }
-  }
 
   // Open the channel's whiteboard; the first time, Chat posts its link here for everyone.
   async function openWhiteboard() {
@@ -1739,8 +1784,8 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
         <div className="chan-heading">
           <button className="chan-name" aria-haspopup="menu" aria-expanded={showMenu} onClick={() => setShowMenu(s => !s)}>
             {isDm
-              ? <>{!dmUser?.is_app && !isGroup && <span className={`presence lg ${dmUser && online.has(Number(dmUser.id)) ? 'on' : ''}`} />}{label}</>
-              : <><span className="chan-ic">{channel.kind === 'private' ? <Icon name="lock" size={15} /> : '#'}</span>{label}</>}
+              ? <>{!dmUser?.is_app && !isGroup && <span className={`presence lg ${dmUser && online.has(Number(dmUser.id)) ? 'on' : ''}`} />}<span className="chan-label">{label}</span></>
+              : <><span className="chan-ic">{channel.kind === 'private' ? <Icon name="lock" size={15} /> : '#'}</span><span className="chan-label">{label}</span></>}
             <Icon name="caret" size={15} className="chan-caret" />
           </button>
           {showMenu && (
@@ -1814,7 +1859,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
             <a className="tool-btn" title={`Call ${label}`} aria-label={`Call ${label}`}
               href={`${PHONE_BASE}/?call=${encodeURIComponent(dmUser.email)}`} target="_blank" rel="noopener"><Icon name="phone" /></a>
           )}
-          {!isArchived && <button className="tool-btn call-btn" title="Start a video huddle" onClick={startCall}><Icon name="headphones" /></button>}
+          {!isArchived && <button className={`tool-btn call-btn ${huddle ? 'live' : ''}`} title={huddle ? 'Join the huddle' : 'Start a huddle'} aria-label={huddle ? `Join the huddle, ${huddle.here.length} in it` : 'Start a huddle'} onClick={onHuddle}><Icon name="headphones" />{huddle && <span>{huddle.here.includes(Number(me.id)) ? 'Return' : 'Join'}{huddle.here.length ? ` · ${huddle.here.length}` : ''}</span>}</button>}
           {!isArchived && <button className="tool-btn" title="Whiteboard for this conversation" aria-label="Whiteboard" onClick={openWhiteboard}><Icon name="board" /></button>}
           {!isDm && !isArchived && (
             <div className="invite-wrap">
@@ -1905,7 +1950,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
           users={mentionable}
           onTyping={onTyping}
           onAttach={() => fileRef.current?.click()}
-          onStartCall={startCall}
+          onStartCall={onHuddle}
           onVoice={doUpload}
           flashError={flashError}
           onSchedule={scheduler(chId, null, say)}
@@ -1979,6 +2024,8 @@ function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCar
                   } catch (e) { flashError(e); }
                 }}
               />
+            ) : m.huddle && !m.deleted_at ? (
+              <HuddleCard message={m} huddles={tools.huddles} me={me} usersById={usersById} kit={{ ...tools.huddleKit, archived: tools.archived }} inThread={inThread} onOpenThread={onOpenThread} />
             ) : (
               <div className="msg-text" dangerouslySetInnerHTML={{ __html: withPictures(renderBody(m.body, users)) }} />
             )}
@@ -2223,7 +2270,7 @@ function Composer({ placeholder, users, onSend, onTyping, onAttach, onStartCall,
             {onAttach && <button className="ca-btn" title="Attach a file (saved to Drive)" onClick={onAttach}><Icon name="plus" size={18} /></button>}
             <button className="ca-btn" title="Emoji" onMouseDown={e => { e.preventDefault(); setShowEmoji(s => !s); }}><Icon name="emoji" size={18} /></button>
             <button className="ca-btn" title="Mention someone" onMouseDown={e => { e.preventDefault(); setVal(v => v + '@'); taRef.current?.focus(); }}><Icon name="at" size={18} /></button>
-            {onStartCall && <button className="ca-btn call" title="Start a video huddle" onClick={onStartCall}><Icon name="video" size={18} /></button>}
+            {onStartCall && <button className="ca-btn call" title="Huddle in this conversation" onClick={onStartCall}><Icon name="video" size={18} /></button>}
             {onVoice && !voice.on && <button className="ca-btn" title="Record a voice clip" aria-label="Record a voice clip" onClick={voice.start}><Icon name="mic" size={18} /></button>}
             {voice.on && <span className="voice-on" role="status"><span className="voice-dot" />{voice.time}
               <button type="button" className="planner-go" onClick={() => voice.stop(true)}>Send clip</button>
