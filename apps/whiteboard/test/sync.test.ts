@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { roleFrom } from "../lib/access.mjs";
 import { sceneSummary } from "../lib/scene.mjs";
-import { centreOn, changedSince, freeSpot, peersFrom, uniquePeople, viewportCenter, type Presence } from "../lib/sync";
+import { centreOn, changedSince, freeSpot, peersFrom, uniquePeople, viewportCenter, type Presence, inOrder } from "../lib/sync";
 
 describe("live sync helpers", () => {
   it("sends only elements whose version changed", () => {
@@ -68,4 +68,9 @@ describe("access and scene rules shared with the collaboration server", () => {
     ].map((e) => JSON.stringify(e));
     expect(sceneSummary([...els, "not json"])).toEqual({ text: "Left\nTitle\ninside the note", count: 3 });
   });
+});
+
+it("elements load back to front whatever order they were saved in", () => {
+  const saved = [{ id: "top", index: "a1" }, { id: "new" }, { id: "panel", index: "Zz" }, { id: "box", index: "a0" }];
+  expect(inOrder(saved).map((e) => e.id)).toEqual(["panel", "box", "top", "new"]);
 });
