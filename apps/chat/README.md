@@ -44,6 +44,25 @@ Vite dev server with HMR: `cd web; npm run dev` (proxies /api + /ws to :3080).
 
 `CHAT_TIMER_MS` (default 10000) is how often reminders and scheduled messages are checked.
 
+## Canvas
+
+Every channel and direct message has a **Canvas** tab: one shared page for notes, checklists, tables and links that
+everyone there edits together. It is a page in Loop (`server/canvas.js`), made the first time someone opens it, and only
+the people in the conversation can open it; access follows as people join and leave. The person who created a channel can
+keep changes to themself, and the canvas of an archived channel is read only.
+
+- Type `@` and a name to mention someone. They get a message in the conversation that links to the canvas.
+- Select text and choose the comment button to start a thread about it. The text stays highlighted and opens the thread.
+- The clock shows earlier versions, which can be restored.
+
+Agents and scripts read and change it as Markdown: `GET` and `POST /api/channels/:id/canvas/content`, or the webhook
+address with `/canvas` added. A change is any of `add` (with `under` to put it below a heading), `replace` and `with` for
+the part under a heading, and `check` and `uncheck` for checklist items. A webhook without an address of its own can only
+`add`. Data loss prevention rules apply to these changes, not to what people type on the page itself.
+
+Loop is reached at `LOOP_INTERNAL_URL` and `LOOP_COLLAB_INTERNAL_URL`, which default to the Docker service names.
+`/api/svc/*` on both apps must stay blocked at the gateway.
+
 ## Huddles
 
 The headphones in a conversation start a huddle in SynergyMeet beside it, or join the one already going; a

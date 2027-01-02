@@ -13,6 +13,8 @@ Shared workspaces for a team's plans and notes, made of pages and **live compone
 - **Pages:** rich text (headings, lists, checklists, tables, links) edited together live, with everyone's cursor shown.
 - **Components:** made from the insert menu on a page or from Loop home. Who can open one: its owner, people added to it, the people in its home workspace, and (by default) anyone in the organization with the link. The owner can narrow the link to view only or to the named people.
 - **In Chat:** a message containing a component's link shows the component itself, live and editable, sized to fit.
+- **Version history:** pages keep up to 100 earlier versions, which an editor can look at and restore.
+- **Canvas in Chat:** a Chat conversation's canvas is a page here. Chat decides who can open and change it (`PUT /api/svc/canvases`), agents read and change it as Markdown (`/svc/pages/:id/content` on the collaboration server), and mentions are passed to Chat.
 - **Copilot:** draft text, summarize a page, or turn a page's action items into a task list, on the suite's own AI model (`@synergy/ai`; `LOOP_AI_*` settings override the suite's `AI_*` ones for Loop only).
 - **Search and compliance:** suite search finds pages in your workspaces and components you have access to (`POST /api/search`); the Admin center's eDiscovery searches and exports pages and components (`POST /api/compliance/{search,export}`). Anything deleted while someone on it is on legal hold is kept hidden instead.
 
@@ -42,6 +44,8 @@ The tables are created on first request. Without `SUITE_DOMAIN`, browsers connec
 | `SUITE_DOMAIN` | The suite's domain. Browsers then reach the collaboration server at `wss://loop.<domain>/collab`, and other suite apps may show components in frames. |
 | `LOOP_COLLAB_URL` | Overrides where browsers reach the collaboration server. |
 | `COLLAB_PORT`, `COLLAB_ADDRESS` | Where the collaboration server listens (default `127.0.0.1:3771`; the Docker deploy uses `0.0.0.0`). |
+| `CHAT_INTERNAL_URL` | Where the collaboration server tells Chat about mentions (default `http://chat:3080`). |
+| `LOOP_VERSION_MINUTES` | How long one person's changes stay in the same saved version (default 10). |
 | `DEV_USER_EMAIL` | Signs every request in as this user when there's no gateway. Ignored when `NODE_ENV=production`. |
 | `PROXY_SHARED_SECRET` | Shared secret the gateway sends, so the app can't be reached around it. |
 | `COMPLIANCE_TOKEN`, `ADMIN_INTERNAL_URL` | The Admin center's eDiscovery searches and legal holds. |

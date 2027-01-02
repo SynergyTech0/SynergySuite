@@ -199,6 +199,9 @@ meet.{$SUITE_DOMAIN} {
 
 loop.{$SUITE_DOMAIN} {
 	import signed_in
+	handle /api/svc/* {
+		respond 404
+	}
 	handle /collab* {
 		import to_app loop-collab:3771
 	}

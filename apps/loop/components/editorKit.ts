@@ -15,8 +15,10 @@ import TaskList from "@tiptap/extension-task-list";
 import StarterKit from "@tiptap/starter-kit";
 import type * as Y from "yjs";
 import { type Me, colorFor } from "./client";
+import { CommentMark, MentionNode } from "./canvasNodes";
+import { LoopComponentNode } from "./LoopNode";
 
-export function editorKit(doc: Y.Doc, provider: HocuspocusProvider, me: Me, placeholder: string): AnyExtension[] {
+function textKit(): AnyExtension[] {
   return [
     // Undo and redo come from the shared document, so each person only undoes their own changes.
     StarterKit.configure({ history: false }),
@@ -27,6 +29,16 @@ export function editorKit(doc: Y.Doc, provider: HocuspocusProvider, me: Me, plac
     TableHeader,
     TableCell,
     Link.configure({ openOnClick: true, autolink: true, HTMLAttributes: { rel: "noopener noreferrer", target: "_blank" } }),
+  ];
+}
+
+export const pageNodes = (): AnyExtension[] => [LoopComponentNode, MentionNode, CommentMark];
+
+export const contentKit = (): AnyExtension[] => [...textKit(), ...pageNodes()];
+
+export function editorKit(doc: Y.Doc, provider: HocuspocusProvider, me: Me, placeholder: string): AnyExtension[] {
+  return [
+    ...textKit(),
     Placeholder.configure({ placeholder }),
     Collaboration.configure({ document: doc, field: "default" }),
     CollaborationCursor.configure({ provider, user: { name: me.name || me.email, email: me.email, color: colorFor(me.email) } }),

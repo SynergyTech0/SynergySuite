@@ -75,6 +75,8 @@ export const api = {
   remove: id => req('DELETE', `/api/messages/${id}`),
   react: (id, emoji) => req('POST', `/api/messages/${id}/reactions`, { emoji }),
   whiteboard: id => req('POST', `/api/channels/${id}/whiteboard`),
+  canvas: id => req('GET', `/api/channels/${id}/canvas`),
+  canvasEdit: (id, edit) => req('PATCH', `/api/channels/${id}/canvas`, { edit }),
   huddle: id => req('POST', `/api/channels/${id}/huddle`),
   huddles: ws => req('GET', `/api/huddles${ws ? `?ws=${ws}` : ''}`),
   huddleInvite: (id, userIds) => req('POST', `/api/huddles/${id}/invite`, { userIds }),

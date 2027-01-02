@@ -9,6 +9,7 @@ const plannerBot = require('./planner-bot');
 const suiteApps = require('./apps');
 const hooks = require('./hooks');
 const files = require('./files');
+const canvas = require('./canvas');
 const people = require('./people');
 const { SearchInputError } = require('@synergy/search');
 const { appUrl } = require('@synergy/config');
@@ -69,7 +70,7 @@ router.get('/me', wrap(async (req, res) => {
   const mentionNames = [me.name, ...people.EVERYONE, ...groups.filter(g => g.memberIds.includes(Number(me.id))).map(g => g.handle)];
 
   const channels = (await db.q(
-    `SELECT c.id, c.kind, c.name, c.topic, c.dm_key, c.created_by, c.source_key IS NOT NULL AS from_team, c.archived_at, cm.last_read_msg, cm.notify, cm.starred,
+    `SELECT c.id, c.kind, c.name, c.topic, c.dm_key, c.created_by, c.source_key IS NOT NULL AS from_team, c.archived_at, c.canvas_edit, cm.last_read_msg, cm.notify, cm.starred,
        (SELECT count(*) FROM channel_members x WHERE x.channel_id = c.id)::int AS member_count,
        COALESCE((SELECT count(*) FROM messages m
           WHERE m.channel_id = c.id AND m.id > cm.last_read_msg
@@ -147,6 +148,7 @@ router.post('/channels/:id/join', wrap(async (req, res) => {
     [chId, req.user.id]);
   hub.broadcastChannel(chId, { type: 'member.joined', channelId: chId, userId: Number(req.user.id) });
   files.changed(chId);
+  canvas.changed(chId);
   res.json({ ok: true });
 }));
 
@@ -167,13 +169,14 @@ router.post('/channels/:id/invite', wrap(async (req, res) => {
   hub.sendTo(userId, { type: 'channel.invited', channel: ch });
   hub.broadcastChannel(chId, { type: 'member.joined', channelId: chId, userId });
   files.changed(chId);
+  canvas.changed(chId);
   res.json({ ok: true });
 }));
 
 router.post('/channels/:id/leave', wrap(async (req, res) => {
   const chId = Number(req.params.id);
   await db.q('DELETE FROM channel_members WHERE channel_id = $1 AND user_id = $2', [chId, req.user.id]);
-  await files.changed(chId);
+  await Promise.all([files.changed(chId), canvas.changed(chId)]);
   res.json({ ok: true });
 }));
 
@@ -209,6 +212,7 @@ router.delete('/channels/:id', wrap(async (req, res) => {
     }
   }
   await files.drop(chId);
+  await canvas.drop(chId);
   const members = await db.memberIds(chId);
   await db.q('DELETE FROM channels WHERE id = $1', [chId]);
   for (const uid of members) hub.sendTo(Number(uid), { type: 'channel.removed', channelId: chId });
@@ -226,6 +230,7 @@ async function ownChannel(req) {
 const setArchived = on => wrap(async (req, res) => {
   const ch = await ownChannel(req);
   await db.q(`UPDATE channels SET archived_at = ${on ? 'COALESCE(archived_at, now())' : 'NULL'} WHERE id = $1`, [ch.id]);
+  canvas.changed(ch.id);
   hub.broadcastChannel(Number(ch.id), { type: 'channel.changed', channelId: Number(ch.id) });
   res.json({ ok: true });
 });

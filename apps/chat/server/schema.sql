@@ -151,6 +151,10 @@ CREATE INDEX IF NOT EXISTS channel_hooks_channel_idx ON channel_hooks (channel_i
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS drive_library TEXT;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS drive_synced TEXT;
 
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS canvas_url TEXT;
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS canvas_synced TEXT;
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS canvas_edit TEXT;
+
 CREATE TABLE IF NOT EXISTS planner_replies (
     message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

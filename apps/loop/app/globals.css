@@ -236,3 +236,25 @@ ul.list, ul.people { list-style: none; margin: 0; padding: 0; }
 body:has(> .embed) { background: transparent; }
 .credits { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .credits a { color: var(--accent); }
+
+.mention { background: var(--accent-soft); color: var(--accent); border-radius: 4px; padding: 0 3px; font-weight: 500; }
+.commented { background: #fff3c4; border-bottom: 2px solid #e0b200; cursor: pointer; }
+.commented.found { outline: 2px solid #e0b200; outline-offset: 2px; }
+.mentionmenu { min-width: 200px; max-width: 242px; }
+.mentionmenu .on { background: var(--hover); }
+.canvas { min-height: 100vh; background: var(--panel); }
+.canvas .pagewrap { padding-top: 10px; }
+.canvas .toolbar { top: 0; }
+.historyhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0 12px; }
+.historyhead h2 { flex: 1; min-width: 140px; }
+.historycols { display: flex; gap: 20px; align-items: flex-start; }
+.versions { flex: 0 0 210px; max-height: 70vh; overflow-y: auto; }
+.versions button { display: flex; flex-direction: column; gap: 2px; width: 100%; border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 6px; }
+.versions button:hover, .versions button.on { background: var(--hover); }
+@media (max-width: 700px) {
+  .historycols { flex-direction: column; align-items: stretch; }
+  .versions { flex: none; max-height: 30vh; }
+}
+@media (prefers-color-scheme: dark) {
+  .commented { background: #4a3d10; }
+}

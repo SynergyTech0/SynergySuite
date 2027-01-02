@@ -87,6 +87,23 @@ CREATE INDEX IF NOT EXISTS visits_recent_idx ON visits (email, at DESC);
 ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS held_deleted_at TIMESTAMPTZ;
 ALTER TABLE pages ADD COLUMN IF NOT EXISTS held_deleted_at TIMESTAMPTZ;
 ALTER TABLE components ADD COLUMN IF NOT EXISTS held_deleted_at TIMESTAMPTZ;
+
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS source TEXT;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS main_page UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS workspaces_source_idx ON workspaces (source);
+ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS name TEXT;
+ALTER TABLE pages ADD COLUMN IF NOT EXISTS notified TEXT[];
+
+CREATE TABLE IF NOT EXISTS page_versions (
+  id         BIGSERIAL PRIMARY KEY,
+  page_id    UUID NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+  ydoc       BYTEA NOT NULL,
+  editors    TEXT[] NOT NULL DEFAULT '{}',
+  size       INT NOT NULL DEFAULT 0,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  saved_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS page_versions_page_idx ON page_versions (page_id, id);
 `;
 
 type Db = ReturnType<typeof createDb>;
@@ -110,4 +127,22 @@ export function ready(): Promise<void> {
 export async function q<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
   await ready();
   return (await db().q(text, params)).rows as T[];
+}
+
+export type Tq = <R = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<R[]>;
+
+export async function tx<T>(fn: (tq: Tq) => Promise<T>): Promise<T> {
+  await ready();
+  const client = await db().pool.connect();
+  try {
+    await client.query("BEGIN");
+    const out = await fn(async (text, params = []) => (await client.query(text, params as unknown[])).rows);
+    await client.query("COMMIT");
+    return out;
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }

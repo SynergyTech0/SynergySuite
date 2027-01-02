@@ -6,6 +6,7 @@ const compliance = require('./compliance');
 const outbound = require('./outbound');
 const files = require('./files');
 const whiteboard = require('./whiteboard');
+const canvas = require('./canvas');
 const { appUrl } = require('@synergy/config');
 
 const wrap = fn => (req, res, next) => fn(req, res).catch(next);
@@ -114,6 +115,26 @@ incoming.post('/:token/whiteboard', wrap(async (req, res) => {
   dlp.report();
   const view = h.out_url ? all : whiteboard.byAgents(all);
   res.json({ ...done, ...(await mayLeave(h, whiteboard.words(view).join('\n')) ? { view } : {}), url: board.url });
+}));
+
+incoming.get('/:token/canvas', wrap(async (req, res) => {
+  const h = await caller(req, res);
+  if (!h.out_url) throw fail(403, 'This webhook can add to the canvas but not read it.');
+  const out = await canvas.content(h.channel_id, { email: await emailOf(h), name: h.name });
+  if (!await mayLeave(h, out.markdown)) throw fail(422, 'Your organization’s rules don’t allow this canvas to be read from outside.');
+  res.json(out);
+}));
+
+incoming.post('/:token/canvas', wrap(async (req, res) => {
+  const h = await caller(req, res);
+  await db.openChannel(h.channel_id);
+  const edit = canvas.editOf(req.body);
+  if (!h.out_url && Object.keys(edit).some(k => k !== 'add')) throw fail(403, 'This webhook can only add to the canvas.');
+  const dlp = await canvas.checkEdit({ id: h.created_by, email: h.creator_email }, h.channel_id, edit);
+  if (dlp.refuse) throw fail(422, 'Your organization’s rules don’t allow that change.');
+  const out = await canvas.content(h.channel_id, { email: await emailOf(h), name: h.name }, edit);
+  dlp.report();
+  res.json(h.out_url && await mayLeave(h, out.markdown) ? out : { ok: true, url: out.url });
 }));
 
 incoming.post('/:token', wrap(async (req, res) => {
