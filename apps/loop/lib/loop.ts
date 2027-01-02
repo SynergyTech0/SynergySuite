@@ -15,7 +15,7 @@ export const pageRole = (id: string, email: string) => access.pageRole(q, id, em
 export const componentRole = (id: string, email: string) => access.componentRole(q, id, email);
 
 export type Workspace = { id: string; name: string; emoji: string; owner: string; role: Role; pages: number; modified_at: string };
-export type Member = { email: string; role: "editor" | "viewer" | "owner" };
+export type Member = { email: string; role: "editor" | "viewer" | "owner"; name?: string | null };
 export type PageMeta = {
   id: string; workspace_id: string; parent_id: string | null; title: string; emoji: string; position: number;
   created_by: string; modified_by: string | null; modified_at: string;
@@ -41,6 +41,11 @@ async function requireWorkspace(me: Me, id: string, edit = false): Promise<Role>
   if (!r) notFound("That workspace");
   if (edit && !canEdit(r)) throw new UserError("You can view this workspace but not change it", 403);
   return r;
+}
+
+async function ownedHere(id: string): Promise<void> {
+  const [w] = await q<{ source: string | null }>("SELECT source FROM workspaces WHERE id = $1", [id]);
+  if (w?.source) throw new UserError("This belongs to a conversation in Chat. Change its name and people there.", 403);
 }
 
 async function visit(me: Me, kind: "page" | "component", id: string): Promise<void> {
@@ -77,12 +82,12 @@ export async function createWorkspace(me: Me, input: { name?: unknown; emoji?: u
 
 export async function getWorkspace(me: Me, id: string) {
   const r = await requireWorkspace(me, id);
-  const [w] = await q<{ id: string; name: string; emoji: string; owner: string }>(
-    "SELECT id, name, emoji, owner FROM workspaces WHERE id = $1",
+  const [w] = await q<{ id: string; name: string; emoji: string; owner: string; source: string | null; main_page: string | null }>(
+    "SELECT id, name, emoji, owner, source, main_page FROM workspaces WHERE id = $1",
     [id],
   );
   const members = await q<Member>(
-    "SELECT email, role FROM workspace_members WHERE workspace_id = $1 ORDER BY added_at, email",
+    "SELECT email, role, name FROM workspace_members WHERE workspace_id = $1 ORDER BY added_at, email",
     [id],
   );
   const pages = await q<PageMeta>(
@@ -90,11 +95,12 @@ export async function getWorkspace(me: Me, id: string) {
      FROM pages WHERE workspace_id = $1 AND held_deleted_at IS NULL ORDER BY position, created_at`,
     [id],
   );
-  return { ...w, role: r, members: [{ email: w.owner, role: "owner" as const }, ...members], pages };
+  return { ...w, role: r, members: w.source ? members : [{ email: w.owner, role: "owner" as const }, ...members], pages };
 }
 
 export async function updateWorkspace(me: Me, id: string, input: { name?: unknown; emoji?: unknown }): Promise<void> {
   await requireWorkspace(me, id, true);
+  await ownedHere(id);
   const name = input.name === undefined ? null : text(input.name, 120);
   if (name === "") throw new UserError("Give the workspace a name");
   await q(
@@ -124,8 +130,12 @@ async function anyOnHold(people: string[]): Promise<boolean> {
 export async function deleteWorkspace(me: Me, id: string): Promise<{ kept: boolean }> {
   const r = await requireWorkspace(me, id);
   if (r !== "owner") throw new UserError("Only the owner can delete a workspace", 403);
+  return dropWorkspace(id);
+}
+
+export async function dropWorkspace(id: string): Promise<{ kept: boolean }> {
   if (await anyOnHold(await workspacePeople(id))) {
-    await q("UPDATE workspaces SET held_deleted_at = now() WHERE id = $1", [id]);
+    await q("UPDATE workspaces SET held_deleted_at = now(), source = NULL WHERE id = $1", [id]);
     await q("UPDATE pages SET held_deleted_at = now() WHERE workspace_id = $1 AND held_deleted_at IS NULL", [id]);
     return { kept: true };
   }
@@ -136,6 +146,7 @@ export async function deleteWorkspace(me: Me, id: string): Promise<{ kept: boole
 
 export async function addWorkspaceMember(me: Me, id: string, input: { email?: unknown; role?: unknown }): Promise<void> {
   await requireWorkspace(me, id, true);
+  await ownedHere(id);
   const email = cleanEmail(input.email);
   const [w] = await q<{ owner: string }>("SELECT owner FROM workspaces WHERE id = $1", [id]);
   if (w.owner === email) throw new UserError("That person owns this workspace");
@@ -149,6 +160,7 @@ export async function addWorkspaceMember(me: Me, id: string, input: { email?: un
 /** The owner removes anyone; everyone else can only leave. */
 export async function removeWorkspaceMember(me: Me, id: string, emailIn: unknown): Promise<void> {
   const r = await requireWorkspace(me, id);
+  await ownedHere(id);
   const email = cleanEmail(emailIn);
   if (r !== "owner" && email !== me.email) throw new UserError("Only the owner can remove other people", 403);
   await q("DELETE FROM workspace_members WHERE workspace_id = $1 AND email = $2", [id, email]);
@@ -184,9 +196,9 @@ export async function createPage(
 export async function getPage(me: Me, id: string) {
   const r = await pageRole(id, me.email);
   if (!r) notFound("That page");
-  const [p] = await q<PageMeta & { workspace_name: string; workspace_emoji: string }>(
+  const [p] = await q<PageMeta & { workspace_name: string; workspace_emoji: string; source: string | null; main: boolean }>(
     `SELECT p.id, p.workspace_id, p.parent_id, p.title, p.emoji, p.position, p.created_by, p.modified_by, p.modified_at,
-       w.name AS workspace_name, w.emoji AS workspace_emoji
+       w.name AS workspace_name, w.emoji AS workspace_emoji, w.source, w.main_page IS NOT DISTINCT FROM p.id AS main
      FROM pages p JOIN workspaces w ON w.id = p.workspace_id WHERE p.id = $1`,
     [id],
   );
@@ -248,7 +260,9 @@ export async function deletePage(me: Me, id: string): Promise<{ kept: boolean }>
   const r = await pageRole(id, me.email);
   if (!r) notFound("That page");
   if (!canEdit(r)) throw new UserError("You can view this page but not change it", 403);
-  const [p] = await q<{ workspace_id: string }>("SELECT workspace_id FROM pages WHERE id = $1", [id]);
+  const [p] = await q<{ workspace_id: string; main: boolean }>(
+    "SELECT p.workspace_id, w.main_page IS NOT DISTINCT FROM p.id AS main FROM pages p JOIN workspaces w ON w.id = p.workspace_id WHERE p.id = $1", [id]);
+  if (p.main) throw new UserError("This is the conversation's canvas, so it stays. You can clear it, or go back to an earlier version.", 403);
   const tree = `WITH RECURSIVE under AS (
     SELECT id FROM pages WHERE id = $1 UNION SELECT p.id FROM pages p JOIN under u ON p.parent_id = u.id
   )`;
@@ -279,7 +293,8 @@ export async function createComponent(
   if (workspaceId) await requireWorkspace(me, workspaceId, true);
   const items = startingItems(kind, input.items);
   const [c] = await q<{ id: string }>(
-    `INSERT INTO components (kind, title, owner, workspace_id, ydoc, modified_by) VALUES ($1, $2, $3, $4, $5, $3) RETURNING id`,
+    `INSERT INTO components (kind, title, owner, workspace_id, ydoc, modified_by, link_access)
+     VALUES ($1, $2, $3, $4, $5, $3, CASE WHEN EXISTS (SELECT 1 FROM workspaces WHERE id = $4 AND source IS NOT NULL) THEN 'people' ELSE 'org-edit' END) RETURNING id`,
     [kind, text(input.title, 200) || info.name, me.email, workspaceId, Buffer.from(ydoc.seededState(kind, items))],
   );
   return (await componentMeta(c.id))!;

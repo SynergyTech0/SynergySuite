@@ -7,6 +7,7 @@ import {
 import { AiPanel, ThreadSummary } from './ai.jsx';
 import { suiteBase } from './inapp.js';
 import { InAppBar, InAppPanel, useInApp } from './inapp.jsx';
+import { canvasRequest } from './inapp.js';
 import { huddleIn, inHuddle, putHuddle, ringOver, shouldRing } from './huddles.js';
 import { HuddleCard, HuddlesModal, InviteModal, RingCard } from './huddles.jsx';
 
@@ -128,6 +129,7 @@ const ICON = {
   emoji: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 10h.01M15 10h.01M8 14a4 4 0 0 0 8 0',
   send: 'M4 12l16-8-6 16-2-6-8-2z',
   board: 'M3 4h18v12H3zM8 20l4-4 4 4M7 12c2-3 3-3 5-1s3 1 5-2',
+  canvas: 'M5 3h14v18H5zM8 8h8M8 12h8M8 16h5',
   planner: 'M4 4h16v16H4zM8 8v8M12 8v5M16 8v3',
   hook: 'M5 9h14v10H5zM12 9V5M9 13v2M15 13v2M12 5h.01',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
@@ -170,6 +172,60 @@ function LoopEmbed({ id }) {
     return () => window.removeEventListener('message', onMessage);
   }, [id]);
   return <iframe ref={ref} className="loop-embed" title="Loop component" src={`${LOOP_BASE}/embed/${id}`} style={{ height }} loading="lazy" />;
+}
+
+// ---------- Canvas ----------
+function CanvasTab({ channelId, stamp, frameRef, flashError }) {
+  const [canvas, setCanvas] = useState(null);
+  const [problem, setProblem] = useState('');
+  const load = useCallback(() => api.canvas(channelId).then(c => { setCanvas({ ...c, stamp }); setProblem(''); }, e => setProblem(e.message)), [channelId, stamp]);
+  useEffect(() => { load(); }, [load]);
+  if (!canvas) return (
+    <div className="msg-list files-list"><div className="chan-intro">
+      <p role={problem ? 'alert' : undefined}>{problem || 'Opening the canvas…'}</p>
+      {problem && <button type="button" className="planner-go" onClick={load}>Try again</button>}
+    </div></div>
+  );
+  return (
+    <div className="canvas-tab">
+      {canvas.canManage && (
+        <label className="canvas-who">Who can change this canvas
+          <select value={canvas.edit} onChange={e => {
+            const edit = e.target.value;
+            api.canvasEdit(channelId, edit).then(() => setCanvas(c => ({ ...c, edit })), flashError);
+          }}>
+            <option value="everyone">Everyone here</option>
+            <option value="managers">Only me</option>
+          </select>
+        </label>
+      )}
+      <iframe key={canvas.stamp} ref={frameRef} title="Canvas" src={canvas.url} allow="clipboard-read; clipboard-write" />
+    </div>
+  );
+}
+
+function CanvasCommentModal({ ask, users, onDone, flashError }) {
+  const box = useRef(null);
+  useEffect(() => { box.current?.querySelector('textarea')?.focus(); }, []);
+  return (
+    <div className="modal-backdrop" onClick={() => onDone(null)}>
+      <div ref={box} className="modal" role="dialog" aria-modal="true" aria-labelledby="canvas-comment" onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (e.key === 'Escape') onDone(null); }}>
+        <h3 id="canvas-comment">Comment on the canvas</h3>
+        <blockquote className="canvas-quote">{ask.quote}</blockquote>
+        <Composer placeholder="Write a comment" users={users} onTyping={() => {}} flashError={flashError}
+          onSend={async text => {
+            const body = `> ${ask.quote}\n${text}\n[On the canvas](${ask.url})`;
+            try {
+              const sent = await sendGuarded(o => api.send(ask.channelId, body, undefined, o));
+              if (sent) onDone(sent);
+              return !!sent;
+            } catch (e) { flashError(e); return false; }
+          }} />
+        <div className="modal-actions"><button type="button" onClick={() => onDone(null)}>Cancel</button></div>
+      </div>
+    </div>
+  );
 }
 
 // ---------- Planner ----------
@@ -631,7 +687,7 @@ function HooksModal({ channel, label, onClose }) {
             <b>{fresh.name} is ready. Copy these now; they aren’t shown again.</b>
             <CopyField label="Address to post to" value={fresh.address} />
             <CopyField label="Signing secret, to check messages came from Chat" value={fresh.secret} />
-            <p>Post JSON such as <code>{'{"text": "Hello"}'}</code>. Anyone with the address can post here. Add <code>/whiteboard</code> to the end of it to read this channel’s whiteboard or draw on it.</p>
+            <p>Post JSON such as <code>{'{"text": "Hello"}'}</code>. Anyone with the address can post here. Add <code>/whiteboard</code> to the end of it to read this channel’s whiteboard or draw on it, or <code>/canvas</code> to post <code>{'{"add": "text"}'}</code> to its canvas.</p>
             <div className="hook-buttons"><button type="button" onClick={() => setFresh(null)}>I’ve copied them</button></div>
           </div>
         )}
@@ -1200,6 +1256,22 @@ export default function App() {
     } catch (e) { flashError(e); }
   }, [inApp.open, flashError]);
 
+  const canvasFrame = useRef(null);
+  const [canvasAsk, setCanvasAsk] = useState(null);
+  useEffect(() => {
+    const onMessage = e => {
+      const ask = canvasRequest(e, [canvasFrame.current, ...inApp.frames.current.values()]);
+      if (!ask) return;
+      const workspaceId = placesRef.current.get(ask.channelId)?.workspace_id;
+      if (ask.type === 'thread') {
+        if (matchMedia('(max-width: 900px)').matches) inApp.dispatch({ type: 'hide' });
+        reveal({ channelId: ask.channelId, messageId: ask.messageId, parentId: ask.messageId, workspaceId });
+      } else setCanvasAsk({ ...ask, reply: messageId => e.source?.postMessage({ type: 'synergy:commented', id: ask.id, messageId }, e.origin) });
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [inApp.frames, inApp.dispatch, reveal]);
+
   function openHuddleThread(url) {
     const h = roomsRef.current.get(url) || huddles.find(x => x.here.includes(Number(me?.id)));
     if (h?.messageId) reveal({ channelId: h.channelId, messageId: h.messageId, parentId: h.messageId, workspaceId: placesRef.current.get(h.channelId)?.workspace_id });
@@ -1504,6 +1576,7 @@ export default function App() {
               say={say}
               onReveal={reveal}
               onOpenApp={inApp.open}
+              canvasFrame={canvasFrame}
               missed={ai.on && missed?.channelId === activeId ? missed : null}
               onMissedDone={() => setMissed(null)}
               onAi={ai.on ? catchUp => openAi({ catchUp, channelId: activeId, after: missed?.channelId === activeId ? missed.after : undefined }) : null}
@@ -1545,6 +1618,12 @@ export default function App() {
         <InAppPanel inApp={inApp} Icon={Icon} />
       </div>
 
+      {canvasAsk && <CanvasCommentModal ask={canvasAsk} users={mentionable(canvasAsk.channelId)} flashError={flashError}
+        onDone={sent => {
+          canvasAsk.reply(sent ? String(sent.id) : null);
+          setCanvasAsk(null);
+          if (sent) openThread(sent);
+        }} />}
       {cardDraft && <PlannerCreateModal channel={cardDraft.channel} draft={cardDraft} onClose={() => setCardDraft(null)} flashError={flashError} />}
 
       {showNewDm && (
@@ -1685,7 +1764,7 @@ function DlpDialog({ prompt, onDone }) {
 }
 
 // ---------- channel view ----------
-function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp, huddle, onHuddle, missed, onMissedDone, onAi }) {
+function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp, canvasFrame, huddle, onHuddle, missed, onMissedDone, onAi }) {
   const invitable = (directory && directory.length ? directory : users);
   const listRef = useRef(null);
   const fileRef = useRef(null);
@@ -1885,10 +1964,12 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
 
       <div className="tabs">
         <button className={`tab ${tab === 'messages' ? 'active' : ''}`} onClick={() => setTab('messages')}><Icon name="dm" size={15} /> Messages</button>
+        <button className={`tab ${tab === 'canvas' ? 'active' : ''}`} onClick={() => setTab('canvas')}><Icon name="canvas" size={15} /> Canvas</button>
         <button className={`tab ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}><Icon name="files" size={15} /> Files</button>
         <button className={`tab ${tab === 'pins' ? 'active' : ''}`} onClick={() => setTab('pins')}><Icon name="pin" size={15} /> Pins</button>
       </div>
 
+      {tab === 'canvas' && <CanvasTab key={chId} channelId={chId} stamp={`${channel.archived_at}|${channel.canvas_edit}`} frameRef={canvasFrame} flashError={flashError} />}
       {tab === 'pins' && (
         <div className="msg-list files-list">
           <PinsList channelId={chId} stamp={messages.filter(m => m.pinned).length} usersById={usersById} archived={isArchived} flashError={flashError}
@@ -1935,7 +2016,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
       {showHooks && <HooksModal channel={channel} label={label} onClose={() => setShowHooks(false)} />}
       {showPlanner && <PlannerBoardsModal channel={channel} label={label} onClose={() => setShowPlanner(false)} />}
 
-      {isArchived ? <div className="composer-wrap archived-note">This channel is archived. You can read it, but nobody can post.</div> : <div className="composer-wrap">
+      {tab === 'canvas' ? null : isArchived ? <div className="composer-wrap archived-note">This channel is archived. You can read it, but nobody can post.</div> : <div className="composer-wrap">
         <input
           ref={fileRef}
           type="file"
