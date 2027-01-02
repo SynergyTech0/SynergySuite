@@ -131,6 +131,7 @@ const router = express.Router();
 router.post('/channels/:id/files', wrap(async (req, res) => {
   const chId = Number(req.params.id);
   if (!chId || !await db.isMember(chId, req.user.id)) throw fail(403, 'not a member');
+  await db.openChannel(chId);
   if (!req.is('application/octet-stream')) throw fail(415, 'Send the file itself, as application/octet-stream.');
   const f = await store(req.user, chId, req.query.name, req, Number(req.headers['content-length']) || 0);
   res.json({ ...f, body: messageFor(f) });

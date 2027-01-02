@@ -121,7 +121,12 @@ async function isMember(channelId, userId) {
   return rows.length > 0;
 }
 
+async function openChannel(channelId) {
+  const ch = (await q('SELECT archived_at FROM channels WHERE id = $1', [channelId])).rows[0];
+  if (ch?.archived_at) throw Object.assign(new Error('This channel is archived. Unarchive it to post here.'), { status: 409 });
+}
+
 module.exports = {
-  pool: db.pool, q, migrate, upsertUser, memberIds, isMember, slugify, colorFor,
+  pool: db.pool, q, migrate, upsertUser, memberIds, isMember, openChannel, slugify, colorFor,
   defaultWorkspaceId, userWorkspaces, isWorkspaceMember, workspaceMemberIds, createWorkspace,
 };

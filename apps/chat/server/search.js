@@ -57,4 +57,26 @@ async function search(user, body) {
   };
 }
 
-module.exports = { search };
+const DAY = 86400000;
+function readFilters(raw) {
+  const filters = [];
+  const text = String(raw || '').replace(/(^|\s)(from|in|before|after|on|has):(?:"([^"]+)"|(\S+))/gi, (whole, lead, name, quoted, bare) => {
+    const key = name.toLowerCase();
+    const value = (quoted || bare).trim().toLowerCase().replace(key === 'from' ? /^@/ : key === 'in' ? /^#/ : /^$/, '');
+    if (key === 'has') {
+      if (!['file', 'link', 'pin'].includes(value)) return whole;
+      filters.push({ key, value });
+    } else if (key === 'from' || key === 'in') {
+      if (!value) return whole;
+      filters.push({ key, value });
+    } else {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : new Date(NaN);
+      if (isNaN(from)) return whole;
+      filters.push({ key, value, from, to: new Date(from.getTime() + DAY) });
+    }
+    return lead;
+  }).replace(/\s+/g, ' ').trim();
+  return { text, filters };
+}
+
+module.exports = { search, readFilters };

@@ -28,9 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Headphones
@@ -38,12 +42,14 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.ViewKanban
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -72,12 +78,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cloud.synergytech.chat.AppModel
@@ -100,7 +111,7 @@ fun ChannelsScreen(model: AppModel, selected: Long?) {
     var spaces by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     val home = model.home
-    val unread = home?.channels.orEmpty().filter { it.unread > 0 }
+    val unread = home?.channels.orEmpty().filter { it.unread > 0 && !it.muted }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -136,7 +147,7 @@ fun ChannelsScreen(model: AppModel, selected: Long?) {
                 tab(Tab.HOME, "Home", Icons.Outlined.Home)
                 tab(Tab.DIRECT, "DMs", Icons.Outlined.ChatBubbleOutline, unread.filter { it.direct }.sumOf { it.unread })
                 tab(Tab.ACTIVITY, "Activity", Icons.Outlined.Notifications, unread.count { it.has_mention && !it.direct })
-                tab(Tab.MORE, "More", Icons.Outlined.MoreHoriz)
+                tab(Tab.MORE, "More", Icons.Outlined.MoreHoriz, model.later?.waiting ?: 0)
             }
         },
         floatingActionButton = { if (home != null && model.tab != Tab.MORE && model.tab != Tab.ACTIVITY) FloatingActionButton({ adding = true }) { Icon(Icons.Outlined.Edit, "New message") } },
@@ -169,25 +180,28 @@ private fun Conversations(model: AppModel, home: Home, selected: Long?) {
     var making by remember { mutableStateOf(false) }
     val find = text.trim()
     val (direct, rooms) = home.channels.partition { it.direct }
-    val talked = direct.map { it.other(home.me.id) }.toSet()
+    val starred = if (model.tab == Tab.HOME) home.channels.filter { it.starred && home.title(it).contains(find, true) } else emptyList()
+    val talked = direct.filter { !it.group }.map { it.other(home.me.id) }.toSet()
     val people = (home.users.filter { it.id !in talked } + home.apps.filter { it.name == "Planner" && it.channel_id == null && it.id !in talked }).filter { it.name.contains(find, true) }
     val open = home.browsable.filter { it.name.orEmpty().contains(find, true) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
         item { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().padding(16.dp, 4.dp), placeholder = { Text("Find a conversation") }, singleLine = true, shape = MaterialTheme.shapes.large) }
         if (model.tab == Tab.HOME) {
+            if (starred.isNotEmpty()) item { SectionHeader("Starred", Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp)) }
+            items(starred, { it.id }) { ChannelRow(model, it, it.id == selected) }
             item { SectionHeader("Channels", Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp)) }
-            items(rooms.filter { it.name.orEmpty().contains(find, true) }, { it.id }) { ChannelRow(model, it, it.id == selected) }
+            items(rooms.filter { it !in starred && it.name.orEmpty().contains(find, true) }, { it.id }) { ChannelRow(model, it, it.id == selected) }
             items(open, { "b${it.id}" }) { c ->
                 SynergyListRow("#${c.name}", trailing = { Text("Join", color = MaterialTheme.colorScheme.primary) }, onClick = { model.join(c) })
             }
             item { SynergyListRow("Create a channel", leading = { Icon(Icons.Outlined.Add, null) }, onClick = { making = true }) }
             item { SectionHeader("Direct messages", Modifier.padding(16.dp, 20.dp, 16.dp, 0.dp)) }
         }
-        items(direct.filter { home.title(it).contains(find, true) }.sortedBy { if (model.tab == Tab.DIRECT && it.unread > 0) 0 else 1 }, { it.id }) { ChannelRow(model, it, it.id == selected) }
+        items(direct.filter { it !in starred && home.title(it).contains(find, true) }.sortedBy { if (model.tab == Tab.DIRECT && it.unread > 0 && !it.muted) 0 else 1 }, { it.id }) { ChannelRow(model, it, it.id == selected) }
         items(people, { "p${it.id}" }) { p ->
             SynergyListRow(
                 if (p.id == home.me.id) "${p.name} (you)" else p.name, subtitle = if (p.is_app) "App" else null,
-                leading = { Face(p, 30.dp, p.id in model.online) }, onClick = { if (p.is_app) model.planner() else model.direct(p) },
+                leading = { Face(p, 30.dp, p.id in model.online) }, trailing = { StatusMark(model, p) }, onClick = { if (p.is_app) model.planner() else model.direct(p) },
             )
         }
     }
@@ -212,16 +226,32 @@ private fun More(model: AppModel, home: Home) {
     var settings by remember { mutableStateOf(false) }
     var channel by remember { mutableStateOf(false) }
     var workspace by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf(false) }
+    var quiet by remember { mutableStateOf(false) }
+    var archived by remember { mutableStateOf(false) }
     val links = LocalUriHandler.current
     @Composable
     fun row(text: String, icon: ImageVector, under: String? = null, act: () -> Unit) = SynergyListRow(text, subtitle = under, leading = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = act)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
         SynergyListRow(home.me.name, subtitle = home.me.email, leading = { Face(home.me, 48.dp, home.me.id in model.online) })
+        if (home.basics) {
+            val me = home.me
+            SynergyListRow(
+                "Your status", subtitle = if (me.hasStatus()) listOfNotNull(me.status_text.ifBlank { null }, me.status_until?.let { "until ${moment(it)}" }).joinToString(", ") else "Not set",
+                leading = { if (me.hasStatus()) StatusMark(model, me, 24.dp) else Icon(Icons.Outlined.EmojiEmotions, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = { status = true },
+            )
+            row("Do not disturb", Icons.Outlined.DoNotDisturbOn, quietLine(me.dnd_until, me.dnd_from, me.dnd_to)) { quiet = true }
+            val failed = model.later?.failed ?: 0
+            val due = model.later?.reminders.orEmpty().count { it.due }
+            val news = listOfNotNull("$failed couldn't be sent".takeIf { failed > 0 }, "$due ${if (due == 1) "reminder" else "reminders"} due".takeIf { due > 0 }).joinToString(", ")
+            row("Later", Icons.Outlined.BookmarkBorder, news.ifEmpty { "Saved, reminders and scheduled messages" }) { model.browsingLater = true }
+        }
         row("Notifications", Icons.Outlined.Notifications, when (model.notify) { Notify.MENTIONS -> "Direct messages and mentions"; Notify.ALL -> "Every message"; Notify.OFF -> "Off" }) { settings = true }
         SectionHeader("Workspaces", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp))
         for (w in home.workspaces) SynergyListRow(w.name, leading = { Face(Person(w.id, w.name), 32.dp) }, trailing = { if (w.id == home.activeWorkspace) Icon(Icons.Outlined.Check, "Open now") }, onClick = { model.tab = Tab.HOME; if (w.id != home.activeWorkspace) model.workspace(w.id) })
         row("Create a workspace", Icons.Outlined.Add) { workspace = true }
         row("Create a channel", Icons.Outlined.Tag) { channel = true }
+        if (home.archived.isNotEmpty()) row("Archived channels", Icons.Outlined.Archive, "${home.archived.size}") { archived = true }
         SectionHeader("Suite", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp))
         row("Drive", Icons.Outlined.Folder, "Your files") { links.openUri(model.sibling("drive")) }
         row("Meet", Icons.Outlined.Headphones, "Huddles and video calls") { links.openUri(model.sibling("meet")) }
@@ -229,9 +259,21 @@ private fun More(model: AppModel, home: Home) {
         SectionHeader("Account", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp))
         row("Sign out", Icons.AutoMirrored.Outlined.Logout) { model.signOut() }
     }
+    if (status) StatusSheet(model) { status = false }
+    if (quiet) QuietSheet(model) { quiet = false }
+    if (archived) ArchivedSheet(model, home) { archived = false }
     if (settings) NotificationsSheet(model) { settings = false }
     if (channel) ChannelDialog(model) { channel = false }
     if (workspace) WorkspaceDialog(model) { workspace = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArchivedSheet(model: AppModel, home: Home, close: () -> Unit) = ModalBottomSheet(close) {
+    Text("Archived channels", Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), style = MaterialTheme.typography.titleLarge)
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        items(home.archived, { it.id }) { c -> SynergyListRow("#${c.name}", subtitle = c.topic.ifBlank { null }, leading = { Icon(Icons.Outlined.Archive, null) }, onClick = { close(); model.open(c) }) }
+    }
 }
 
 @Composable
@@ -285,20 +327,26 @@ private fun Hit(model: AppModel, hit: Found) {
 @Composable
 private fun ChannelRow(model: AppModel, channel: Channel, selected: Boolean) {
     val home = model.home ?: return
-    val fresh = channel.unread > 0
+    val fresh = channel.unread > 0 && !channel.muted
+    val faded = if (channel.muted) 0.55f else 1f
     Row(
         Modifier.fillMaxWidth().background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background)
-            .clickable { model.open(channel) }.padding(horizontal = 16.dp, vertical = 11.dp),
+            .clickable { model.open(channel) }.padding(horizontal = 16.dp, vertical = 11.dp).alpha(faded),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
         Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-            if (channel.direct) channel.other(home.me.id).let { Face(home.person(it), 30.dp, it in model.online) }
+            if (channel.group) Face(Person(0, "${channel.others(home.me.id).size}"), 30.dp)
+            else if (channel.direct) channel.other(home.me.id).let { Face(home.person(it), 30.dp, it in model.online) }
             else Icon(if (channel.kind == "private") Icons.Outlined.Lock else Icons.Outlined.Tag, null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(
-            home.title(channel), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyLarge, fontWeight = if (fresh) FontWeight.Bold else null,
-        )
+        Row(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Text(
+                home.title(channel), Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge, fontWeight = if (fresh) FontWeight.Bold else null,
+            )
+            if (channel.direct && !channel.group) StatusMark(model, home.person(channel.other(home.me.id)))
+        }
+        if (channel.muted) Icon(Icons.Outlined.NotificationsOff, "Muted", Modifier.size(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         if (fresh) {
             val loud = channel.direct || channel.has_mention
             Badge(
@@ -314,7 +362,13 @@ private fun ChannelRow(model: AppModel, channel: Channel, selected: Boolean) {
 private fun AddSheet(model: AppModel, close: () -> Unit) {
     val home = model.home ?: return
     var text by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf(emptyList<Person>()) }
+    fun pick(p: Person) { picked = if (p in picked) picked - p else if (picked.size < 8) picked + p else picked.also { model.notice = "A group message can have up to 9 people. Make a channel for more." } }
     ModalBottomSheet(close) {
+        if (picked.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(16.dp, 0.dp, 16.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Text(picked.joinToString(", ") { it.name }, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            TextButton({ close(); if (picked.size == 1) model.direct(picked.single()) else model.group(picked) }) { Text(if (picked.size == 1) "Message" else "Start group message") }
+        }
         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("Find a person or channel") }, singleLine = true)
         val people = home.directory.filter { it.id != home.me.id && it.name.contains(text.trim(), true) }
         val rooms = home.browsable.filter { it.name.orEmpty().contains(text.trim(), true) }
@@ -324,7 +378,18 @@ private fun AddSheet(model: AppModel, close: () -> Unit) {
                 SynergyListRow("#${c.name}", subtitle = c.topic.ifBlank { null }, trailing = { Text("Join", color = MaterialTheme.colorScheme.primary) }, onClick = { close(); model.join(c) })
             }
             if (people.isNotEmpty()) item { SectionHeader("People", Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp)) }
-            items(people, { "p${it.id}" }) { p -> SynergyListRow(p.name, leading = { Face(p, 32.dp, p.id in model.online) }, onClick = { close(); model.direct(p) }) }
+            items(people, { "p${it.id}" }) { p ->
+                SynergyListRow(
+                    p.name, leading = { Face(p, 32.dp, p.id in model.online) },
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusMark(model, home.person(p.id))
+                            if (home.basics) Checkbox(p in picked, { pick(p) }, Modifier.semantics { contentDescription = "Add ${p.name} to a group message" })
+                        }
+                    },
+                    onClick = { if (picked.isEmpty()) { close(); model.direct(p) } else pick(p) },
+                )
+            }
             if (people.isEmpty() && rooms.isEmpty()) item { Text("Nobody by that name here.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
@@ -344,7 +409,7 @@ private fun NotificationsSheet(model: AppModel, close: () -> Unit) {
                     model.setNotifications(value)
                     if (value != Notify.OFF) MainActivity.NOTICES?.let(ask::launch)
                 }
-                SynergyListRow(label, leading = { RadioButton(model.notify == value, pick) }, onClick = pick)
+                SynergyListRow(label, subtitle = "Except conversations you muted".takeIf { value == Notify.ALL && model.home?.basics == true }, leading = { RadioButton(model.notify == value, pick) }, onClick = pick)
             }
             val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             if (model.notify != Notify.OFF && !power.isIgnoringBatteryOptimizations(context.packageName)) {
@@ -361,15 +426,20 @@ private fun NotificationsSheet(model: AppModel, close: () -> Unit) {
     }
 }
 
+private val HINTS = listOf(
+    "from:" to "a person, or from:me", "in:" to "a channel, such as in:#general", "has:file" to "messages with a file", "has:link" to "messages with a link", "has:pin" to "pinned messages",
+    "after:" to "a date, such as after:2027-01-31", "before:" to "a date, such as before:2027-01-31", "on:" to "a date, such as on:2027-01-31",
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(model: AppModel) {
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(TextFieldValue("")) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(text) {
+    LaunchedEffect(text.text) {
         delay(350)
-        model.search(text)
+        model.search(text.text)
     }
     Scaffold(topBar = {
         TopAppBar(
@@ -380,6 +450,10 @@ fun SearchScreen(model: AppModel) {
         val home = model.home
         LazyColumn(Modifier.padding(space).fillMaxSize()) {
             val found = model.found
+            if (text.text.isBlank() && home?.basics == true) {
+                item { SectionHeader("Narrow it down", Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp)) }
+                items(HINTS) { (key, what) -> SynergyListRow(key, subtitle = what, onClick = { text = TextFieldValue(key, TextRange(key.length)) }) }
+            }
             if (found != null && found.isEmpty()) item { Text("No messages match that.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(found.orEmpty(), { it.id }) { Hit(model, it) }
         }

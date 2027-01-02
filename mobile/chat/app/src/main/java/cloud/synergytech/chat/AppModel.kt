@@ -21,15 +21,20 @@ import cloud.synergytech.chat.data.Dlp
 import cloud.synergytech.chat.data.Event
 import cloud.synergytech.chat.data.Found
 import cloud.synergytech.chat.data.Home
+import cloud.synergytech.chat.data.Later
 import cloud.synergytech.chat.data.Message
 import cloud.synergytech.chat.data.Person
+import cloud.synergytech.chat.data.Reminder
 import cloud.synergytech.chat.data.SignedOut
 import cloud.synergytech.chat.ui.SharedFile
+import cloud.synergytech.chat.ui.moment
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -37,15 +42,18 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.net.URI
+import java.time.Instant
 import java.util.UUID
 
 enum class Stage { WELCOME, SIGNING_IN, READY }
 
 enum class Tab { HOME, DIRECT, ACTIVITY, MORE }
 
-enum class Panel { DETAILS, PEOPLE, INVITE, FILES, APPS, BOARDS, HOOKS }
+enum class Panel { DETAILS, PEOPLE, INVITE, FILES, PINS, APPS, BOARDS, HOOKS }
 
 data class CardDraft(val title: String, val about: String = "", val message: Message? = null)
+
+data class Spot(val channel: Long, val message: Long? = null, val parent: Long? = null)
 
 data class Shared(val text: String, val files: List<Uri>)
 
@@ -58,7 +66,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var opening: Job? = null
     private var refreshing: Job? = null
     private var visible = false
-    private var wanted: Pair<Long, Long?>? = null
+    private var wanted: Spot? = null
+    private var held: Long? = null
+    private val drawing = Mutex()
     private var said = 0L
     val calls get() = app.api
 
@@ -104,6 +114,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var found by mutableStateOf<List<Found>?>(null)
         private set
     var searching by mutableStateOf(false)
+    var later by mutableStateOf<Later?>(null)
+        private set
+    var browsingLater by mutableStateOf(false)
     var notify by mutableStateOf(app.notify)
         private set
 
@@ -142,6 +155,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         staged.clear()
         shared = null
         mentions = null
+        later = null
+        browsingLater = false
         tab = Tab.HOME
         found = null
         searching = false
@@ -182,10 +197,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             app.home = next
             online = next.online.toSet()
             problem = null
-            channel?.let { open -> next.channels.firstOrNull { it.id == open.id }?.let { channel = it } }
-            wanted?.let { (id, at) ->
+            channel?.let { open -> next.room(open.id)?.let { channel = it } }
+            if (next.basics) loadLater()
+            wanted?.let { (id, at, under) ->
                 wanted = null
-                openById(id, at)
+                openById(id, at, under)
             }
         } catch (e: SignedOut) {
             throw e
@@ -195,28 +211,30 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openById(id: Long, at: Long? = null) {
+    fun openById(id: Long, at: Long? = null, under: Long? = null) {
         val now = home
         if (now == null) {
-            wanted = id to at
+            wanted = Spot(id, at, under)
             return
         }
-        now.channels.firstOrNull { it.id == id }?.let { return open(it, at) }
+        now.room(id)?.let { return open(it, at, under) }
         act {
             for (w in now.workspaces) {
                 if (w.id == now.activeWorkspace) continue
                 val there = calls.home(w.id)
-                val hit = there.channels.firstOrNull { it.id == id } ?: continue
+                val hit = there.room(id) ?: continue
                 home = there
                 app.home = there
-                open(hit, at)
+                open(hit, at, under)
                 return@act
             }
             notice = "That conversation isn't there any more."
         }
     }
 
-    fun open(next: Channel, at: Long? = null) {
+    fun open(next: Channel, at: Long? = null, under: Long? = null) {
+        browsingLater = false
+        searching = false
         shared?.let {
             shared = null
             val key = draftKey(next.id, null)
@@ -226,25 +244,31 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (channel?.id == next.id && messages.isNotEmpty()) {
             closeThread()
             panel = null
-            if (at != null) act { find(next, at) }
+            if (at != null) act { find(next, at, under) }
             return
         }
         leave()
         channel = next
         if (visible) app.showing = next.id
-        fetch(next, at)
+        fetch(next, at, under)
     }
 
-    private suspend fun find(here: Channel, at: Long) {
+    private suspend fun find(here: Channel, at: Long, under: Long?) {
+        val top = under ?: at
         for (i in 0 until 20) {
             val first = messages.firstOrNull()?.id ?: return
-            if (at >= first || !older) break
+            if (top >= first || !older) break
             val list = calls.messages(here.id, before = first)
             if (channel?.id != here.id) return
             messages.addAll(0, list)
             older = list.size >= PAGE
         }
         if (messages.any { it.id == at }) {
+            jump = at
+            return
+        }
+        messages.firstOrNull { it.id == under }?.let {
+            openThread(it)
             jump = at
             return
         }
@@ -258,7 +282,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         notice = "That message is too far back to jump to."
     }
 
-    private fun fetch(next: Channel, at: Long? = null) {
+    private fun fetch(next: Channel, at: Long? = null, under: Long? = null) {
         opening?.cancel()
         opening = act {
             loading = messages.isEmpty()
@@ -270,7 +294,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 older = list.size >= PAGE
                 markRead(next)
                 loading = false
-                if (at != null) find(next, at)
+                if (at != null) find(next, at, under)
             } finally {
                 loading = false
             }
@@ -292,6 +316,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun leave() {
         opening?.cancel()
         channel = null
+        held = null
         app.showing = null
         messages.clear()
         older = false
@@ -320,7 +345,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun markRead(at: Channel) {
-        if (!visible) return
+        if (!visible || held == at.id) return
         val last = maxOf(messages.lastOrNull()?.id ?: 0, replies.lastOrNull()?.id ?: 0)
         change(at.id) { it.copy(unread = 0, has_mention = false) }
         app.scope.launch { app.notices.seen(at.id) }
@@ -329,7 +354,102 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun change(id: Long, how: (Channel) -> Channel) {
         val now = home ?: return
-        home = now.copy(channels = now.channels.map { if (it.id == id) how(it) else it }).also { app.home = it }
+        home = now.changed(id, how).also { app.home = it }
+        channel?.takeIf { it.id == id }?.let { channel = how(it) }
+    }
+
+    fun group(people: List<Person>) = act {
+        val workspace = home?.activeWorkspace ?: return@act
+        val made = calls.group(people.map { it.id }, workspace)
+        load(workspace)
+        openById(made.id)
+    }
+
+    fun setMine(here: Channel, notify: String? = null, starred: Boolean? = null) = act {
+        val now = calls.mine(here.id, notify, starred)
+        change(here.id) { it.copy(notify = now.notify, starred = now.starred) }
+    }
+
+    fun archive(here: Channel, on: Boolean) = act {
+        calls.archive(here.id, on)
+        load(home?.activeWorkspace)
+        notice = if (on) "#${here.name} is archived." else "#${here.name} is open again."
+    }
+
+    fun pin(message: Message, on: Boolean) = act {
+        swap(calls.pin(message.id, on))
+        notice = if (on) "Pinned for everyone here." else "Unpinned."
+    }
+
+    fun save(message: Long, on: Boolean) = act {
+        calls.save(message, on)
+        home = home?.let { it.copy(saved = if (on) (it.saved + message).distinct() else it.saved - message) }?.also { app.home = it }
+        if (on) notice = "Saved. Find it under More, in Later."
+        loadLater()
+    }
+
+    fun remind(message: Message, at: Instant) = act {
+        calls.remind(message.id, at)
+        notice = "You'll be reminded at ${moment(at)}."
+        loadLater()
+    }
+
+    fun markUnread(message: Message) = act {
+        val before = held
+        held = message.channel_id
+        val now = try {
+            calls.unread(message.channel_id, message.id).unread
+        } catch (e: ChatError) {
+            held = before
+            throw e
+        }
+        val names = home?.called.orEmpty()
+        val called = (messages + replies).any { it.id >= message.id && it.user_id != me?.id && mentions(it.body, names) }
+        change(message.channel_id) { it.copy(unread = now, has_mention = called) }
+        notice = "Marked as unread."
+    }
+
+    fun loadLater(quiet: Boolean = true) = act(quiet) {
+        if (home?.basics != true) return@act
+        later = calls.later()
+    }
+
+    fun forget(reminder: Reminder) = act {
+        calls.forget(reminder.id)
+        app.scope.launch { app.notices.dismiss(reminder.id) }
+        loadLater()
+    }
+
+    fun unschedule(id: Long) = act {
+        try { calls.unschedule(id) } finally { loadLater() }
+    }
+
+    fun sendScheduled(id: Long) = act {
+        try {
+            calls.sendScheduled(id)
+            notice = "Sent."
+        } finally {
+            loadLater()
+        }
+    }
+
+    fun setStatus(emoji: String, text: String, until: Instant?) = act { heardMe(calls.setStatus(emoji, text.trim(), until)) }
+
+    fun holdAlerts(until: Instant?) = act {
+        heardMe(calls.holdAlerts(until))
+        notice = if (until == null) "Alerts are on." else "Alerts are off until ${moment(until)}."
+    }
+
+    fun setQuietHours(hours: Pair<Int, Int>?) = act { heardMe(calls.quietHours(hours)) }
+
+    private fun heardMe(now: Person) {
+        home = home?.after(Event("me.changed", me = now))?.also { app.home = it }
+    }
+
+    suspend fun emojiFile(id: Long): File = drawing.withLock {
+        val target = File(File(app.cacheDir, "files/emoji").apply { mkdirs() }, "$id")
+        if (!target.exists()) calls.emoji(id, target)
+        target
     }
 
     fun direct(person: Person) = act {
@@ -381,13 +501,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val mine = Uri.parse(BuildConfig.SERVER)
         if (uri.scheme != mine.scheme || uri.authority != mine.authority) return false
         val id = uri.getQueryParameter("channel")?.toLongOrNull() ?: return false
-        openById(id, uri.getQueryParameter("msg")?.toLongOrNull())
+        openById(id, uri.getQueryParameter("msg")?.toLongOrNull(), uri.getQueryParameter("thread")?.toLongOrNull())
         return true
     }
 
     fun loadMentions() = act(quiet = true) {
-        val name = me?.name ?: return@act
-        mentions = calls.search("@$name", home?.activeWorkspace).filter { it.user_id != me?.id }
+        val now = home ?: return@act
+        val names = (listOf(now.me.name) + now.groups.filter { now.me.id in it.memberIds }.map { it.handle }).take(6)
+        mentions = names.flatMap { calls.search("@$it", now.activeWorkspace) }.filter { it.user_id != now.me.id }.distinctBy { it.id }.sortedByDescending { it.id }
     }
 
     fun typed(here: Long) {
@@ -416,7 +537,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun openFound(hit: Found) {
         searching = false
         found = null
-        openById(hit.channel_id, hit.id)
+        openById(hit.channel_id, hit.id, hit.parent_id)
     }
 
     fun send(parent: Message?) {
@@ -444,6 +565,36 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 sending = null
             }
         }
+    }
+
+    fun schedule(parent: Message?, at: Instant) {
+        val here = channel ?: return
+        val key = draftKey(here.id, parent?.id)
+        val typed = drafts[key].orEmpty().trim()
+        if (sending != null) return
+        sending = "Scheduling"
+        act {
+            try {
+                asking { calls.schedule(here.id, typed.replace(PLANNER, "@Planner"), parent?.id, at, it) } ?: return@act
+                if (drafts[key]?.trim() == typed) drafts.remove(key)
+                notice = "It will be sent at ${moment(at)}. Until then it is under More, in Later."
+                loadLater()
+            } finally {
+                sending = null
+            }
+        }
+    }
+
+    fun canSchedule(parent: Message?): Boolean {
+        val key = draftKey(channel?.id ?: return false, parent?.id)
+        val typed = drafts[key].orEmpty().trim()
+        notice = when {
+            staged[key].orEmpty().isNotEmpty() -> "Files can't be sent later. Send them now, or remove them first."
+            typed.isEmpty() -> "Write the message first, then choose when to send it."
+            TASK.containsMatchIn(typed) -> "A Planner card can't be made later."
+            else -> return true
+        }
+        return false
     }
 
     fun saveEdit(text: String) {
@@ -586,6 +737,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 add(fresh)
                 if (home?.person(fresh.user_id) == null) refresh()
             }
+            "me.changed", "user.status", "channel.mine" -> heardHome(event)
+            "channel.read" -> {
+                heardHome(event)
+                if ((event.unread ?: 0) > 0) refresh()
+            }
+            "channel.changed" -> refresh()
+            "groups.changed", "emoji.changed" -> if (event.workspaceId == home?.activeWorkspace) refresh()
+            "later.changed" -> refresh()
+            "reminder.due" -> if (app.notify == Notify.OFF) app.scope.launch { app.notices.remind(event.id ?: return@launch, event.note, event.recalled) }
             "message.edited" -> event.message?.let(::swap)
             "message.deleted" -> event.messageId?.let { drop(it, event.parentId) }
             "app.item" -> event.item?.let { key ->
@@ -599,17 +759,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun heardHome(event: Event) {
+        home = home?.after(event)?.also { app.home = it }
+        val id = channel?.id ?: return
+        home?.room(id)?.let { channel = it }
+    }
+
     private fun add(fresh: Message) {
         val parent = fresh.parent_id
         val here = fresh.channel_id == channel?.id
+        if (here && fresh.user_id == me?.id) held = null
         if (here && parent == null && messages.none { it.id == fresh.id }) messages.add(fresh)
         if (here && parent != null && thread?.id == parent && replies.none { it.id == fresh.id }) {
             replies.add(fresh)
             bump(parent, 1)
         } else if (here && parent != null && thread?.id != parent) bump(parent, 1)
-        if (here && visible) channel?.let(::markRead)
+        if (here && visible && held != fresh.channel_id) channel?.let(::markRead)
         else if (fresh.user_id != me?.id) {
-            change(fresh.channel_id) { it.copy(unread = it.unread + 1, has_mention = it.has_mention || mentions(fresh.body, me?.name.orEmpty())) }
+            change(fresh.channel_id) { it.copy(unread = it.unread + 1, has_mention = it.has_mention || mentions(fresh.body, home?.called.orEmpty())) }
         }
     }
 

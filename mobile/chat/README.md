@@ -4,22 +4,30 @@ A native app for [Chat](../../apps/chat): channels, direct messages and alerts. 
 Compose, on the shared look in [`mobile/synergy-ui`](../synergy-ui).
 
 - **Home, DMs, Activity and More**: every conversation, channels to join, people to write to, unread
-  messages and mentions, workspaces, and links to Drive, Meet and Planner. Channels and workspaces
-  can be created here. A wide screen, such as an unfolded phone, shows the list beside the
+  messages and mentions, workspaces, and links to Drive, Meet and Planner. Conversations can be
+  starred, and channels, workspaces and group messages started here. More also has the person's
+  status, do not disturb, archived channels, and Later: saved messages, reminders and scheduled
+  messages. A wide screen, such as an unfolded phone, shows the list beside the
   conversation.
-- **Conversations**: threads, reactions, edits, mentions, typing and who is online. The composer has
-  formatting, emoji, photos, the camera, files and voice clips. `/task` opens a Planner card form.
-- **Channel details**: members, adding people, files, huddles, a whiteboard, leaving and deleting.
+- **Conversations**: threads, reactions, edits, mentions of people and teams, typing and who is
+  online. Hold a message to pin it, save it, be reminded of it or mark it as unread. The composer has
+  formatting, emoji with the workspace's own, photos, the camera, files and voice clips. Hold the send
+  button to send later. `/task` opens a Planner card form.
+- **Channel details**: members, adding people, files, pins, what to be told about, huddles, a
+  whiteboard, leaving, archiving and deleting.
   Apps, Planner boards, agents and webhooks are set up here too.
 - **Files**: photos zoom, and video and audio play in the app. Other files open in the phone's own
   apps. Anything on the phone can be attached, or shared into Chat from another app.
 - **Cards**: Planner cards and items from linked apps show with their state and can be changed in
   place.
-- **Search** across every conversation the person can read. A result opens at its message.
+- **Search** across every conversation the person can read, narrowed with `from:`, `in:`, `has:` and
+  dates. A result opens at its message.
 - **Alerts**: for direct messages and mentions, every message, or nothing. A message can be answered
-  or marked as read from the alert.
+  or marked as read from the alert. Each conversation can ask for more or be muted, do not disturb
+  holds messages back, and reminders still come through. Choosing nothing stops the connection, so
+  reminders then only show while the app is open.
 
-It uses the same API as the web app and needs nothing added to the server.
+It uses the same API as the web app. With an older server, the features it lacks are hidden.
 
 ## Alerts
 

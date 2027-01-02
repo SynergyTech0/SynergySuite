@@ -3,6 +3,7 @@ package cloud.synergytech.chat.ui
 import android.content.ClipData
 import android.content.ClipDescription
 import android.os.PersistableBundle
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,15 +23,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.ViewKanban
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -78,6 +86,7 @@ import cloud.synergytech.chat.data.ChannelApps
 import cloud.synergytech.chat.data.ChatError
 import cloud.synergytech.chat.data.FileRow
 import cloud.synergytech.chat.data.Hook
+import cloud.synergytech.chat.data.Message
 import cloud.synergytech.chat.data.Person
 import cloud.synergytech.chat.data.SignedOut
 import cloud.synergytech.chat.data.Target
@@ -192,8 +201,8 @@ fun PanelScreen(model: AppModel, panel: Panel) {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(channel.member_ids.mapNotNull(home::person).sortedBy { it.name.lowercase() }, { it.id }) { p ->
                     SynergyListRow(
-                        if (p.id == home.me.id) "${p.name} (you)" else p.name, leading = { Face(p, 36.dp, p.id in model.online) },
-                        subtitle = if (p.is_app) "App" else if (p.id in model.online) "Online" else null,
+                        if (p.id == home.me.id) "${p.name} (you)" else p.name, leading = { Face(p, 36.dp, p.id in model.online) }, trailing = { StatusMark(model, p) },
+                        subtitle = if (p.is_app) "App" else if (p.hasStatus() && p.status_text.isNotBlank()) p.status_text else if (p.id in model.online) "Online" else null,
                         onClick = if (p.is_app || p.id == home.me.id) null else ({ model.direct(p); Unit }),
                     )
                 }
@@ -201,6 +210,7 @@ fun PanelScreen(model: AppModel, panel: Panel) {
         }
         Panel.INVITE -> Invite(model, channel, name, back)
         Panel.FILES -> Files(model, channel, name, back)
+        Panel.PINS -> Pins(model, channel, name, back)
         Panel.APPS -> Apps(model, channel, name, back)
         Panel.BOARDS -> Boards(model, channel, name, back)
         Panel.HOOKS -> Hooks(model, channel, name, back)
@@ -213,32 +223,88 @@ private fun Details(model: AppModel, channel: Channel, name: String, back: () ->
     val links = LocalUriHandler.current
     var leaving by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    val other = if (channel.direct) home.person(channel.other(home.me.id)) else null
+    var archiving by remember { mutableStateOf(false) }
+    var telling by remember { mutableStateOf(false) }
+    val open = !channel.archived
+    val other = if (channel.direct && !channel.group) home.person(channel.other(home.me.id)) else null
     @Composable
     fun row(text: String, icon: ImageVector, under: String? = null, act: () -> Unit) = SynergyListRow(text, subtitle = under, leading = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = act)
     Page(name, null, false, back) {
         Scroll {
-            if (other != null) SynergyListRow(other.name, subtitle = other.email.ifBlank { null }?.takeIf { !other.is_app }, leading = { Face(other, 48.dp, other.id in model.online) })
+            if (other != null) SynergyListRow(
+                other.name, subtitle = listOfNotNull(other.status_text.takeIf { other.hasStatus() }, other.email.takeIf { !other.is_app }).filter { it.isNotBlank() }.joinToString("\n").ifEmpty { null },
+                leading = { Face(other, 48.dp, other.id in model.online) }, trailing = { StatusMark(model, other, 24.dp) },
+            )
+            if (!open) Note("This channel is archived. You can read it, but nobody can post.")
             if (channel.topic.isNotBlank()) Note(channel.topic)
-            row("Start a huddle", Icons.Outlined.Headphones, "Video call in SynergyMeet. A join link is posted here.") { model.huddle(channel, links::openUri) }
+            if (home.basics) {
+                if (open) {
+                    row(if (channel.starred) "Remove the star" else "Star", if (channel.starred) Icons.Filled.Star else Icons.Outlined.StarBorder, if (channel.starred) null else "Keeps it at the top of your list") { model.setMine(channel, starred = !channel.starred) }
+                    row("Notify me", if (channel.muted) Icons.Outlined.NotificationsOff else Icons.Outlined.Notifications, telling(channel).firstOrNull { it.first == channel.notify }?.second ?: telling(channel).first().second) { telling = true }
+                }
+                row("Pins", Icons.Outlined.PushPin) { model.panel = Panel.PINS }
+            }
+            if (open) row("Start a huddle", Icons.Outlined.Headphones, "Video call in SynergyMeet. A join link is posted here.") { model.huddle(channel, links::openUri) }
             if (other != null && !other.is_app && other.id != home.me.id && other.email.isNotBlank()) {
                 row("Call ${other.name}", Icons.Outlined.Call) { links.openUri("${model.sibling("phone")}/?call=${android.net.Uri.encode(other.email)}") }
             }
-            row("Whiteboard", Icons.Outlined.Draw) { model.whiteboard(channel, links::openUri) }
+            if (open) row("Whiteboard", Icons.Outlined.Draw) { model.whiteboard(channel, links::openUri) }
             row("Files", Icons.Outlined.Description) { model.panel = Panel.FILES }
+            if (channel.group) row("Members", Icons.Outlined.Group, "${channel.member_ids.size}") { model.panel = Panel.PEOPLE }
             if (!channel.direct) {
                 row("Members", Icons.Outlined.Group, "${channel.member_count}") { model.panel = Panel.PEOPLE }
-                row("Add people", Icons.Outlined.PersonAdd) { model.panel = Panel.INVITE }
-                row("Apps", Icons.Outlined.Apps, "Desk, CRM, Calendar, Status, Planner and webhooks") { model.panel = Panel.APPS }
+                if (open) row("Add people", Icons.Outlined.PersonAdd) { model.panel = Panel.INVITE }
+                if (open) row("Apps", Icons.Outlined.Apps, "Desk, CRM, Calendar, Status, Planner and webhooks") { model.panel = Panel.APPS }
                 row("Leave channel", Icons.AutoMirrored.Outlined.Logout) { leaving = true }
                 if (channel.created_by == home.me.id) {
+                    if (home.basics && channel.archivable) row(if (open) "Archive channel" else "Unarchive channel", if (open) Icons.Outlined.Archive else Icons.Outlined.Unarchive) { if (open) archiving = true else model.archive(channel, false) }
                     SynergyListRow("Delete channel", leading = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) }, onClick = { deleting = true })
                 }
             }
         }
     }
+    if (archiving) Sure("Archive $name?", "Everyone can still read it, but nobody can post. You can unarchive it later.", "Archive", { archiving = false }) { model.archive(channel, true) }
+    if (telling) AlertDialog(
+        onDismissRequest = { telling = false },
+        confirmButton = { TextButton({ telling = false }) { Text("Cancel") } },
+        title = { Text("Notify me") },
+        text = {
+            Column {
+                val now = channel.notify.takeIf { n -> telling(channel).any { it.first == n } } ?: telling(channel).first().first
+                for ((value, label) in telling(channel)) {
+                    val pick = { telling = false; model.setMine(channel, notify = value); Unit }
+                    Row(Modifier.fillMaxWidth().clickable(onClick = pick), verticalAlignment = Alignment.CenterVertically) { RadioButton(now == value, pick); Text(label) }
+                }
+            }
+        },
+    )
     if (leaving) Sure("Leave $name?", if (channel.kind == "private") "You will need an invite to come back." else "You can join again later.", "Leave", { leaving = false }) { model.quit(channel, false) }
     if (deleting) Sure("Delete $name?", "This deletes the channel and all of its messages for everyone. It can't be undone.", "Delete", { deleting = false }) { model.quit(channel, true) }
+}
+
+private fun telling(channel: Channel) =
+    listOfNotNull("all" to "About every message", ("mentions" to "Only when I'm mentioned").takeIf { !channel.direct }, "off" to "Never (mute)")
+
+@Composable
+private fun Pins(model: AppModel, channel: Channel, name: String, back: () -> Unit) {
+    val home = model.home ?: return
+    val work = rememberWork(model)
+    var rows by remember { mutableStateOf<List<Message>?>(null) }
+    LaunchedEffect(channel.id) { work.run { rows = model.calls.pins(channel.id) } }
+    Page("Pins", name, work.busy, back) {
+        Problem(work.problem)
+        if (rows?.isEmpty() == true) Note("Nothing is pinned here. Hold a message and choose Pin, so everyone can find it.")
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(rows.orEmpty(), { it.id }) { m ->
+                SynergyListRow(
+                    plainText(m.body).replace('\n', ' ').take(240), subtitle = listOfNotNull(home.person(m.user_id)?.name, day(m.created_at)).joinToString(" · "),
+                    leading = { Face(home.person(m.user_id), 32.dp) },
+                    trailing = if (channel.archived) null else ({ TextButton({ model.pin(m, false); rows = rows?.filter { it.id != m.id } }) { Text("Unpin") } }),
+                    onClick = { model.open(channel, m.id, m.parent_id) },
+                )
+            }
+        }
+    }
 }
 
 @Composable

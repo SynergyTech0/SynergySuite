@@ -138,6 +138,24 @@ async function insertPost(q, channelId, body, { parentId = null, card } = {}) {
   return id;
 }
 
+async function savePost(channelId, body, opts, more) {
+  await appUserId();
+  const client = await db.pool.connect();
+  const q = (s, p) => client.query(s, p);
+  try {
+    await q('BEGIN');
+    const id = await insertPost(q, channelId, body, opts);
+    await more?.(q, id);
+    await q('COMMIT');
+    return id;
+  } catch (e) {
+    await q('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 async function announce(channelId, id) {
   const message = await messageRow(id);
   if (!message) return;
@@ -146,7 +164,7 @@ async function announce(channelId, id) {
 }
 
 async function post(channelId, body, opts) {
-  const id = await insertPost(db.q, channelId, body, opts);
+  const id = await savePost(channelId, body, opts);
   await announce(channelId, id);
   return id;
 }
@@ -281,7 +299,7 @@ async function pollLink(id) {
 }
 
 async function pollAll() {
-  const { rows } = await db.q('SELECT id, board_id FROM planner_links WHERE NOT paused ORDER BY id');
+  const { rows } = await db.q('SELECT l.id, l.board_id FROM planner_links l JOIN channels c ON c.id = l.channel_id AND c.archived_at IS NULL WHERE NOT l.paused ORDER BY l.id');
   const next = async () => {
     for (let l = rows.shift(); l; l = rows.shift()) {
       const { id, board_id } = l;
@@ -339,6 +357,7 @@ async function syncChange(who, messageId, body) {
 async function channelFor(req, res) {
   const id = Number(req.params.id);
   if (!id || !await db.isMember(id, req.user.id)) { res.status(403).json({ error: 'not a member' }); return null; }
+  if (req.method !== 'GET') await db.openChannel(id);
   return (await db.q('SELECT id, kind, name, workspace_id FROM channels WHERE id = $1', [id])).rows[0];
 }
 
@@ -465,7 +484,7 @@ router.post('/channels/:id/cards', wrap(async (req, res) => {
 
   const out = await onBoard(boardId, async () => {
     const card = await planner(req.identity, 'POST', '/api/cards', { listId, title });
-    const id = await insertPost(db.q, ch.id,
+    const id = await savePost(ch.id,
       `**${plain(req.user.name)}** created ${cardLink(card.boardId, { cardId: card.id, issueKey: card.issueKey, cardTitle: card.title })}`,
       { parentId: root && root.thread, card: { boardId: card.boardId, cardId: card.id, key: card.issueKey, created: true } });
     return { card, id };
@@ -483,5 +502,5 @@ router.use((err, req, res, next) => err.status ? res.status(err.status).json({ e
 
 module.exports = {
   router, start, pollAll, syncReply, syncChange, describe, coalesce, plain,
-  planner, plannerUrl, onBoard, fail, uuid, link, boardUrl, cardLink, cardView, people, sourceNote, hush, appUserId, insertPost, announce,
+  planner, plannerUrl, onBoard, fail, uuid, link, boardUrl, cardLink, cardView, people, sourceNote, hush, appUserId, savePost, announce,
 };

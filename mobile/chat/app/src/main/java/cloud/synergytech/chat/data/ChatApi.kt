@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -30,12 +31,13 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.BufferedSink
 import okio.source
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.time.Instant
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
 
@@ -100,6 +102,54 @@ class ChatApi(private val server: String, private val vault: SessionVault) {
     }
 
     suspend fun direct(person: Long, workspace: Long): Channel = write("POST", "api/dms", buildJsonObject { put("userId", person); put("workspaceId", workspace) })
+
+    suspend fun group(people: List<Long>, workspace: Long): Channel = write("POST", "api/dms", buildJsonObject {
+        putJsonArray("userIds") { people.forEach { add(it) } }
+        put("workspaceId", workspace)
+    })
+
+    suspend fun setStatus(emoji: String, text: String, until: Instant?): Person = write("PATCH", "api/me", buildJsonObject {
+        putJsonObject("status") { put("emoji", emoji); put("text", text); put("until", until?.toString()) }
+    })
+
+    suspend fun holdAlerts(until: Instant?): Person = write("PATCH", "api/me", buildJsonObject { put("dndUntil", until?.toString()) })
+
+    suspend fun quietHours(hours: Pair<Int, Int>?): Person = write("PATCH", "api/me", buildJsonObject {
+        if (hours == null) put("dndHours", JsonNull) else putJsonObject("dndHours") { put("from", hours.first); put("to", hours.second) }
+    })
+
+    suspend fun mine(channel: Long, notify: String? = null, starred: Boolean? = null): Mine = write("PATCH", "api/channels/$channel/mine", buildJsonObject {
+        notify?.let { put("notify", it) }
+        starred?.let { put("starred", it) }
+    })
+
+    suspend fun archive(channel: Long, on: Boolean) = tell("POST", "api/channels/$channel/${if (on) "archive" else "unarchive"}")
+
+    suspend fun pins(channel: Long): List<Message> = get("api/channels/$channel/pins")
+
+    suspend fun pin(message: Long, on: Boolean): Message =
+        decode(text(if (on) request("PUT", "api/messages/$message/pin", body(NOTHING)) else request("DELETE", "api/messages/$message/pin")))
+
+    suspend fun save(message: Long, on: Boolean) = tell(if (on) "PUT" else "DELETE", "api/messages/$message/saved")
+
+    suspend fun unread(channel: Long, message: Long): Unread = write("POST", "api/channels/$channel/unread", buildJsonObject { put("messageId", message) })
+
+    suspend fun later(): Later = get("api/later")
+
+    suspend fun remind(message: Long, at: Instant) = tell("POST", "api/reminders", buildJsonObject { put("messageId", message); put("at", at.toString()) })
+
+    suspend fun forget(reminder: Long) = tell("DELETE", "api/reminders/$reminder")
+
+    suspend fun schedule(channel: Long, body: String, parent: Long?, at: Instant, reason: String?) = tell("POST", "api/channels/$channel/scheduled", buildJsonObject {
+        put("body", body)
+        put("at", at.toString())
+        parent?.let { put("parentId", it) }
+        reason?.let { putJsonObject("dlpOverride") { put("justification", it) } }
+    })
+
+    suspend fun unschedule(id: Long) = tell("DELETE", "api/scheduled/$id")
+
+    suspend fun sendScheduled(id: Long) = tell("POST", "api/scheduled/$id/send")
 
     suspend fun join(channel: Long) {
         text(request("POST", "api/channels/$channel/join", body(JsonObject(emptyMap()))))
@@ -218,8 +268,12 @@ class ChatApi(private val server: String, private val vault: SessionVault) {
         return decode(text(request("POST", "api/channels/$channel/files", file) { addQueryParameter("name", name) }))
     }
 
-    suspend fun download(channel: Long, file: String, to: File) = withContext(Dispatchers.IO) {
-        answer(request("GET", "api/channels/$channel/files/$file")).use { response ->
+    suspend fun download(channel: Long, file: String, to: File) = store("api/channels/$channel/files/$file", to)
+
+    suspend fun emoji(id: Long, to: File) = store("api/emoji/$id", to)
+
+    private suspend fun store(path: String, to: File) = withContext(Dispatchers.IO) {
+        answer(request("GET", path)).use { response ->
             check(response)
             val part = File(to.parentFile, "${to.name}.part")
             try {

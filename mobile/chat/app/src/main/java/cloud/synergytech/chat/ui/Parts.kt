@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -51,6 +53,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
@@ -100,8 +104,33 @@ fun Face(person: Person?, size: Dp = 36.dp, online: Boolean? = null) {
 }
 
 @Composable
-fun Body(text: String, names: List<String>, modifier: Modifier = Modifier) {
-    val blocks = remember(text, names) { blocks(text, names) }
+fun EmojiMark(model: AppModel, text: String, size: Dp) {
+    if (text.isEmpty()) return
+    val custom = model.home?.emoji?.firstOrNull { ":${it.name}:" == text }
+    if (custom == null) return Text(text, maxLines = 1, fontSize = (size.value * 0.86f).sp, lineHeight = size.value.sp)
+    val key = "emoji/${custom.id}"
+    var shown by remember(key) { mutableStateOf(pictures[key]) }
+    LaunchedEffect(key) {
+        if (shown != null) return@LaunchedEffect
+        shown = try {
+            val local = model.emojiFile(custom.id)
+            withContext(Dispatchers.IO) { picture(local, 96) }?.also { pictures.put(key, it) }
+        } catch (e: ChatError) {
+            null
+        }
+    }
+    Box(Modifier.size(size)) { shown?.let { Image(it.asImageBitmap(), text, Modifier.fillMaxWidth().fillMaxHeight(), contentScale = ContentScale.Fit) } }
+}
+
+@Composable
+fun StatusMark(model: AppModel, person: Person?, size: Dp = 18.dp) {
+    if (person?.hasStatus() == true) EmojiMark(model, person.status_emoji.ifEmpty { "💬" }, size)
+}
+
+@Composable
+fun Body(model: AppModel, text: String, names: List<String>, modifier: Modifier = Modifier) {
+    val custom = model.home?.emoji.orEmpty()
+    val blocks = remember(text, names, custom) { blocks(text, names, custom.map { it.name }) }
     val accent = MaterialTheme.colorScheme.primary
     val shade = MaterialTheme.colorScheme.surfaceVariant
     Column(modifier, Arrangement.spacedBy(2.dp)) {
@@ -121,7 +150,8 @@ fun Body(text: String, names: List<String>, modifier: Modifier = Modifier) {
                                 background = if (p.code) shade else if (p.mention) accent.copy(alpha = 0.14f) else Color.Unspecified,
                                 color = if (p.mention) accent else Color.Unspecified,
                             )
-                            if (p.link == null) withStyle(style) { append(p.text) }
+                            if (p.emoji != null) appendInlineContent(p.emoji, p.text)
+                            else if (p.link == null) withStyle(style) { append(p.text) }
                             else withLink(LinkAnnotation.Url(p.link, TextLinkStyles(style.copy(color = accent)))) { append(p.text) }
                         }
                     }
@@ -129,7 +159,12 @@ fun Body(text: String, names: List<String>, modifier: Modifier = Modifier) {
                 Row(Modifier.height(IntrinsicSize.Min)) {
                     if (block.quote) Box(Modifier.padding(end = 10.dp).width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                     if (block.mark.isNotEmpty()) Text(block.mark, Modifier.width(24.dp), style = MaterialTheme.typography.bodyLarge)
-                    Text(styled, style = MaterialTheme.typography.bodyLarge, color = if (block.quote) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
+                    val drawn = remember(block) {
+                        block.parts.mapNotNull { it.emoji }.associateWith { name ->
+                            InlineTextContent(Placeholder(22.sp, 22.sp, PlaceholderVerticalAlign.TextCenter)) { EmojiMark(model, ":$name:", 22.dp) }
+                        }
+                    }
+                    Text(styled, style = MaterialTheme.typography.bodyLarge, color = if (block.quote) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified, inlineContent = drawn)
                 }
             }
         }

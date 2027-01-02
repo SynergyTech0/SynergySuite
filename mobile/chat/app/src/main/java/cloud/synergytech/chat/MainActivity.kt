@@ -50,12 +50,18 @@ class MainActivity : ComponentActivity() {
                 model.shared = Shared(text, safe)
             }
         }
-        if (intent.action == OPEN) intent.getLongExtra(CHANNEL, 0).takeIf { it > 0 }?.let { model.openById(it) }
+        if (intent.action == OPEN) intent.getLongExtra(CHANNEL, 0).takeIf { it > 0 }?.let {
+            model.openById(it, intent.getLongExtra(MESSAGE, 0).takeIf { id -> id > 0 }, intent.getLongExtra(PARENT, 0).takeIf { id -> id > 0 })
+        }
+        if (intent.action == LATER) model.browsingLater = true
     }
 
     companion object {
         const val OPEN = "cloud.synergytech.chat.OPEN"
+        const val LATER = "cloud.synergytech.chat.LATER"
         const val CHANNEL = "channel"
+        const val MESSAGE = "message"
+        const val PARENT = "parent"
         val NOTICES = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
     }
 }

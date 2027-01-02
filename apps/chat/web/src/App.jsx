@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { api, connectWs } from './api.js';
+import {
+  ArchivedModal, Emoji, EmojiModal, LaterModal, MessageMenu, PinsList, StatusMark, StatusModal, TeamsModal, WhenModal,
+  fmtWhen, isQuiet, mentionsAny, notice, pictureNames, plainText, setPictures, shouldTell, useRecorder, withPictures,
+} from './basics.jsx';
 
 // ---------- markdown-ish renderer ----------
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -122,6 +126,8 @@ const ICON = {
   board: 'M3 4h18v12H3zM8 20l4-4 4 4M7 12c2-3 3-3 5-1s3 1 5-2',
   planner: 'M4 4h16v16H4zM8 8v8M12 8v5M16 8v3',
   hook: 'M5 9h14v10H5zM12 9V5M9 13v2M15 13v2M12 5h.01',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+  pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
 };
 // ---------- Loop components ----------
 // A Loop component link in a message shows the component itself, live: everyone in the
@@ -463,7 +469,7 @@ function AppsModal({ channel, label, onClose, onPlanner, onHooks }) {
 
 // ---------- Files in Drive ----------
 const FILE_MESSAGE = /^📎 \[([^\]]*)\]\((\S+?)\)/u;
-const FILE_KINDS = [['image', /\.(png|jpe?g|gif|webp|avif|bmp)$/i], ['video', /\.(mp4|m4v|webm|ogv)$/i], ['audio', /\.(mp3|wav|ogg|oga|m4a|flac)$/i]];
+const FILE_KINDS = [['image', /\.(png|jpe?g|gif|webp|avif|bmp)$/i], ['video', /\.(mp4|m4v|webm|ogv)$/i], ['audio', /\.(mp3|wav|ogg|oga|m4a|flac|weba)$/i]];
 let driveBase = '';
 
 function fileIn(body) {
@@ -768,7 +774,7 @@ function PlannerCreateModal({ channel, draft, onClose, flashError }) {
   );
 }
 
-function Icon({ name, size = 18, className }) {
+export function Icon({ name, size = 18, className }) {
   return (
     <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none"
       stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -777,7 +783,7 @@ function Icon({ name, size = 18, className }) {
   );
 }
 
-function Avatar({ user, size = 36, radius }) {
+export function Avatar({ user, size = 36, radius }) {
   const initials = (user?.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
   return (
     <div className="avatar" style={{ width: size, height: size, background: user?.color || '#888', fontSize: size * 0.42, borderRadius: radius ?? Math.max(6, size * 0.22) }}>
@@ -812,6 +818,15 @@ export default function App() {
   const [error, setError] = useState('');
   const [showMore, setShowMore] = useState(false);
   const [dlpPrompt, setDlpPrompt] = useState(null);
+  const [archived, setArchived] = useState([]);
+  const [groups, setGroups] = useState([]);
+  const [emoji, setEmoji] = useState([]);
+  const [saved, setSaved] = useState(new Set());
+  const [elsewhere, setElsewhere] = useState([]);
+  const [later, setLater] = useState({ saved: [], reminders: [], scheduled: [] });
+  const [modal, setModal] = useState(null);
+  const [said, setSaid] = useState('');
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     askDlp = (error, attempt) => new Promise((resolve, reject) => setDlpPrompt({ error, attempt, resolve, reject }));
@@ -827,8 +842,14 @@ export default function App() {
   threadRef.current = thread;
   meRef.current = me;
   activeWsRef.current = activeWs;
+  const heldRef = useRef(new Set());
+  const namesRef = useRef([]);
+  const placesRef = useRef(new Map());
+  const messagesRef = useRef(messages);
+  const revealRef = useRef(null);
+  messagesRef.current = messages;
 
-  const mentionable = id => [...users, ...apps.filter(a => a.channel_id == null ? SUITE_APPS.includes(a.name) : Number(a.channel_id) === Number(id))];
+  const mentionable = id => [...users, ...groups.map(g => ({ id: `team-${g.id}`, name: g.handle, color: '#57534e' })), ...apps.filter(a => a.channel_id == null ? SUITE_APPS.includes(a.name) : Number(a.channel_id) === Number(id))];
   const usersById = useMemo(() => Object.fromEntries([...apps, ...users].map(u => [u.id, u])), [apps, users]);
   const knownRef = useRef(usersById);
   useEffect(() => { knownRef.current = usersById; }, [usersById]);
@@ -838,6 +859,15 @@ export default function App() {
     setError(String(e.message || e));
     setTimeout(() => setError(''), 4000);
   }, []);
+  const say = useCallback((text, ms = 4000) => {
+    setSaid(text);
+    setTimeout(() => setSaid(s => s === text ? '' : s), ms);
+  }, []);
+  const loadLater = useCallback(() => api.later().then(d => {
+    setLater(d);
+    const ids = d.saved.map(m => m.messageId);
+    setSaved(prev => new Set(ids.length < 200 ? ids : [...prev, ...ids]));
+  }).catch(() => {}), []);
 
   // Loads the roster for a workspace. With no argument it refreshes the CURRENT
   // workspace (via ref), so existing callers keep working after a switch.
@@ -849,6 +879,8 @@ export default function App() {
     setMe(d.me); setUsers(d.users); setDirectory(d.directory || []); setApps(d.apps || []);
     setChannels(d.channels); setBrowsable(d.browsable); setOnline(new Set(d.online));
     setWorkspaces(d.workspaces || []); setActiveWs(d.activeWorkspace);
+    setPictures(d.emoji); setEmoji(d.emoji || []); setArchived(d.archived || []); setGroups(d.groups || []); setElsewhere(d.elsewhere || []); setSaved(new Set(d.saved || []));
+    namesRef.current = d.mentionNames || [d.me.name];
     return d;
   }, []);
 
@@ -873,6 +905,7 @@ export default function App() {
     switch (ev.type) {
       case 'hello':
         setOnline(new Set(ev.online));
+        loadLater();
         break;
       case 'presence':
         setOnline(prev => {
@@ -905,12 +938,20 @@ export default function App() {
           return { ...prev, [chId]: t };
         });
         const isMine = Number(m.user_id) === Number(meRef.current?.id);
-        if (chId === activeIdRef.current && !m.parent_id) {
+        const called = !isMine && mentionsAny(m.body, namesRef.current);
+        if (chId === activeIdRef.current && !m.parent_id && !heldRef.current.has(chId)) {
           api.markRead(chId, m.id).catch(() => {});
         } else if (!isMine) {
           setChannels(prev => prev.map(c => Number(c.id) === chId
-            ? { ...c, unread: (c.unread || 0) + 1 }
+            ? { ...c, unread: (c.unread || 0) + 1, has_mention: c.has_mention || called }
             : c));
+        }
+        const place = placesRef.current.get(chId);
+        const watching = chId === activeIdRef.current && document.hasFocus();
+        if (!isMine && place && !watching && !isQuiet(meRef.current) && shouldTell(place, m.body, namesRef.current)) {
+          const from = knownRef.current[m.user_id]?.name || m.user_name || 'New message';
+          notice(place.kind === 'dm' ? from : `${from} in #${place.name}`, plainText(m.body).slice(0, 200), `m${m.id}`,
+            () => revealRef.current?.({ channelId: chId, messageId: Number(m.id), parentId: m.parent_id ? Number(m.parent_id) : null, workspaceId: place.workspace_id }));
         }
         break;
       }
@@ -920,7 +961,7 @@ export default function App() {
         setMessages(prev => prev[chId]
           ? { ...prev, [chId]: prev[chId].map(x => x.id === m.id ? m : x) }
           : prev);
-        setThread(prev => prev && { ...prev, replies: prev.replies.map(x => x.id === m.id ? m : x) });
+        setThread(prev => prev && { ...prev, root: prev.root.id === m.id ? m : prev.root, replies: prev.replies.map(x => x.id === m.id ? m : x) });
         break;
       }
       case 'message.deleted': {
@@ -942,6 +983,34 @@ export default function App() {
         setTyping(prev => ({ ...prev, [chId]: { ...(prev[chId] || {}), [ev.userId]: Date.now() } }));
         break;
       }
+      case 'me.changed':
+        setMe(ev.me);
+        break;
+      case 'user.status':
+        setUsers(prev => prev.map(u => Number(u.id) === ev.userId ? { ...u, status_emoji: ev.status_emoji, status_text: ev.status_text, status_until: ev.status_until } : u));
+        break;
+      case 'channel.mine':
+        setChannels(prev => prev.map(c => Number(c.id) === ev.channelId ? { ...c, notify: ev.notify, starred: ev.starred } : c));
+        break;
+      case 'channel.read':
+        setChannels(prev => prev.map(c => Number(c.id) === ev.channelId ? { ...c, unread: ev.unread, has_mention: ev.unread ? c.has_mention : false } : c));
+        break;
+      case 'later.changed':
+        loadLater();
+        break;
+      case 'reminder.due': {
+        const text = ev.note || (ev.message ? `${ev.message.author}: ${plainText(ev.message.body)}` : 'A message that was deleted');
+        say(`Reminder: ${text.slice(0, 140)}`, 10000);
+        notice('Reminder', text.slice(0, 200), `r${ev.id}`, () => ev.message
+          ? revealRef.current?.({ channelId: ev.message.channelId, messageId: ev.message.id, parentId: ev.message.parentId, workspaceId: ev.message.workspaceId })
+          : setModal({ kind: 'later' }));
+        break;
+      }
+      case 'groups.changed':
+      case 'emoji.changed':
+        if (Number(ev.workspaceId) === Number(activeWsRef.current)) loadMe().catch(() => {});
+        break;
+      case 'channel.changed':
       case 'channel.created':
       case 'channel.invited':
       case 'channel.removed':
@@ -957,19 +1026,19 @@ export default function App() {
         meetUser(ev.userId);
         break;
     }
-  }, [loadMe, meetUser]);
+  }, [loadMe, meetUser, loadLater, say]);
 
   // Deep link from suite search: /?ws=<id>&channel=<id>&msg=<id>[&thread=<root id>].
   // From Phone's call history: /?dm=<email> opens a direct message with that person.
-  const deepLinkRef = useRef(null);
   useEffect(() => {
     let ws;
     const link = new URLSearchParams(location.search);
     loadMe(Number(link.get('ws')) || undefined).then(d => {
-      const linked = d.channels.find(c => Number(c.id) === Number(link.get('channel')));
+      const linked = [...d.channels, ...(d.archived || [])].find(c => Number(c.id) === Number(link.get('channel')));
       const general = linked || d.channels.find(c => c.name === 'general') || d.channels[0];
-      if (linked) deepLinkRef.current = { msg: Number(link.get('msg')) || null, thread: Number(link.get('thread')) || null };
-      if (general) setActiveId(Number(general.id));
+      if (linked && Number(link.get('msg') || link.get('thread'))) {
+        revealRef.current?.({ channelId: Number(linked.id), messageId: Number(link.get('msg')) || null, parentId: Number(link.get('thread')) || null });
+      } else if (general) setActiveId(Number(general.id));
       const dmEmail = (link.get('dm') || '').toLowerCase();
       const dmUser = dmEmail && [...(d.directory || []), ...(d.users || [])].find(u => (u.email || '').toLowerCase() === dmEmail);
       if (dmUser && Number(dmUser.id) !== Number(d.me?.id)) openDm(Number(dmUser.id));
@@ -995,20 +1064,13 @@ export default function App() {
 
   useEffect(() => {
     if (!activeId) return;
+    heldRef.current.clear();
     setThread(null);
     if (!messages[activeId]) {
       api.messages(activeId).then(list => {
         setMessages(prev => ({ ...prev, [activeId]: list }));
         const last = list[list.length - 1];
         if (last) api.markRead(activeId, last.id).catch(() => {});
-        const link = deepLinkRef.current;
-        deepLinkRef.current = null;
-        if (link) {
-          const root = link.thread && list.find(m => Number(m.id) === link.thread);
-          if (root) openThread(root);
-          const at = link.thread || link.msg;
-          if (at) setTimeout(() => document.getElementById(`msg-${at}`)?.scrollIntoView({ block: 'center' }), 50);
-        }
       }).catch(flashError);
     } else {
       const list = messages[activeId];
@@ -1023,13 +1085,47 @@ export default function App() {
     setThread({ rootId: Number(root.id), channelId: Number(root.channel_id), root, replies });
   }, []);
 
-  const openDm = useCallback(async userId => {
+  const reveal = useCallback(async ({ channelId, messageId, parentId, workspaceId }) => {
+    const id = Number(channelId), at = Number(parentId || messageId);
     try {
-      const ch = await api.openDm(userId, activeWsRef.current);
-      await loadMe();
-      setActiveId(Number(ch.id));
+      if (workspaceId && Number(workspaceId) !== Number(activeWsRef.current)) await loadMe(Number(workspaceId));
+      let list = messagesRef.current[id] || await api.messages(id);
+      for (let i = 0; i < 40 && list.length && Number(list[0].id) > at; i++) {
+        const older = await api.messages(id, { before: list[0].id });
+        if (!older.length) break;
+        list = [...older, ...list];
+      }
+      const have = new Set(list.map(m => Number(m.id)));
+      setMessages(prev => ({ ...prev, [id]: [...list, ...(prev[id] || []).filter(m => !have.has(Number(m.id)))] }));
+      setActiveId(id);
+      const root = list.find(m => Number(m.id) === at);
+      if (!root) { flashError('That message isn’t here any more.'); return; }
+      setTimeout(() => {
+        if (parentId) openThread(root);
+        const el = document.getElementById(`msg-${at}`);
+        el?.scrollIntoView({ block: 'center' });
+        el?.classList.add('found');
+        setTimeout(() => el?.classList.remove('found'), 2500);
+      }, 120);
     } catch (e) { flashError(e); }
-  }, [loadMe, flashError]);
+  }, [loadMe, openThread, flashError]);
+  revealRef.current = reveal;
+
+  const pickChannel = useCallback(id => {
+    if (id === activeIdRef.current && heldRef.current.delete(id)) {
+      const list = messagesRef.current[id] || [];
+      if (list.length) api.markRead(id, list[list.length - 1].id).catch(() => {});
+    }
+    setActiveId(id);
+  }, []);
+
+  const openDm = useCallback(async who => {
+    try {
+      const ch = Array.isArray(who) ? await api.openGroup(who, activeWsRef.current) : await api.openDm(who, activeWsRef.current);
+      await loadMe();
+      pickChannel(Number(ch.id));
+    } catch (e) { flashError(e); }
+  }, [loadMe, flashError, pickChannel]);
 
   const openPlanner = useCallback(async () => {
     try {
@@ -1039,21 +1135,35 @@ export default function App() {
     } catch (e) { flashError(e); }
   }, [loadMe, flashError]);
 
-  // Start (or open) a DM with anyone in the directory. The server adds them to
-  // this workspace if needed (same as a channel invite), then returns the DM.
-  const pickDm = useCallback(async userId => {
+  const pickDm = useCallback(async who => {
     setShowNewDm(false);
     setThread(null); setSearchResults(null); setSearch('');
-    await openDm(userId);
+    await openDm(who);
   }, [openDm]);
 
-  const active = channels.find(c => Number(c.id) === activeId);
+  const active = channels.find(c => Number(c.id) === activeId) || archived.find(c => Number(c.id) === activeId);
+  useEffect(() => { loadLater(); }, [loadLater]);
+
+  const tools = {
+    saved,
+    pin: m => api.pin(m.id, !m.pinned).catch(flashError),
+    save: m => {
+      const on = !saved.has(Number(m.id));
+      api.save(m.id, on).then(() => say(on ? 'Saved for later' : 'Removed from Later'), flashError);
+    },
+    remind: m => setModal({ kind: 'remind', message: m }),
+    unread: m => {
+      const id = Number(m.channel_id);
+      heldRef.current.add(id);
+      api.markUnread(id, Number(m.id)).then(() => say('Marked as unread'), e => { heldRef.current.delete(id); flashError(e); });
+    },
+  };
 
   const channelLabel = useCallback(c => {
     if (!c) return '';
     if (c.kind !== 'dm') return c.name;
-    const other = (c.member_ids || []).map(Number).find(id => id !== Number(me?.id));
-    return usersById[other]?.name || 'Direct message';
+    const others = (c.member_ids || []).map(Number).filter(id => id !== Number(me?.id));
+    return others.map(id => usersById[id]?.name).filter(Boolean).join(', ') || 'Direct message';
   }, [me, usersById]);
 
   function goHome() {
@@ -1063,9 +1173,10 @@ export default function App() {
   }
   function goActivity() {
     setThread(null); setSearchResults(null); setSearch('');
-    const hit = channels.find(c => c.has_mention) || channels.find(c => c.unread);
+    const told = channels.filter(c => c.notify !== 'off');
+    const hit = told.find(c => c.has_mention) || told.find(c => c.unread);
     if (hit) setActiveId(Number(hit.id));
-    else { setError('✨ You’re all caught up'); setTimeout(() => setError(''), 3000); }
+    else say('You’re all caught up');
   }
   async function doSearch(q) {
     setSearch(q);
@@ -1085,16 +1196,35 @@ export default function App() {
 
   if (!me) return <div className="boot">Loading SynergyChat…</div>;
 
-  const publicChannels = channels.filter(c => c.kind !== 'dm');
+  placesRef.current = new Map([...channels.map(c => ({ ...c, workspace_id: activeWs })), ...elsewhere].map(c => [Number(c.id), c]));
+  const publicChannels = channels.filter(c => c.kind !== 'dm' && !c.starred);
+  const isGroup = c => c.kind === 'dm' && (c.member_ids || []).length > 2;
+  const dmWith = u => channels.find(c => c.kind === 'dm' && !isGroup(c) && (c.member_ids || []).map(Number).includes(Number(u.id)));
+  const waiting = later.reminders.filter(r => r.due).length + later.scheduled.filter(s => s.state === 'failed').length;
   const f = filter.trim().toLowerCase();
   const shownChannels = f ? publicChannels.filter(c => c.name.toLowerCase().includes(f)) : publicChannels;
   const plannerApp = apps.find(a => a.channel_id == null && a.name === 'Planner');
   const dmUsers = [...(plannerApp ? [plannerApp] : []), ...users.filter(u => Number(u.id) !== Number(me.id))];
   const dmChannelUserIds = new Set(
-    channels.filter(c => c.kind === 'dm')
+    channels.filter(c => c.kind === 'dm' && !isGroup(c))
       .flatMap(c => (c.member_ids || []).map(Number))
       .filter(id => id !== Number(me.id)));
-  const shownDmUsers = f ? dmUsers.filter(u => u.name.toLowerCase().includes(f)) : dmUsers;
+  const shownDmUsers = (f ? dmUsers.filter(u => u.name.toLowerCase().includes(f)) : dmUsers).filter(u => !dmWith(u)?.starred);
+  const matches = c => !f || channelLabel(c).toLowerCase().includes(f);
+  const sideItem = c => {
+    const off = c.notify === 'off';
+    return (
+      <button key={c.id}
+        className={`side-item ${Number(c.id) === activeId ? 'active' : ''} ${c.unread && !off ? 'unread' : ''} ${off ? 'off' : ''}`}
+        onClick={() => pickChannel(Number(c.id))}>
+        <span className="side-ic">{c.kind === 'dm' ? (isGroup(c) ? <span className="group-count">{c.member_ids.length - 1}</span> : <Avatar user={usersById[c.member_ids.map(Number).find(id => id !== Number(me.id))]} size={20} radius={5} />)
+          : c.kind === 'private' ? <Icon name="lock" size={15} /> : <span className="hashmark">#</span>}</span>
+        <span className="side-label">{channelLabel(c)}</span>
+        {c.unread > 0 && !off && <span className={`badge ${c.has_mention ? 'mention-badge' : ''}`}>{c.unread}</span>}
+      </button>
+    );
+  };
+  const starred = channels.filter(c => c.starred && matches(c));
 
   return (
     <div className="shell">
@@ -1107,15 +1237,25 @@ export default function App() {
             placeholder={`Search ${wsName}`}
             value={search}
             onChange={e => doSearch(e.target.value)}
+            onFocus={() => setSearching(true)}
+            onBlur={() => setSearching(false)}
           />
+          {searching && !searchResults && (
+            <div className="search-drop search-help">
+              <div className="search-drop-head">Narrow it down</div>
+              {[['from:', 'a person, or from:me'], ['in:', 'a channel'], ['has:file', 'or has:link, has:pin'], ['after:', '2027-01-31, or before: and on:']].map(([key, what]) => (
+                <div key={key} className="search-hit" onMouseDown={e => { e.preventDefault(); doSearch(`${search.trim()} ${key}`.trim()); }}><b>{key}</b> {what}</div>
+              ))}
+            </div>
+          )}
           {searchResults && (
             <div className="search-drop">
               <div className="search-drop-head">{searchResults.length} result{searchResults.length === 1 ? '' : 's'}</div>
               {searchResults.length === 0 && <div className="search-empty">No messages found</div>}
               {searchResults.map(r => (
-                <div key={r.id} className="search-hit" onMouseDown={() => { setSearchResults(null); setSearch(''); setActiveId(Number(r.channel_id)); }}>
+                <div key={r.id} className="search-hit" onMouseDown={() => { setSearchResults(null); setSearch(''); reveal({ channelId: r.channel_id, messageId: r.id, parentId: r.parent_id }); }}>
                   <div className="hit-meta">{r.kind === 'dm' ? 'Direct message' : `#${r.channel_name}`} · {usersById[r.user_id]?.name}</div>
-                  <div className="hit-body">{r.body.slice(0, 110)}</div>
+                  <div className="hit-body">{plainText(r.body).slice(0, 110)}</div>
                 </div>
               ))}
             </div>
@@ -1153,6 +1293,8 @@ export default function App() {
             else { setShowNewDm(true); }
           }}><span className="nav-ic"><Icon name="dm" /></span>DMs</button>
           <button className="nav-item" onClick={goActivity}><span className="nav-ic"><Icon name="bell" /></span>Activity</button>
+          <button className="nav-item" onClick={() => { loadLater(); setModal({ kind: 'later' }); }}>
+            <span className="nav-ic"><Icon name="clock" /></span>Later{waiting > 0 && <span className="badge nav-badge">{waiting}</span>}</button>
           <div className="nav-more-wrap">
             <button className="nav-item" onClick={() => setShowMore(s => !s)}><span className="nav-ic"><Icon name="more" /></span>More</button>
             {showMore && (
@@ -1162,11 +1304,15 @@ export default function App() {
                 <button onClick={() => { setShowMore(false); window.open(DRIVE_BASE, '_blank', 'noopener'); }}>Open SynergyDrive</button>
                 <button onClick={() => { setShowMore(false); window.open(MEET_BASE, '_blank', 'noopener'); }}>Open SynergyMeet</button>
                 <button onClick={() => { setShowMore(false); setShowNewDm(true); }}>New direct message</button>
+                <button onClick={() => { setShowMore(false); setModal({ kind: 'status' }); }}>Your status and notifications</button>
+                <button onClick={() => { setShowMore(false); setModal({ kind: 'teams' }); }}>Teams to mention</button>
+                <button onClick={() => { setShowMore(false); setModal({ kind: 'emoji' }); }}>Custom emoji</button>
+                <button onClick={() => { setShowMore(false); setModal({ kind: 'archived' }); }}>Archived channels</button>
               </div>
             )}
           </div>
           <div className="nav-spacer" />
-          <button className="nav-me" title={me.name}><Avatar user={me} size={30} radius={9} /><span className={`nav-me-dot ${online.has(Number(me.id)) ? 'on' : ''}`} /></button>
+          <button className="nav-me" aria-label="Your status and notifications" title={`${me.name}${me.status_text ? `: ${me.status_text}` : ''}${isQuiet(me) ? ' (do not disturb)' : ''}`} onClick={() => setModal({ kind: 'status' })}><Avatar user={me} size={30} radius={9} /><span className={`nav-me-dot ${online.has(Number(me.id)) ? 'on' : ''}`} /></button>
         </nav>
 
         {/* channel sidebar */}
@@ -1192,20 +1338,18 @@ export default function App() {
           </div>
 
           <div className="side-scroll">
+            {starred.length > 0 && (
+              <div className="side-section">
+                <div className="side-head"><span>Starred</span></div>
+                {starred.map(sideItem)}
+              </div>
+            )}
             <div className="side-section">
               <div className="side-head">
                 <span>Channels</span>
                 <button className="side-add" title="Add channels" onClick={() => setShowNewChannel(true)}><Icon name="plus" size={15} /></button>
               </div>
-              {shownChannels.map(c => (
-                <button key={c.id}
-                  className={`side-item ${Number(c.id) === activeId ? 'active' : ''} ${c.unread ? 'unread' : ''}`}
-                  onClick={() => setActiveId(Number(c.id))}>
-                  <span className="side-ic">{c.kind === 'private' ? <Icon name="lock" size={15} /> : <span className="hashmark">#</span>}</span>
-                  <span className="side-label">{c.name}</span>
-                  {c.unread > 0 && <span className={`badge ${c.has_mention ? 'mention-badge' : ''}`}>{c.unread}</span>}
-                </button>
-              ))}
+              {shownChannels.map(sideItem)}
               {(f ? browsable.filter(c => c.name.toLowerCase().includes(f)) : browsable).map(c => (
                 <button key={c.id} className="side-item browse" onClick={async () => {
                   try { await api.joinChannel(c.id); await loadMe(); setActiveId(Number(c.id)); } catch (e) { flashError(e); }
@@ -1225,16 +1369,19 @@ export default function App() {
               <div className="side-head"><span>Direct messages</span>
                 <button className="side-add" title="New direct message" onClick={() => setShowNewDm(true)}><Icon name="plus" size={15} /></button>
               </div>
+              {channels.filter(c => isGroup(c) && !c.starred && matches(c)).map(sideItem)}
               {shownDmUsers.map(u => {
-                const dm = channels.find(c => c.kind === 'dm' && (c.member_ids || []).map(Number).includes(Number(u.id)));
+                const dm = dmWith(u);
+                const off = dm?.notify === 'off';
                 return (
                   <button key={u.id}
-                    className={`side-item dm ${dm && Number(dm.id) === activeId ? 'active' : ''} ${dm?.unread ? 'unread' : ''}`}
+                    className={`side-item dm ${dm && Number(dm.id) === activeId ? 'active' : ''} ${dm?.unread && !off ? 'unread' : ''} ${off ? 'off' : ''}`}
                     onClick={() => u.is_app ? openPlanner() : openDm(Number(u.id))}>
                     <span className="side-ic"><Avatar user={u} size={20} radius={5} />{!u.is_app && <span className={`presence ${online.has(Number(u.id)) ? 'on' : ''}`} />}</span>
                     <span className="side-label">{u.name}{Number(u.id) === Number(me.id) ? ' (you)' : ''}</span>
+                    <StatusMark user={u} />
                     {u.is_app && <span className="msg-app">App</span>}
-                    {dm?.unread > 0 && <span className="badge">{dm.unread}</span>}
+                    {dm?.unread > 0 && !off && <span className="badge">{dm.unread}</span>}
                   </button>
                 );
               })}
@@ -1264,6 +1411,9 @@ export default function App() {
               onInvite={async uid => { try { await api.invite(active.id, uid); } catch (e) { flashError(e); } }}
               onGone={() => { loadMe().catch(() => {}); }}
               flashError={flashError}
+              tools={tools}
+              say={say}
+              onReveal={reveal}
             />
           ) : <div className="empty">Select a channel to get started</div>}
         </main>
@@ -1280,6 +1430,8 @@ export default function App() {
             onClose={() => setThread(null)}
             onCreateCard={draft => setCardDraft({ ...draft, channel: channels.find(c => Number(c.id) === thread.channelId) })}
             flashError={flashError}
+            tools={tools}
+            say={say}
           />
         )}
       </div>
@@ -1288,9 +1440,8 @@ export default function App() {
 
       {showNewDm && (
         <NewDmModal
-          people={directory && directory.length ? directory : users}
+          people={users}
           existingDmUserIds={dmChannelUserIds}
-          memberIds={new Set(users.map(u => Number(u.id)))}
           me={me}
           onClose={() => setShowNewDm(false)}
           onPick={pickDm}
@@ -1333,7 +1484,23 @@ export default function App() {
         />
       )}
 
-      {error && <div className="toast">{error}</div>}
+      {modal?.kind === 'later' && <LaterModal later={later} onClose={() => setModal(null)} onReveal={reveal} onRemind={() => setModal({ kind: 'remind' })} onChanged={loadLater} />}
+      {modal?.kind === 'status' && <StatusModal me={me} onClose={() => setModal(null)} onSaved={setMe} />}
+      {modal?.kind === 'teams' && <TeamsModal groups={groups} people={users} me={me} workspaceId={activeWs} onClose={() => setModal(null)} onChanged={() => loadMe()} />}
+      {modal?.kind === 'emoji' && <EmojiModal emoji={emoji} me={me} workspaceId={activeWs} onClose={() => setModal(null)} onChanged={() => loadMe()} />}
+      {modal?.kind === 'archived' && <ArchivedModal channels={archived} onClose={() => setModal(null)} onOpen={id => { setModal(null); pickChannel(id); }} />}
+      {modal?.kind === 'remind' && (
+        <WhenModal title="Remind me" action="Set reminder" short needsNote={!modal.message}
+          about={modal.message && `${usersById[modal.message.user_id]?.name || ''}: ${plainText(modal.message.body).slice(0, 140)}`}
+          onClose={() => setModal(null)}
+          onPick={async (at, note) => {
+            await api.remind({ at, note, messageId: modal.message ? Number(modal.message.id) : undefined });
+            setModal(null); say(`I’ll remind you ${fmtWhen(at)}`);
+          }} />
+      )}
+
+      {said && <div className="toast ok" role="status">{said}</div>}
+      {error && <div className="toast" role="alert">{error}</div>}
     </div>
   );
 }
@@ -1400,7 +1567,7 @@ function DlpDialog({ prompt, onDone }) {
 }
 
 // ---------- channel view ----------
-function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError }) {
+function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal }) {
   const invitable = (directory && directory.length ? directory : users);
   const listRef = useRef(null);
   const fileRef = useRef(null);
@@ -1418,6 +1585,16 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
   const chId = Number(channel.id);
   const isDm = channel.kind === 'dm';
   const isOwner = !isDm && Number(channel.created_by) === Number(me.id);
+  const isGroup = isDm && (channel.member_ids || []).length > 2;
+  const isArchived = !!channel.archived_at;
+  const mine = b => api.channelMine(chId, b).catch(flashError);
+  const myTools = { ...tools, archived: isArchived };
+
+  async function setArchived(on) {
+    setShowMenu(false);
+    if (on && !confirm(`Archive #${label}? Everyone can still read it, and you can bring it back.`)) return;
+    try { await api.archive(chId, on); onGone(); } catch (e) { flashError(e); }
+  }
 
   useEffect(() => {
     if (tab !== 'files') return;
@@ -1438,7 +1615,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
     if (!confirm(`Delete #${label} and all of its messages for everyone? This can't be undone.`)) return;
     try { await api.deleteChannel(chId); onGone(); } catch (e) { flashError(e); }
   }
-  const dmUser = isDm ? [...users, ...mentionable.filter(u => u.is_app)].find(u => (channel.member_ids || []).map(Number).includes(Number(u.id)) && Number(u.id) !== Number(me.id)) : null;
+  const dmUser = isDm && !isGroup ? [...users, ...mentionable.filter(u => u.is_app)].find(u => (channel.member_ids || []).map(Number).includes(Number(u.id)) && Number(u.id) !== Number(me.id)) : null;
 
   // Start a SynergyMeet video huddle for this channel and drop a join link in.
   async function startCall() {
@@ -1502,7 +1679,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
         <div className="chan-heading">
           <button className="chan-name" aria-haspopup="menu" aria-expanded={showMenu} onClick={() => setShowMenu(s => !s)}>
             {isDm
-              ? <>{!dmUser?.is_app && <span className={`presence lg ${dmUser && online.has(Number(dmUser.id)) ? 'on' : ''}`} />}{label}</>
+              ? <>{!dmUser?.is_app && !isGroup && <span className={`presence lg ${dmUser && online.has(Number(dmUser.id)) ? 'on' : ''}`} />}{label}</>
               : <><span className="chan-ic">{channel.kind === 'private' ? <Icon name="lock" size={15} /> : '#'}</span>{label}</>}
             <Icon name="caret" size={15} className="chan-caret" />
           </button>
@@ -1510,16 +1687,29 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
             <div className="invite-pop chan-menu" role="menu" aria-label={`${label} options`}>
               <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setTab('files'); }}>
                 <Icon name="files" size={15} /> Files in this {isDm ? 'conversation' : 'channel'}</button>
-              {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowApps(true); }}>
+              {!isArchived && <>
+                <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); mine({ starred: !channel.starred }); }}>
+                  <Icon name="star" size={15} /> {channel.starred ? 'Remove star' : 'Star'}</button>
+                <label className="invite-row"><Icon name="bell" size={15} /> Notify me
+                  <select value={channel.notify || 'mentions'} onChange={e => mine({ notify: e.target.value })}>
+                    <option value="all">About every message</option>
+                    <option value="mentions">{isDm ? 'As usual' : 'Only when I’m mentioned'}</option>
+                    <option value="off">Never (mute)</option>
+                  </select>
+                </label>
+              </>}
+              {!isDm && !isArchived && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowApps(true); }}>
                 <Icon name="plus" size={15} /> Add an app</button>}
-              {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowPlanner(true); }}>
+              {!isDm && !isArchived && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowPlanner(true); }}>
                 <Icon name="planner" size={15} /> Planner boards</button>}
-              {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowHooks(true); }}>
+              {!isDm && !isArchived && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowHooks(true); }}>
                 <Icon name="hook" size={15} /> Agents and webhooks</button>}
               {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={leave}>Leave channel</button>}
+              {isOwner && !channel.from_team && channel.name !== 'general' && <button type="button" role="menuitem" className="invite-row" onClick={() => setArchived(!isArchived)}>{isArchived ? 'Unarchive channel' : 'Archive channel'}</button>}
               {isOwner && <button type="button" role="menuitem" className="invite-row danger" onClick={remove}>Delete channel</button>}
             </div>
           )}
+          <StatusMark user={dmUser} full />
           {channel.topic && <div className="chan-topic">{channel.topic}</div>}
         </div>
         <div className="chan-tools">
@@ -1540,7 +1730,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
               Synapse
             </a>
           )}
-          {!isDm && (
+          {(!isDm || isGroup) && (
             <div className="invite-wrap">
               <button className="members-pill" title="Members" aria-expanded={showMembers}
                 onClick={() => { setShowMembers(s => !s); setShowInvite(false); }}>
@@ -1549,7 +1739,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
               </button>
               {showMembers && (
                 <div className="invite-pop">
-                  <div className="invite-title">Members of #{label}</div>
+                  <div className="invite-title">{isGroup ? 'In this conversation' : `Members of #${label}`}</div>
                   {(channel.member_ids || []).map(id => usersById[id]).filter(Boolean).map(u => (
                     <div key={u.id} className="member-row">
                       <Avatar user={u} size={22} radius={5} /> {u.name}
@@ -1563,9 +1753,9 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
             <a className="tool-btn" title={`Call ${label}`} aria-label={`Call ${label}`}
               href={`${PHONE_BASE}/?call=${encodeURIComponent(dmUser.email)}`} target="_blank" rel="noopener"><Icon name="phone" /></a>
           )}
-          <button className="tool-btn call-btn" title="Start a video huddle" onClick={startCall}><Icon name="headphones" /></button>
-          <button className="tool-btn" title="Whiteboard for this conversation" aria-label="Whiteboard" onClick={openWhiteboard}><Icon name="board" /></button>
-          {!isDm && (
+          {!isArchived && <button className="tool-btn call-btn" title="Start a video huddle" onClick={startCall}><Icon name="headphones" /></button>}
+          {!isArchived && <button className="tool-btn" title="Whiteboard for this conversation" aria-label="Whiteboard" onClick={openWhiteboard}><Icon name="board" /></button>}
+          {!isDm && !isArchived && (
             <div className="invite-wrap">
               <button ref={inviteBtnRef} className="tool-btn" title="Add people" aria-label="Add people"
                 aria-expanded={showInvite} onClick={() => { setShowInvite(s => !s); setShowMembers(false); }}><Icon name="at" /></button>
@@ -1590,8 +1780,15 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
       <div className="tabs">
         <button className={`tab ${tab === 'messages' ? 'active' : ''}`} onClick={() => setTab('messages')}><Icon name="dm" size={15} /> Messages</button>
         <button className={`tab ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}><Icon name="files" size={15} /> Files</button>
+        <button className={`tab ${tab === 'pins' ? 'active' : ''}`} onClick={() => setTab('pins')}><Icon name="pin" size={15} /> Pins</button>
       </div>
 
+      {tab === 'pins' && (
+        <div className="msg-list files-list">
+          <PinsList channelId={chId} stamp={messages.filter(m => m.pinned).length} usersById={usersById} archived={isArchived} flashError={flashError}
+            onReveal={m => { setTab('messages'); onReveal(m); }} />
+        </div>
+      )}
       {tab === 'files' && (
         <div className="msg-list files-list">
           {files === null ? <div className="chan-intro"><p>Loading files…</p></div>
@@ -1607,25 +1804,25 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
         </div>
       )}
 
-      <div className="msg-list" ref={listRef} style={tab === 'files' ? { display: 'none' } : undefined}>
+      <div className="msg-list" ref={listRef} style={tab !== 'messages' ? { display: 'none' } : undefined}>
         {messages.length >= 50 && <button className="load-older" onClick={loadOlder}>Load older messages</button>}
         {messages.length === 0 && (
           <div className="chan-intro">
-            <div className="intro-glyph">{isDm ? <Avatar user={dmUser} size={64} /> : <span className="intro-hash">#</span>}</div>
+            <div className="intro-glyph">{isGroup ? null : isDm ? <Avatar user={dmUser} size={64} /> : <span className="intro-hash">#</span>}</div>
             <h2>{isDm ? label : `#${label}`}</h2>
             <p>{isDm
               ? `This is the very beginning of your direct message history with ${label}.`
               : `This is the start of the #${label} channel. ${channel.topic || 'Share announcements and updates here.'}`}</p>
           </div>
         )}
-        <MessageList messages={messages} me={me} users={mentionable} usersById={usersById} onOpenThread={onOpenThread} onCreateCard={onCreateCard} flashError={flashError} />
+        <MessageList messages={messages} me={me} users={mentionable} usersById={usersById} onOpenThread={onOpenThread} onCreateCard={onCreateCard} flashError={flashError} tools={myTools} />
       </div>
       {showApps && <AppsModal channel={channel} label={label} onClose={() => setShowApps(false)}
         onPlanner={() => { setShowApps(false); setShowPlanner(true); }} onHooks={() => { setShowApps(false); setShowHooks(true); }} />}
       {showHooks && <HooksModal channel={channel} label={label} onClose={() => setShowHooks(false)} />}
       {showPlanner && <PlannerBoardsModal channel={channel} label={label} onClose={() => setShowPlanner(false)} />}
 
-      <div className="composer-wrap">
+      {isArchived ? <div className="composer-wrap archived-note">This channel is archived. You can read it, but nobody can post.</div> : <div className="composer-wrap">
         <input
           ref={fileRef}
           type="file"
@@ -1641,6 +1838,9 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
           onTyping={onTyping}
           onAttach={() => fileRef.current?.click()}
           onStartCall={startCall}
+          onVoice={doUpload}
+          flashError={flashError}
+          onSchedule={scheduler(chId, null, say)}
           onSend={async body => {
             const task = /^\/task(?:\s+([\s\S]*))?$/.exec(body);
             if (task) { onCreateCard({ title: (task[1] || '').replace(/\s+/g, ' ').trim() }); return true; }
@@ -1648,13 +1848,20 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
             try { return !!await sendGuarded(o => api.send(chId, text, undefined, o)); } catch (e) { flashError(e); return false; }
           }}
         />
-      </div>
+      </div>}
     </>
   );
 }
 
+const scheduler = (channelId, parentId, say) => async (body, at) => {
+  const text = body.replace(/^\/planner(?=\s|$)/i, '@Planner');
+  if (!await sendGuarded(o => api.schedule(channelId, text, at, parentId || undefined, o))) throw new Error('It wasn’t scheduled.');
+  say(`It will be sent ${fmtWhen(at)}. See Later to change that.`);
+};
+
 // ---------- messages ----------
-function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCard, flashError, inThread = false }) {
+function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCard, flashError, tools, inThread = false }) {
+  const [menu, setMenu] = useState(null);
   const cardsOn = m => !m.deleted_at && (!usersById[m.user_id]?.is_app || m.planner?.created || m.planner?.reply) ? plannerCardsIn(m.body) : [];
   const lastWith = new Map(messages.flatMap(m => cardsOn(m).map(id => [id, m.id])));
   const [editing, setEditing] = useState(null);
@@ -1679,12 +1886,14 @@ function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCar
     return (
       <React.Fragment key={m.id}>
         {showDay && <div className="day-divider"><span>{day}</span></div>}
-        <div id={`msg-${m.id}`} className={`msg ${grouped ? 'grouped' : ''}`}>
+        <div id={`msg-${m.id}`} className={`msg ${grouped ? 'grouped' : ''} ${menu === m.id ? 'menu-open' : ''}`}>
           {!grouped ? <Avatar user={u} /> : <div className="avatar-spacer">{fmtTime(m.created_at)}</div>}
           <div className="msg-body">
+            {m.pinned && <div className="msg-pinned"><Icon name="pin" size={12} /> Pinned</div>}
             {!grouped && (
               <div className="msg-meta">
                 <span className="msg-author">{u?.name || '?'}</span>
+                <StatusMark user={u} />
                 {u?.is_app && <span className="msg-app">App</span>}
                 <span className="msg-time">{fmtTime(m.created_at)}</span>
                 {m.edited_at && <span className="msg-edited">(edited)</span>}
@@ -1703,7 +1912,7 @@ function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCar
                 }}
               />
             ) : (
-              <div className="msg-text" dangerouslySetInnerHTML={{ __html: renderBody(m.body, users) }} />
+              <div className="msg-text" dangerouslySetInnerHTML={{ __html: withPictures(renderBody(m.body, users)) }} />
             )}
             {editing !== m.id && fileIn(m.body) && <FileEmbed channelId={m.channel_id} file={fileIn(m.body)} />}
             {editing !== m.id && loopComponentsIn(m.body).map(id => <LoopEmbed key={id} id={id} />)}
@@ -1711,13 +1920,13 @@ function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCar
             {editing !== m.id && !m.deleted_at && m.app_item && m.app_item.app in APP_CARDS && <AppItemCard key={m.app_item.key} message={m} />}
             <div className="rx-row">
               {Object.entries(rx).map(([emoji, info]) => (
-                <button key={emoji} className={`rx ${info.mine ? 'mine' : ''}`}
+                <button key={emoji} className={`rx ${info.mine ? 'mine' : ''}`} disabled={tools.archived}
                   onClick={() => api.react(m.id, emoji).catch(flashError)}>
-                  {emoji} <span className="rx-count">{info.count}</span>
+                  <Emoji value={emoji} /> <span className="rx-count">{info.count}</span>
                 </button>
               ))}
-              {Object.keys(rx).length > 0 && (
-                <button className="rx add-rx" title="Add reaction" onClick={() => api.react(m.id, '👍').catch(flashError)}><Icon name="emoji" size={15} /></button>
+              {Object.keys(rx).length > 0 && !tools.archived && (
+                <button className="rx add-rx msg-more" title="Add reaction" onClick={() => setMenu(x => x === m.id ? null : m.id)}><Icon name="emoji" size={15} /></button>
               )}
             </div>
             {!inThread && m.reply_count > 0 && (
@@ -1728,14 +1937,16 @@ function MessageList({ messages, me, users, usersById, onOpenThread, onCreateCar
             )}
           </div>
           <div className="msg-actions">
-            {EMOJI.slice(0, 3).map(e => (
+            {!tools.archived && EMOJI.slice(0, 3).map(e => (
               <button key={e} title={`React ${e}`} onClick={() => api.react(m.id, e).catch(flashError)}>{e}</button>
             ))}
             {!inThread && <button title="Reply in thread" onClick={() => onOpenThread(m)}><Icon name="dm" size={16} /></button>}
-            {!u?.is_app && <button title="Create a Planner card" aria-label="Create a Planner card" onClick={() => onCreateCard(cardDraftFrom(m))}><Icon name="planner" size={16} /></button>}
-            {mine && <button title="Edit message" onClick={() => setEditing(m.id)}>✏️</button>}
-            {mine && <button title="Delete message" onClick={() => { if (confirm('Delete this message?')) api.remove(m.id).then(r => { if (r.notice) flashError(r.notice); }, flashError); }}>🗑️</button>}
+            {!u?.is_app && !tools.archived && <button title="Create a Planner card" aria-label="Create a Planner card" onClick={() => onCreateCard(cardDraftFrom(m))}><Icon name="planner" size={16} /></button>}
+            {mine && !tools.archived && <button title="Edit message" onClick={() => setEditing(m.id)}>✏️</button>}
+            {mine && !tools.archived && <button title="Delete message" onClick={() => { if (confirm('Delete this message?')) api.remove(m.id).then(r => { if (r.notice) flashError(r.notice); }, flashError); }}>🗑️</button>}
+            <button className="msg-more" title="More" aria-label="More options" aria-haspopup="menu" aria-expanded={menu === m.id} onClick={() => setMenu(x => x === m.id ? null : m.id)}><Icon name="more" size={16} /></button>
           </div>
+          {menu === m.id && <MessageMenu message={m} tools={tools} onReact={e => api.react(m.id, e).catch(flashError)} onClose={() => setMenu(null)} />}
         </div>
       </React.Fragment>
     );
@@ -1766,9 +1977,10 @@ function EditBox({ initial, onSave, onCancel }) {
 }
 
 // ---------- thread panel ----------
-function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById, onClose, onCreateCard, flashError }) {
+function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById, onClose, onCreateCard, flashError, tools, say }) {
   const all = [thread.root, ...thread.replies];
   const isDm = channel?.kind === 'dm';
+  const isArchived = !!channel?.archived_at;
   return (
     <aside className="thread-panel">
       <header className="thread-header">
@@ -1779,14 +1991,16 @@ function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById
         <button className="tool-btn" onClick={onClose} title="Close"><Icon name="plus" size={18} className="x-icon" /></button>
       </header>
       <div className="msg-list thread-list">
-        <MessageList messages={all} me={me} users={mentionable} usersById={usersById} onOpenThread={() => {}} onCreateCard={onCreateCard} flashError={flashError} inThread />
+        <MessageList messages={all} me={me} users={mentionable} usersById={usersById} onOpenThread={() => {}} onCreateCard={onCreateCard} flashError={flashError} tools={{ ...tools, archived: isArchived }} inThread />
       </div>
-      <div className="composer-wrap">
+      {!isArchived && <div className="composer-wrap">
         {thread.root.planner && !isDm && <div className="planner-hint">Replies are also added to {thread.root.planner.key || 'the card'} in Planner.</div>}
         <Composer
           placeholder="Reply…"
           users={mentionable}
           onTyping={() => {}}
+          flashError={flashError}
+          onSchedule={scheduler(thread.channelId, thread.rootId, say)}
           onSend={async body => {
             try {
               const text = body.replace(/^\/planner(?=\s|$)/i, '@Planner');
@@ -1796,13 +2010,15 @@ function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById
             } catch (e) { flashError(e); return false; }
           }}
         />
-      </div>
+      </div>}
     </aside>
   );
 }
 
 // ---------- composer ----------
-function Composer({ placeholder, users, onSend, onTyping, onAttach, onStartCall }) {
+function Composer({ placeholder, users, onSend, onTyping, onAttach, onStartCall, onVoice, onSchedule, flashError }) {
+  const [timing, setTiming] = useState(false);
+  const voice = useRecorder(file => onVoice?.(file), flashError);
   const [val, setVal] = useState('');
   const [mentionQ, setMentionQ] = useState(null);
   const [showEmoji, setShowEmoji] = useState(false);
@@ -1815,7 +2031,7 @@ function Composer({ placeholder, users, onSend, onTyping, onAttach, onStartCall 
   function handleChange(e) {
     const v = e.target.value;
     setVal(v);
-    const m = /(^|\s)@(\w*)$/.exec(v.slice(0, e.target.selectionStart));
+    const m = /(^|\s)@([\w-]*)$/.exec(v.slice(0, e.target.selectionStart));
     setMentionQ(m ? m[2] : null);
     const now = Date.now();
     if (now - lastTyping.current > 2000) { lastTyping.current = now; onTyping(); }
@@ -1824,7 +2040,7 @@ function Composer({ placeholder, users, onSend, onTyping, onAttach, onStartCall 
   function insertMention(name) {
     const el = taRef.current;
     const pos = el.selectionStart;
-    const before = val.slice(0, pos).replace(/@\w*$/, '@' + name + ' ');
+    const before = val.slice(0, pos).replace(/@[\w-]*$/, '@' + name + ' ');
     setVal(before + val.slice(pos));
     setMentionQ(null);
     el.focus();
@@ -1900,6 +2116,7 @@ function Composer({ placeholder, users, onSend, onTyping, onAttach, onStartCall 
           {['😀', '😂', '😊', '😍', '🤔', '👍', '👏', '🙌', '🔥', '🎉', '❤️', '✅', '👀', '💯', '🚀', '😅', '🙏', '😎', '🥳', '💪'].map(em => (
             <button key={em} onMouseDown={e => { e.preventDefault(); insertEmoji(em); }}>{em}</button>
           ))}
+          {pictureNames().map(n => <button key={n} title={`:${n}:`} onMouseDown={e => { e.preventDefault(); insertEmoji(`:${n}:`); }}><Emoji value={`:${n}:`} /></button>)}
         </div>
       )}
       <div className="composer-box">
@@ -1928,17 +2145,25 @@ function Composer({ placeholder, users, onSend, onTyping, onAttach, onStartCall 
         />
         <div className="composer-actions">
           <div className="ca-left">
-            <button className="ca-btn" title="Attach a file (saved to Drive)" onClick={() => onAttach?.()}><Icon name="plus" size={18} /></button>
+            {onAttach && <button className="ca-btn" title="Attach a file (saved to Drive)" onClick={onAttach}><Icon name="plus" size={18} /></button>}
             <button className="ca-btn" title="Emoji" onMouseDown={e => { e.preventDefault(); setShowEmoji(s => !s); }}><Icon name="emoji" size={18} /></button>
             <button className="ca-btn" title="Mention someone" onMouseDown={e => { e.preventDefault(); setVal(v => v + '@'); taRef.current?.focus(); }}><Icon name="at" size={18} /></button>
-            <button className="ca-btn call" title="Start a video huddle" onClick={() => onStartCall?.()}><Icon name="video" size={18} /></button>
-            <button className="ca-btn" title="Record audio clip"><Icon name="mic" size={18} /></button>
+            {onStartCall && <button className="ca-btn call" title="Start a video huddle" onClick={onStartCall}><Icon name="video" size={18} /></button>}
+            {onVoice && !voice.on && <button className="ca-btn" title="Record a voice clip" aria-label="Record a voice clip" onClick={voice.start}><Icon name="mic" size={18} /></button>}
+            {voice.on && <span className="voice-on" role="status"><span className="voice-dot" />{voice.time}
+              <button type="button" className="planner-go" onClick={() => voice.stop(true)}>Send clip</button>
+              <button type="button" className="planner-go" onClick={() => voice.stop(false)}>Cancel</button></span>}
           </div>
+          <div className="ca-right">
+          <button className="ca-btn" disabled={!val.trim()} title="Send later" aria-label="Send later" onClick={() => setTiming(true)}><Icon name="clock" size={17} /></button>
           <button className={`ca-send ${val.trim() ? 'ready' : ''}`} onClick={submit} disabled={!val.trim()} title="Send">
             <Icon name="send" size={16} />
           </button>
+          </div>
         </div>
       </div>
+      {timing && <WhenModal title="Send later" action="Schedule" about={plainText(val).slice(0, 140)} onClose={() => setTiming(false)}
+        onPick={async at => { await onSchedule(val.trim(), at); setVal(''); setTiming(false); }} />}
     </div>
   );
 }
@@ -1969,8 +2194,10 @@ function NewWorkspaceModal({ onClose, onCreate }) {
 }
 
 // ---------- new channel modal ----------
-function NewDmModal({ people, existingDmUserIds, memberIds, me, onClose, onPick }) {
+function NewDmModal({ people, existingDmUserIds, me, onClose, onPick }) {
   const [q, setQ] = useState('');
+  const [chosen, setChosen] = useState([]);
+  const toggle = id => setChosen(l => l.includes(id) ? l.filter(x => x !== id) : l.length < 8 ? [...l, id] : l);
   const query = q.trim().toLowerCase();
   const list = people
     .filter(u => Number(u.id) !== Number(me.id))
@@ -1980,7 +2207,7 @@ function NewDmModal({ people, existingDmUserIds, memberIds, me, onClose, onPick 
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <h3>New message</h3>
-        <p className="modal-sub">Start a direct message with anyone in your organization. People who aren’t in this workspace yet are added when you message them.</p>
+        <p className="modal-sub">Choose one person, or up to 8 for a group message. To reach someone who isn’t listed, add them to a channel in this workspace first.</p>
         <label>To
           <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Search people by name or email" />
         </label>
@@ -1988,21 +2215,20 @@ function NewDmModal({ people, existingDmUserIds, memberIds, me, onClose, onPick 
           {list.length === 0 && <div className="dm-picker-empty">No people match “{q}”.</div>}
           {list.map(u => {
             const has = existingDmUserIds.has(Number(u.id));
-            const member = memberIds.has(Number(u.id));
-            const tag = has ? 'Open' : member ? 'Message' : 'Add & message';
+            const on = chosen.includes(Number(u.id));
             return (
-              <button key={u.id} className="dm-picker-item" onClick={() => onPick(Number(u.id))}>
+              <button key={u.id} type="button" aria-pressed={on} className={`dm-picker-item ${on ? 'chosen' : ''}`} onClick={() => toggle(Number(u.id))} onDoubleClick={() => onPick(Number(u.id))}>
                 <Avatar user={u} size={30} radius={7} />
                 <span className="dm-picker-who">
                   <span className="dm-picker-name">{u.name}</span>
                   <span className="dm-picker-email">{u.email}</span>
                 </span>
-              <span className={`dm-picker-tag ${has ? 'open' : member ? '' : 'add'}`}>{tag}</span>
+              {(on || has) && <span className={`dm-picker-tag ${on ? 'on' : 'open'}`}>{on ? 'Chosen' : 'Open'}</span>}
               </button>
             );
           })}
         </div>
-        <div className="modal-actions"><button onClick={onClose}>Cancel</button></div>
+        <div className="modal-actions"><button onClick={onClose}>Cancel</button><button className="primary" disabled={!chosen.length} onClick={() => onPick(chosen.length === 1 ? chosen[0] : chosen)}>{chosen.length > 1 ? 'Start group message' : 'Message'}</button></div>
       </div>
     </div>
   );
