@@ -3,10 +3,12 @@ const APPS = {
   meet: { port: 3420, title: 'Meet', icon: 'video' },
   drive: { port: 3180, title: 'Files', icon: 'files' },
   office: { port: 3070, title: 'Document', icon: 'files' },
+  social: { port: 3960, title: 'Social', icon: 'share' },
   loop: { port: 3770, title: 'Canvas', icon: 'canvas' },
 };
 const OFFICE_FILE = /\.(docx|xlsx|xlsm|pptx)$/i;
 const UUID = /^[0-9a-f-]{36}$/i;
+const SOCIAL_PUBLIC = /^\/(go|p|m)\//;
 const CANVAS = /^\/canvas\/[0-9a-f-]{36}$/i;
 
 export function suiteBase(id, loc = location) {
@@ -19,7 +21,7 @@ export function placeOf(href, name = '', loc = location) {
   try { url = new URL(href); } catch { return null; }
   if (url.username || url.password) return null;
   const app = Object.keys(APPS).find(id => suiteBase(id, loc) === url.origin);
-  if (!app || (app === 'loop' && !CANVAS.test(url.pathname))) return null;
+  if (!app || (app === 'loop' && !CANVAS.test(url.pathname)) || (app === 'social' && SOCIAL_PUBLIC.test(url.pathname))) return null;
   const label = name.trim();
   const file = app === 'drive' ? url.searchParams.get('preview') || '' : '';
   if (UUID.test(file) && OFFICE_FILE.test(label)) {
@@ -27,7 +29,7 @@ export function placeOf(href, name = '', loc = location) {
     return { key: open, app: 'office', call: false, title: label, icon: APPS.office.icon, url: open };
   }
   const call = app === 'meet' && url.pathname.startsWith('/room/');
-  const key = app === 'drive' || app === 'meet' ? app : app === 'loop' ? url.origin + url.pathname : url.href;
+  const key = app === 'drive' || app === 'meet' || app === 'social' ? app : app === 'loop' ? url.origin + url.pathname : url.href;
   const title = call ? 'Huddle' : UUID.test(file) && label ? label : APPS[app].title;
   return { key, app, call, title, icon: call ? 'headphones' : APPS[app].icon, url: url.href };
 }

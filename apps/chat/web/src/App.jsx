@@ -128,6 +128,7 @@ const ICON = {
   quote: 'M7 7H4v6h3l-1 4M17 7h-3v6h3l-1 4',
   emoji: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 10h.01M15 10h.01M8 14a4 4 0 0 0 8 0',
   send: 'M4 12l16-8-6 16-2-6-8-2z',
+  share: 'M8 11l8-4M8 13l8 4M6 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM18 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM18 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
   board: 'M3 4h18v12H3zM8 20l4-4 4 4M7 12c2-3 3-3 5-1s3 1 5-2',
   canvas: 'M5 3h14v18H5zM8 8h8M8 12h8M8 16h5',
   planner: 'M4 4h16v16H4zM8 8v8M12 8v5M16 8v3',
@@ -1459,6 +1460,7 @@ export default function App() {
             <button className="nav-item" onClick={() => setShowMore(s => !s)}><span className="nav-ic"><Icon name="more" /></span>More</button>
             {showMore && (
               <div className="nav-more-menu" onMouseLeave={() => setShowMore(false)}>
+                <button onClick={() => { setShowMore(false); inApp.open(`${suiteBase('social')}/`, 'Social'); }}>Post to social media</button>
                 <button onClick={() => { setShowMore(false); setShowNewChannel(true); }}>Create a channel</button>
                 <button onClick={() => { setShowMore(false); setShowNewWorkspace(true); }}>Create a workspace</button>
                 <button onClick={() => { setShowMore(false); inApp.open(DRIVE_BASE); }}>Open SynergyDrive</button>

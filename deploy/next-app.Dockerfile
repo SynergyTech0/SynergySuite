@@ -1,4 +1,4 @@
-# Builds a Next.js suite app (admin, base, builder, bookings, commerce, contacts, crm, desk, drive, engage, hr, insights, loop, mail, meet, office, ops, phone, groups, planner, projects, contracts, hire, status, analytics, livechat, field, search, todo, trust, whiteboard, vault, sms, shifts)
+# Builds a Next.js suite app (admin, base, builder, bookings, commerce, contacts, crm, desk, drive, engage, hr, insights, loop, mail, meet, office, ops, phone, groups, planner, projects, contracts, hire, social, status, analytics, livechat, field, search, todo, trust, whiteboard, vault, sms, shifts)
 # or add-on (campaigns, law; pass APP_DIR=addons/<name>). Run from the repository root:
 #   docker build -f deploy/next-app.Dockerfile --build-arg APP=office -t synergy/office .
 ARG APP
@@ -49,6 +49,7 @@ COPY apps/projects/package.json apps/projects/
 COPY apps/field/package.json apps/field/
 COPY apps/contracts/package.json apps/contracts/
 COPY apps/status/package.json apps/status/
+COPY apps/social/package.json apps/social/
 COPY apps/analytics/package.json apps/analytics/
 COPY apps/livechat/package.json apps/livechat/
 COPY apps/learn/package.json apps/learn/
