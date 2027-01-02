@@ -80,8 +80,9 @@ fun ChatRoot(model: AppModel) {
                 val wide = maxWidth >= 680.dp
                 val page = model.panel
                 val card = model.card
-                BackHandler(card != null || page != null || model.searching || model.thread != null || (!wide && model.channel != null) || model.shared != null || model.tab != Tab.HOME) {
+                BackHandler(card != null || page != null || model.searching || model.browsingLater || model.thread != null || (!wide && model.channel != null) || model.shared != null || model.tab != Tab.HOME) {
                     when {
+                        model.browsingLater -> model.browsingLater = false
                         card != null -> model.card = null
                         page != null -> model.panel = if (page == Panel.DETAILS) null else if (page == Panel.BOARDS || page == Panel.HOOKS) Panel.APPS else Panel.DETAILS
                         model.searching -> model.searching = false
@@ -92,6 +93,7 @@ fun ChatRoot(model: AppModel) {
                     }
                 }
                 when {
+                    model.browsingLater -> LaterScreen(model)
                     model.searching -> SearchScreen(model)
                     wide -> Row {
                         Box(Modifier.width(320.dp)) { ChannelsScreen(model, model.channel?.id) }

@@ -9,14 +9,14 @@ sealed interface Block {
     data class Code(val text: String) : Block
 }
 
-data class Part(val text: String, val bold: Boolean = false, val italic: Boolean = false, val strike: Boolean = false, val code: Boolean = false, val mention: Boolean = false, val link: String? = null)
+data class Part(val text: String, val bold: Boolean = false, val italic: Boolean = false, val strike: Boolean = false, val code: Boolean = false, val mention: Boolean = false, val link: String? = null, val emoji: String? = null)
 
 private val FILE = Regex("^📎 \\[([^\\]]*)]\\((\\S+?)\\)(?: · ([^\\n]*))?\\n?([\\s\\S]*)$")
 private val ID = Regex("[0-9a-f-]{36}", RegexOption.IGNORE_CASE)
 private val KINDS = listOf(
     "image" to setOf("png", "jpg", "jpeg", "gif", "webp", "avif", "bmp"),
     "video" to setOf("mp4", "m4v", "webm", "ogv"),
-    "audio" to setOf("mp3", "wav", "ogg", "oga", "m4a", "flac"),
+    "audio" to setOf("mp3", "wav", "ogg", "oga", "m4a", "flac", "weba"),
 )
 
 fun fileIn(body: String, drive: String): SharedFile? {
@@ -64,9 +64,9 @@ private val BULLET = Regex("^\\s*[-*]\\s+(.*)$")
 private val NUMBER = Regex("^\\s*(\\d+)\\.\\s+(.*)$")
 private val QUOTE = Regex("^\\s*>\\s?(.*)$")
 
-fun blocks(body: String, names: List<String>): List<Block> {
+fun blocks(body: String, names: List<String>, emoji: List<String> = emptyList()): List<Block> {
     val out = mutableListOf<Block>()
-    val inline = Inline(names)
+    val inline = Inline(names, emoji)
     fun words(text: String) {
         val plain = mutableListOf<String>()
         fun flush() {
@@ -97,7 +97,7 @@ fun blocks(body: String, names: List<String>): List<Block> {
     return out
 }
 
-private class Inline(names: List<String>) {
+private class Inline(names: List<String>, emoji: List<String>) {
     private val people = (names.filter { it.isNotBlank() }.sortedByDescending { it.length }.map(Regex::escape) + listOf("channel", "here", "everyone", "everybody")).joinToString("|")
     private val token = Regex(
         "`([^`\\n]+)`" +
@@ -106,7 +106,8 @@ private class Inline(names: List<String>) {
             "|(?<![\\p{L}\\p{N}_])_([^_\\n]+)_(?![\\p{L}\\p{N}_])" +
             "|\\[([^\\]]+)]\\((https?://[^\\s)]+)\\)" +
             "|(https?://[^\\s<]+)" +
-            "|(@(?:$people)(?![\\p{L}\\p{N}_]))",
+            "|(@(?:$people)(?![\\p{L}\\p{N}_-]))" +
+            if (emoji.isEmpty()) "" else "|:(${emoji.joinToString("|", transform = Regex::escape)}):",
     )
 
     fun parts(text: String, style: Part = Part("")): List<Part> {
@@ -126,7 +127,8 @@ private class Inline(names: List<String>) {
                     out += style.copy(text = url, link = url)
                     if (url.length < g[7]!!.value.length) out += style.copy(text = g[7]!!.value.drop(url.length))
                 }
-                else -> out += style.copy(text = m.value, mention = true)
+                g[8] != null -> out += style.copy(text = m.value, mention = true)
+                else -> out += style.copy(text = m.value, emoji = g[9]!!.value)
             }
             at = m.range.last + 1
         }

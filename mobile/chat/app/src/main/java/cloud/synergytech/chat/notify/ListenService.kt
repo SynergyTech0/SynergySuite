@@ -40,7 +40,11 @@ class ListenService : Service() {
         scope.launch {
             app.live.events.collect { event ->
                 try {
+                    app.home?.let { now -> now.after(event).takeIf { it !== now }?.let { app.home = it } }
                     when (event.type) {
+                        "channel.changed", "groups.changed" -> app.home = null
+                        "channel.read" -> if ((event.unread ?: 0) == 0) event.channelId?.let { app.notices.seen(it) }
+                        "reminder.due" -> event.id?.let { app.notices.remind(it, event.note, event.recalled) }
                         "hello" -> app.notices.catchUp()
                         "message.new" -> event.message?.let { app.notices.consider(it) }
                         "message.deleted" -> event.messageId?.let { app.notices.withdraw(it) }

@@ -44,8 +44,11 @@ import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.BookmarkRemove
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
@@ -63,9 +66,12 @@ import androidx.compose.material.icons.outlined.FormatStrikethrough
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.TextFormat
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.ViewKanban
@@ -104,18 +110,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cloud.synergytech.chat.AppModel
 import cloud.synergytech.chat.CardDraft
 import cloud.synergytech.chat.Panel
 import cloud.synergytech.chat.data.Channel
 import cloud.synergytech.chat.data.Message
+import cloud.synergytech.chat.data.Person
 import cloud.synergytech.ui.LoadingState
 import cloud.synergytech.ui.SynergyListRow
 import kotlinx.coroutines.delay
@@ -125,6 +132,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
@@ -140,11 +148,19 @@ fun day(at: String): String {
     return when (date) {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
+        today.plusDays(1) -> "Tomorrow"
         else -> date.format(if (date.year == today.year) DateTimeFormatter.ofPattern("EEEE, MMMM d") else DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG))
     }
 }
 
 private fun time(at: String) = local(at)?.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)).orEmpty()
+
+fun moment(at: String): String {
+    val day = day(at)
+    return time(at) + if (day == "Today" || day == "Tomorrow" || day == "Yesterday") " ${day.lowercase()}" else ", $day"
+}
+
+fun moment(at: Instant) = moment("$at")
 
 private fun follows(before: Message?, now: Message): Boolean {
     if (before == null || before.user_id != now.user_id || before.deleted_at != null || day(before.created_at) != day(now.created_at)) return false
@@ -159,9 +175,10 @@ fun ConversationScreen(model: AppModel, wide: Boolean) {
     val thread = model.thread
     val list = if (thread == null) model.messages else model.replies
     val shown = if (thread == null) list.toList() else listOf(thread) + list
-    val names = remember(home, channel.id) { (home.users + home.apps.filter { if (it.channel_id == null) it.name in SUITE_APPS else it.channel_id == channel.id }).map { it.name } }
+    val names = remember(home, channel.id) { (home.users + home.apps.filter { if (it.channel_id == null) it.name in SUITE_APPS else it.channel_id == channel.id }).map { it.name } + home.groups.map { it.handle } }
     val links = LocalUriHandler.current
     var picked by remember { mutableStateOf<Message?>(null) }
+    var reminding by remember { mutableStateOf<Message?>(null) }
     Scaffold(topBar = {
         TopAppBar(
             title = {
@@ -170,7 +187,9 @@ fun ConversationScreen(model: AppModel, wide: Boolean) {
                     val under = when {
                         thread != null -> if (channel.direct) home.title(channel) else "#${home.title(channel)}"
                         !model.connected -> "Connecting"
-                        channel.direct -> if (channel.other(home.me.id) in model.online) "Online" else ""
+                        channel.archived -> "Archived"
+                        channel.group -> "${channel.member_ids.size} people"
+                        channel.direct -> home.person(channel.other(home.me.id)).let { listOfNotNull(if (it?.id in model.online) "Online" else null, it?.takeIf(Person::hasStatus)?.status_text?.ifBlank { null }).joinToString(" · ") }
                         else -> "${channel.member_count} ${if (channel.member_count == 1) "member" else "members"}"
                     }
                     if (under.isNotEmpty()) Text(under, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -181,7 +200,7 @@ fun ConversationScreen(model: AppModel, wide: Boolean) {
             },
             actions = {
                 if (thread == null) {
-                    IconButton({ model.huddle(channel, links::openUri) }) { Icon(Icons.Outlined.Headphones, "Start a huddle") }
+                    if (!channel.archived) IconButton({ model.huddle(channel, links::openUri) }) { Icon(Icons.Outlined.Headphones, "Start a huddle") }
                     IconButton({ model.panel = Panel.DETAILS }) { Icon(Icons.Outlined.MoreVert, "Conversation details") }
                 }
             },
@@ -202,10 +221,16 @@ fun ConversationScreen(model: AppModel, wide: Boolean) {
                 Text(it, Modifier.padding(16.dp, 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            Composer(model, channel, thread, names, if (thread != null) "Reply" else if (channel.direct) "Message ${home.title(channel)}" else "Message #${home.title(channel)}")
+            if (channel.archived) Surface(tonalElevation = 2.dp) {
+                Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("This channel is archived. You can read it, but nobody can post.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (channel.archivable && channel.created_by == home.me.id) TextButton({ model.archive(channel, false) }) { Text("Unarchive") }
+                }
+            } else Composer(model, channel, thread, names, if (thread != null) "Reply" else if (channel.direct) "Message ${home.title(channel)}" else "Message #${home.title(channel)}")
         }
     }
-    picked?.let { MessageSheet(model, it) { picked = null } }
+    picked?.let { MessageSheet(model, channel, it, { reminding = it }) { picked = null } }
+    reminding?.let { m -> WhenSheet("Remind me about this", remindTimes(ZonedDateTime.now()), { reminding = null }) { model.remind(m, it) } }
 }
 
 @Composable
@@ -261,6 +286,7 @@ private fun MessageRow(model: AppModel, m: Message, joined: Boolean, names: List
         Column(Modifier.weight(1f)) {
             if (!joined) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(from?.name ?: "Someone", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                if (from?.hasStatus() == true) Box(Modifier.padding(start = 6.dp)) { StatusMark(model, from) }
                 if (from?.is_app == true) Text("App", Modifier.padding(start = 6.dp).background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall).padding(horizontal = 5.dp), style = MaterialTheme.typography.labelSmall)
                 Text(time(m.created_at), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -269,9 +295,10 @@ private fun MessageRow(model: AppModel, m: Message, joined: Boolean, names: List
                 val file = remember(m.body, home.driveUrl) { fileIn(m.body, home.driveUrl) }
                 if (file != null) {
                     FileCard(model, m.channel_id, file)
-                    if (file.note.isNotEmpty()) Body(file.note, names, Modifier.padding(top = 4.dp))
-                } else Body(m.body, names)
-                if (m.edited_at != null) Text("edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (file.note.isNotEmpty()) Body(model, file.note, names, Modifier.padding(top = 4.dp))
+                } else Body(model, m.body, names)
+                val marks = listOfNotNull("Pinned".takeIf { m.pinned }, "Saved".takeIf { m.id in home.saved }, "edited".takeIf { m.edited_at != null })
+                if (marks.isNotEmpty()) Text(marks.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (m.app_item != null) ItemCard(model, m)
                 for (id in remember(m.body, home.plannerUrl) { cardsIn(m.body, home.plannerUrl) }) PlannerCard(model, m, id)
                 for (url in remember(m.body) { loopsIn(m.body, model.sibling("loop")) }) {
@@ -287,8 +314,11 @@ private fun MessageRow(model: AppModel, m: Message, joined: Boolean, names: List
             if (m.reactions.isNotEmpty()) FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
                 for ((emoji, by) in m.reactions.groupBy { it.emoji }) {
                     val mine = by.any { it.user_id == home.me.id }
-                    Surface({ model.react(m, emoji) }, shape = MaterialTheme.shapes.large, color = if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant) {
-                        Text("$emoji ${by.size}", Modifier.padding(10.dp, 4.dp), style = MaterialTheme.typography.labelMedium)
+                    Surface({ model.react(m, emoji) }, enabled = model.channel?.archived != true, shape = MaterialTheme.shapes.large, color = if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant) {
+                        Row(Modifier.padding(10.dp, 4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                            EmojiMark(model, emoji, 16.dp)
+                            Text("${by.size}", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
@@ -299,20 +329,28 @@ private fun MessageRow(model: AppModel, m: Message, joined: Boolean, names: List
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MessageSheet(model: AppModel, m: Message, close: () -> Unit) {
+private fun MessageSheet(model: AppModel, channel: Channel, m: Message, remind: () -> Unit, close: () -> Unit) {
+    val basics = model.home?.basics == true
+    val saved = m.id in model.home?.saved.orEmpty()
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var sure by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     ModalBottomSheet(close) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween) {
-            for (e in EMOJI) Emoji(e) { model.react(m, e); close() }
+        if (!channel.archived) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween) {
+            for (e in EMOJI) Emoji(model, e) { model.react(m, e); close() }
             IconButton({ more = !more }) { Icon(Icons.Outlined.AddReaction, "More reactions") }
         }
-        if (more) EmojiGrid { model.react(m, it); close() }
-        Column(Modifier.padding(bottom = 24.dp)) {
+        if (more) EmojiGrid(model) { model.react(m, it); close() }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             if (m.parent_id == null && model.thread == null) SynergyListRow("Reply in thread", leading = { Icon(Icons.AutoMirrored.Outlined.Reply, null) }, onClick = { close(); model.openThread(m) })
-            SynergyListRow("Create a Planner card", leading = { Icon(Icons.Outlined.ViewKanban, null) }, onClick = {
+            if (basics) {
+                SynergyListRow(if (saved) "Remove from Later" else "Save for later", leading = { Icon(if (saved) Icons.Outlined.BookmarkRemove else Icons.Outlined.BookmarkBorder, null) }, onClick = { close(); model.save(m.id, !saved) })
+                SynergyListRow("Remind me about this", leading = { Icon(Icons.Outlined.Alarm, null) }, onClick = { close(); remind() })
+                if (m.parent_id == null) SynergyListRow("Mark as unread from here", leading = { Icon(Icons.Outlined.MarkChatUnread, null) }, onClick = { close(); model.markUnread(m) })
+                if (!channel.archived) SynergyListRow(if (m.pinned) "Unpin" else "Pin to this conversation", leading = { Icon(Icons.Outlined.PushPin, null) }, onClick = { close(); model.pin(m, !m.pinned) })
+            }
+            if (!channel.archived) SynergyListRow("Create a Planner card", leading = { Icon(Icons.Outlined.ViewKanban, null) }, onClick = {
                 val text = plainText(m.body).trim()
                 close()
                 model.card = CardDraft(text.lineSequence().firstOrNull().orEmpty().take(300), if (text.contains('\n') || text.length > 300) text else "", m)
@@ -324,7 +362,7 @@ private fun MessageSheet(model: AppModel, m: Message, close: () -> Unit) {
                 scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Message", m.body))) }.invokeOnCompletion { close() }
             })
             if (m.user_id == model.me?.id) {
-                SynergyListRow("Edit", leading = { Icon(Icons.Outlined.Edit, null) }, onClick = { close(); model.editing = m })
+                if (!channel.archived) SynergyListRow("Edit", leading = { Icon(Icons.Outlined.Edit, null) }, onClick = { close(); model.editing = m })
                 SynergyListRow(if (sure) "Tap again to delete it for everyone" else "Delete", leading = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) }, onClick = {
                     if (sure) { close(); model.delete(m) } else sure = true
                 })
@@ -334,17 +372,17 @@ private fun MessageSheet(model: AppModel, m: Message, close: () -> Unit) {
 }
 
 @Composable
-private fun Emoji(text: String, pick: () -> Unit) = Box(Modifier.size(44.dp).clickable(onClick = pick), Alignment.Center) { Text(text, fontSize = 24.sp) }
+private fun Emoji(model: AppModel, text: String, pick: () -> Unit) = Box(Modifier.size(44.dp).clickable(onClick = pick), Alignment.Center) { EmojiMark(model, text, 28.dp) }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EmojiGrid(pick: (String) -> Unit) = FlowRow(Modifier.fillMaxWidth().heightIn(max = 230.dp).verticalScroll(rememberScrollState()).padding(8.dp), Arrangement.SpaceEvenly) {
-    for (e in MORE_EMOJI) Emoji(e) { pick(e) }
+fun EmojiGrid(model: AppModel, pick: (String) -> Unit) = FlowRow(Modifier.fillMaxWidth().heightIn(max = 230.dp).verticalScroll(rememberScrollState()).padding(8.dp), Arrangement.SpaceEvenly) {
+    for (e in model.home?.emoji.orEmpty().map { ":${it.name}:" } + MORE_EMOJI) Emoji(model, e) { pick(e) }
 }
 
 private fun TextFieldValue.typed() = Typed(text, selection.min, selection.max)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun Composer(model: AppModel, channel: Channel, thread: Message?, names: List<String>, hint: String) {
     val key = AppModel.draftKey(channel.id, thread?.id)
@@ -357,6 +395,8 @@ private fun Composer(model: AppModel, channel: Channel, thread: Message?, names:
     var format by rememberSaveable { mutableStateOf(false) }
     var emoji by remember(key) { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    var timing by remember(key) { mutableStateOf(false) }
+    val basics = model.home?.basics == true
     var shot by rememberSaveable { mutableStateOf<String?>(null) }
     val photos = rememberLauncherForActivityResult(PickMultipleVisualMedia(10)) { model.stage(it, thread) }
     val files = rememberLauncherForActivityResult(GetMultipleContents()) { model.stage(it, thread) }
@@ -380,12 +420,12 @@ private fun Composer(model: AppModel, channel: Channel, thread: Message?, names:
             if (asked != null) {
                 val start = asked.groupValues[1]
                 val hits = (names + listOf("everybody", "channel")).distinct().filter { it.startsWith(start, true) && !it.equals(start.trim(), true) }.take(5)
-                for (name in hits) SynergyListRow(name, leading = { Face(model.home?.let { h -> (h.users + h.apps).firstOrNull { it.name == name } }, 28.dp) }, onClick = {
+                for (name in hits) SynergyListRow(name, subtitle = model.home?.groups?.firstOrNull { it.handle == name }?.let { "${it.name} · ${it.memberIds.size} ${if (it.memberIds.size == 1) "person" else "people"}" }, leading = { Face(model.home?.let { h -> (h.users + h.apps).firstOrNull { it.name == name } } ?: Person(0, name), 28.dp) }, onClick = {
                     val head = field.text.take(field.selection.start - start.length) + name + " "
                     put(Typed(head + field.text.drop(field.selection.start), head.length, head.length))
                 })
             }
-            if (emoji) EmojiGrid { put(insert(field.typed(), it)) }
+            if (emoji) EmojiGrid(model) { put(insert(field.typed(), it)) }
             if (staged.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp, 8.dp, 12.dp, 0.dp), Arrangement.spacedBy(8.dp)) {
                 for (uri in staged) {
                     val name = remember(uri) { model.named(uri).first }
@@ -431,12 +471,19 @@ private fun Composer(model: AppModel, channel: Channel, thread: Message?, names:
                 IconButton(record, enabled = !tape.on && model.sending == null) { Icon(Icons.Outlined.Mic, "Record a voice clip", tint = tint) }
                 Spacer(Modifier.weight(1f))
                 val ready = (field.text.isNotBlank() || staged.isNotEmpty()) && model.sending == null && !tape.on
-                IconButton({ emoji = false; model.send(thread) }, enabled = ready) {
+                Box(
+                    Modifier.size(48.dp).combinedClickable(
+                        enabled = ready, role = Role.Button, onLongClickLabel = if (basics) "Send later" else null,
+                        onLongClick = if (basics) ({ if (model.canSchedule(thread)) timing = true }) else null,
+                    ) { emoji = false; model.send(thread) },
+                    Alignment.Center,
+                ) {
                     Icon(Icons.AutoMirrored.Outlined.Send, "Send", tint = if (ready) MaterialTheme.colorScheme.primary else tint)
                 }
             }
         }
     }
+    if (timing) WhenSheet("Send later", sendTimes(ZonedDateTime.now()), { timing = false }) { model.schedule(thread, it) }
     if (adding) ModalBottomSheet({ adding = false }) {
         @Composable
         fun row(text: String, icon: ImageVector, act: () -> Unit) = SynergyListRow(text, leading = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, onClick = { adding = false; act() })
@@ -447,6 +494,7 @@ private fun Composer(model: AppModel, channel: Channel, thread: Message?, names:
             row("Record a video", Icons.Outlined.Videocam) { shoot("Video $now.mp4", film::launch) }
             row("File", Icons.Outlined.AttachFile) { files.launch("*/*") }
             row("Create a Planner card", Icons.Outlined.ViewKanban) { model.card = CardDraft("") }
+            if (basics) row("Send later", Icons.Outlined.Schedule) { if (model.canSchedule(thread)) timing = true }
             if (thread == null) {
                 row("Start a huddle", Icons.Outlined.Headphones) { model.huddle(channel, links::openUri) }
                 row("Whiteboard", Icons.Outlined.Draw) { model.whiteboard(channel, links::openUri) }
