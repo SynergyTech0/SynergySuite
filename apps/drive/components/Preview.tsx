@@ -34,7 +34,11 @@ export function Preview({
         <FileIcon kind="file" name={item.name} />
         <span className="grow viewername">{item.name}</span>
         {openWith && (
-          <a className="btn ghost dark" href={openWith.href} target="_blank" rel="noreferrer">
+          <a className="btn ghost dark" href={openWith.href} target="_blank" rel="noreferrer" onClick={(e) => {
+            if (window.self === window.top) return;
+            e.preventDefault();
+            window.parent.postMessage({ type: "synergy:open", url: openWith.href, name: item.name }, "*");
+          }}>
             <ExternalLink size={16} /> {openWith.label}
           </a>
         )}

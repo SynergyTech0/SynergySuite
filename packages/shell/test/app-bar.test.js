@@ -122,3 +122,22 @@ test("Escape closes the launcher and keeps focus on its button", async () => {
   assert.strictEqual(nav.hidden, true);
   assert.strictEqual(el.shadowRoot.activeElement, button);
 });
+
+test("an app shown inside another suite app has no header, and doesn't ring for calls", async () => {
+  reset();
+  answer = reply(200, { groups: GROUPS });
+  const page = globalThis.window;
+  globalThis.window = { self: {}, top: {} };
+  try {
+    const el = document.createElement("synergy-app-bar");
+    for (const [k, v] of [["app", "drive"], ["user", "jane@example.com"], ["domain", "example.com"]]) el.setAttribute(k, v);
+    document.body.appendChild(el);
+    await settle();
+    assert.strictEqual(el.style.display, "none");
+    assert.strictEqual(el.shadowRoot, null);
+    assert.deepStrictEqual(calls, []);
+    el.remove();
+  } finally {
+    globalThis.window = page;
+  }
+});

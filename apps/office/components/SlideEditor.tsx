@@ -34,6 +34,8 @@ import CommentsPane from "./slides/CommentsPane";
 import { anchorFor, decodeAnchor, encodeAnchor, pptxComments, threadsBySlide, type Anchor, type CommentThread } from "@/lib/slides/comments";
 import type { ImportedComment } from "@/lib/slides/pptx-import";
 import AppTitleBar from "./AppTitleBar";
+import { driveLoaded } from "@/lib/drive-client";
+import { openTab } from "@/lib/open-tab";
 import { LabelChip, SensitivityDialog, useDocLabel } from "./SheetSensitivity";
 import { type Menu, type MenuItem } from "./MenuBar";
 import ElementFrame from "./slides/ElementFrame";
@@ -2001,10 +2003,11 @@ export default function SlideEditor({
     }
   };
   fitScalesRef.current = pptxExtras;
+  const pptxDeck = async () => ({ name: name || "presentation", ...meta, font: meta.font || undefined, masters, comments: pptxComments(slides, threads), ...(await pptxExtras()), label: docLabel.exportLabel ?? null });
   const exportPptx = async () => {
     setBusy("Exporting…");
     try {
-      await downloadPptx(slides, { name: name || "presentation", ...meta, font: meta.font || undefined, masters, comments: pptxComments(slides, threads), ...(await pptxExtras()), label: docLabel.exportLabel ?? null });
+      await downloadPptx(slides, await pptxDeck());
     } catch (e) {
       alert("Could not export: " + (e as Error).message);
     } finally {
@@ -2110,13 +2113,13 @@ export default function SlideEditor({
   };
   odpBytesRef.current = async () => (await (await import("@/lib/slides/odp-export")).buildOdp(slidesRef.current, odpDeck())).data;
 
-  const importFile = async (file: File, mode: "replace" | "append") => {
+  const importFile = async (file: File, mode: "replace" | "append"): Promise<boolean> => {
     setBusy("Importing…");
     try {
       const deck = await readDeckFile(file);
       const isEmpty = slides.length <= 1 && !slides[0]?.title && !slides[0]?.body && !slides[0]?.elements.length;
       const replace = mode === "replace";
-      if (replace && !isEmpty && !confirm(`Replace the ${slides.length} slide${slides.length === 1 ? "" : "s"} in this presentation with “${file.name}”?`)) return;
+      if (replace && !isEmpty && !confirm(`Replace the ${slides.length} slide${slides.length === 1 ? "" : "s"} in this presentation with “${file.name}”?`)) return false;
       // embedded audio/video goes to the media store; the slides keep its URL
       let mediaLost = 0;
       const soundUps = new Map<string, string>();
@@ -2209,8 +2212,10 @@ export default function SlideEditor({
       const nComments = deck.comments?.length && docId && canComment ? await postImportedComments(deck.comments, deck.slides, sx, sy) : 0;
       setNotice([`Imported ${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"} from “${file.name}”${nComments ? ` with ${nComments} comment thread${nComments === 1 ? "" : "s"}` : ""}.`, ...deck.warnings]);
       scheduleTitleSave();
+      return true;
     } catch (e) {
       alert("Could not open this presentation file: " + (e as Error).message);
+      return false;
     } finally {
       setBusy(null);
     }
@@ -2223,7 +2228,7 @@ export default function SlideEditor({
     if (!docId || !canEdit) return;
     const run = () => {
       const f = takePendingImport(docId);
-      if (f) importRef.current(f, "replace");
+      if (f) void importRef.current(f, "replace").then((ok) => driveLoaded(docId, ok));
     };
     if (!provider || provider.isSynced) {
       const t = setTimeout(run, 0);
@@ -2376,7 +2381,7 @@ export default function SlideEditor({
   const newDoc = async (kind: "doc" | "sheet" | "slide") => {
     const r = await fetch("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) });
     const { id } = await r.json();
-    window.open(kind === "doc" ? `/doc/${id}` : kind === "sheet" ? `/sheet/${id}` : `/slides/${id}`, "_blank");
+    openTab(kind === "doc" ? `/doc/${id}` : kind === "sheet" ? `/sheet/${id}` : `/slides/${id}`);
   };
   /** File > Make a copy: a new presentation of the viewer's own, media included (after the latest edits are saved). */
   const makeCopy = async () => {
@@ -2387,7 +2392,7 @@ export default function SlideEditor({
       const r = await fetch(`/api/docs/${docId}/copy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const { id } = await r.json();
-      window.open(`/slides/${id}`, "_blank");
+      openTab(`/slides/${id}`);
     } catch (e) {
       alert("Could not make a copy: " + (e as Error).message);
     } finally {
@@ -2862,6 +2867,7 @@ export default function SlideEditor({
           onTitle={onBarTitle}
           shareOpen={shareOpen}
           onShareOpen={setShareOpen}
+          driveBytes={async () => buildPptx(slides, await pptxDeck())}
           badge={docLabel.current && <LabelChip label={docLabel.current} list={docLabel.list} onClick={() => setLabelOpen(true)} />}
           rightExtra={
             <>

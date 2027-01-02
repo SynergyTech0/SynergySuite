@@ -52,6 +52,20 @@ describe.skipIf(!url)("drive", async () => {
     expect(await read(now.sha)).toBe("first draft");
   });
 
+  it("saves over a file by its id, unless it moved on", async () => {
+    const f = await drive.upload(alice, {}, "plan.txt", bytes("one"));
+    const saved = await drive.replace(alice, f.id, bytes("two"), 3, 1);
+    expect([saved.id, saved.version, saved.name]).toEqual([f.id, 2, "plan.txt"]);
+    expect(await read((await drive.content(alice, f.id)).sha)).toBe("two");
+    await expect(drive.replace(alice, f.id, bytes("late"), 4, 1)).rejects.toMatchObject({ status: 409, data: { version: 2 } });
+    await expect(drive.replace(bob, f.id, bytes("mine"))).rejects.toMatchObject({ status: 404 });
+    await drive.share(alice, f.id, bob.email, "viewer");
+    await expect(drive.replace(bob, f.id, bytes("mine"))).rejects.toMatchObject({ status: 403 });
+    expect((await drive.replace(alice, f.id, bytes("two"), 3, 2)).version).toBe(2);
+    await drive.moveToTrash(alice, [f.id]);
+    await drive.deleteForever(alice, [f.id]);
+  });
+
   it("keeps a migrated file's original date, but never one in the future", async () => {
     const old = new Date("2021-05-04T03:02:01Z");
     const m = await drive.upload(alice, {}, "migrated.txt", bytes("from the old drive"), undefined, { modifiedAt: old });

@@ -33,7 +33,7 @@ a { color: var(--accent); text-decoration: none; }
 .spacer { flex: 1; }
 .who { color: var(--muted); font-size: 13px; }
 
-.center { flex: 1; display: grid; place-items: center; padding: 40px 20px; }
+.center { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 40px 20px; }
 .card {
   width: 100%; max-width: 460px; background: var(--panel); border: 1px solid var(--line);
   border-radius: 16px; padding: 28px;
@@ -220,7 +220,14 @@ input:focus { outline: none; border-color: var(--accent); }
 
 .lobby { max-width: 720px; }
 .prejoin { margin-top: 6px; }
-@media (max-width: 720px) { .mpanel { position: absolute; right: 0; top: 0; bottom: 64px; z-index: 5; } }
+@media (max-width: 480px) { .center { padding: 16px 12px; } .card { padding: 20px 16px; } .prejoin .lk-prejoin { padding: 0; } .prejoin .lk-button-group-container { flex-wrap: wrap; } .prejoin .lk-button-group-container > .lk-button-group { width: auto; flex: 1 1 130px; } }
+@media (max-width: 720px) { .mpanel { grid-area: stage; position: absolute; right: 0; top: 0; bottom: 0; max-width: 100%; z-index: 5; } }
+@media (max-width: 1150px) {
+  .mbar { flex-wrap: wrap; justify-content: center; gap: 8px; padding: 8px; }
+  .mbar-c { order: -1; flex: 1 0 100%; flex-wrap: wrap; justify-content: center; gap: 6px; }
+  .mbar-l, .mbar-r { min-width: 0; }
+  .mroom { display: none; }
+}
 .mbtn.rec { background: var(--danger); border-color: var(--danger); color: #fff; }
 .mbtn.rec svg { fill: #fff; }
 

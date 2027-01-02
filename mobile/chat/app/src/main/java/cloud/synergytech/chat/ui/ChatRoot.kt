@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,7 +72,7 @@ fun ChatRoot(model: AppModel) {
     val links = remember(browser) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                if (!model.openLink(uri)) runCatching { browser.openUri(uri) }.onFailure { model.notice = "No app on this phone opens that link." }
+                if (!model.openLink(uri) && !model.openApp(uri)) runCatching { browser.openUri(uri) }.onFailure { model.notice = "No app on this phone opens that link." }
             }
         }
     }
@@ -76,7 +80,7 @@ fun ChatRoot(model: AppModel) {
         when (model.stage) {
             Stage.WELCOME -> WelcomeScreen(model)
             Stage.SIGNING_IN -> SignInScreen(model)
-            Stage.READY -> BoxWithConstraints(Modifier.fillMaxSize()) {
+            Stage.READY -> Column { if (model.call != null && !model.inCall) CallBar(model); BoxWithConstraints(Modifier.fillMaxSize().then(if (model.call != null && !model.inCall) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
                 val wide = maxWidth >= 680.dp
                 val page = model.panel
                 val card = model.card
@@ -106,7 +110,12 @@ fun ChatRoot(model: AppModel) {
                     model.channel != null -> Talk(model, false)
                     else -> ChannelsScreen(model, null)
                 }
-            }
+            } }
+        }
+        if (model.stage == Stage.READY) {
+            model.page?.let { key(it.url) { SuiteAppView(model, it, !model.inCall, model::closeApp, model::closeApp) } }
+            model.call?.let { key(it.url) { SuiteAppView(model, it, model.inCall, model::hideCall, model::leaveCall) } }
+            model.nextCall?.let { SwitchCallDialog(model, it) }
         }
         Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(bottom = 72.dp)) { SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)) }
         model.editing?.let { EditDialog(model, it) }

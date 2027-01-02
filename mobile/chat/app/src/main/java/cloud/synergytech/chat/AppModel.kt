@@ -26,6 +26,10 @@ import cloud.synergytech.chat.data.Message
 import cloud.synergytech.chat.data.Person
 import cloud.synergytech.chat.data.Reminder
 import cloud.synergytech.chat.data.SignedOut
+import cloud.synergytech.chat.data.SuiteApp
+import cloud.synergytech.chat.data.isOfficeFile
+import cloud.synergytech.chat.data.siblingOf
+import cloud.synergytech.chat.data.suiteAppOf
 import cloud.synergytech.chat.ui.SharedFile
 import cloud.synergytech.chat.ui.moment
 import kotlinx.coroutines.CompletableDeferred
@@ -41,7 +45,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
-import java.net.URI
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.Instant
 import java.util.UUID
 
@@ -58,8 +63,6 @@ data class Spot(val channel: Long, val message: Long? = null, val parent: Long? 
 data class Shared(val text: String, val files: List<Uri>)
 
 data class Refusal(val message: String, val dlp: Dlp, val answer: CompletableDeferred<String?>)
-
-fun siblingOf(server: String, name: String): String = URI(server).let { "${it.scheme}://$name.${it.authority.substringAfter('.')}" }
 
 class AppModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ChatApp
@@ -117,6 +120,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var later by mutableStateOf<Later?>(null)
         private set
     var browsingLater by mutableStateOf(false)
+    var page by mutableStateOf<SuiteApp?>(null)
+        private set
+    var call by mutableStateOf<SuiteApp?>(null)
+        private set
+    var inCall by mutableStateOf(false)
+        private set
+    var nextCall by mutableStateOf<SuiteApp?>(null)
     var notify by mutableStateOf(app.notify)
         private set
 
@@ -157,6 +167,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         mentions = null
         later = null
         browsingLater = false
+        closeApp()
+        leaveCall()
         tab = Tab.HOME
         found = null
         searching = false
@@ -505,6 +517,57 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    fun openApp(url: String, name: String = ""): Boolean {
+        val next = suiteAppOf(BuildConfig.SERVER, url, name) ?: return false
+        if (!next.call) {
+            inCall = false
+            page = next
+        } else if (call == null || call?.url == next.url) {
+            call = next
+            inCall = true
+        } else nextCall = next
+        return true
+    }
+
+    fun closeApp() {
+        page = null
+    }
+
+    fun showCall() {
+        inCall = true
+    }
+
+    fun hideCall() {
+        inCall = false
+    }
+
+    fun leaveCall() {
+        call = null
+        inCall = false
+        nextCall = null
+    }
+
+    fun switchCall(next: SuiteApp) {
+        nextCall = null
+        call = next
+        inCall = true
+    }
+
+    fun saveDownload(from: String, cookie: String?, to: Uri) = act {
+        withContext(Dispatchers.IO) {
+            val download = URL(from).openConnection() as HttpURLConnection
+            try {
+                download.instanceFollowRedirects = false
+                cookie?.let { download.setRequestProperty("Cookie", it) }
+                if (download.responseCode != 200) throw ChatError("That file couldn't be downloaded.")
+                download.inputStream.use { input -> getApplication<Application>().contentResolver.openOutputStream(to)!!.use(input::copyTo) }
+            } finally {
+                download.disconnect()
+            }
+        }
+        notice = "Saved to your phone"
+    }
+
     fun loadMentions() = act(quiet = true) {
         val now = home ?: return@act
         val names = (listOf(now.me.name) + now.groups.filter { now.me.id in it.memberIds }.map { it.handle }).take(6)
@@ -667,6 +730,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val target = File(folder, name)
         if (!target.exists()) calls.download(channel, file.id, target)
         return target
+    }
+
+    fun openShared(channel: Long, file: SharedFile, start: (Intent) -> Unit) {
+        if (!isOfficeFile(file.name) || !openApp(file.url, file.name)) openFile(channel, file, start)
     }
 
     fun openFile(channel: Long, file: SharedFile, start: (Intent) -> Unit) = act {

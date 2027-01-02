@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import MenuBar, { type Menu } from "./MenuBar";
 import ShareDialog from "./ShareDialog";
 import NotificationBell from "./NotificationBell";
+import DriveSave, { type DriveBytes } from "./DriveSave";
 
 export type Role = "viewer" | "commenter" | "editor" | "owner";
 
@@ -27,6 +28,7 @@ export default function AppTitleBar({
   badge,
   shareOpen,
   onShareOpen,
+  driveBytes,
 }: {
   docId: string;
   icon?: string;
@@ -45,6 +47,7 @@ export default function AppTitleBar({
   badge?: React.ReactNode;
   shareOpen: boolean;
   onShareOpen: (v: boolean) => void;
+  driveBytes?: DriveBytes;
 }) {
   const canEdit = role === "editor" || role === "owner";
   const roleLabel = role === "owner" ? "Owner" : role === "editor" ? "Editor" : role === "commenter" ? "Can comment" : "View only";
@@ -71,16 +74,16 @@ export default function AppTitleBar({
   };
 
   return (
-    <div className="px-3 pt-2 flex items-center gap-2">
+    <div className="px-3 pt-2 flex items-center gap-2 max-lg:flex-wrap max-lg:gap-y-1">
       <a href="/" title="Home" className="text-xl leading-none">{icon}</a>
-      <div className="flex flex-col min-w-0">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-col min-w-0 max-lg:contents">
+        <div className="flex items-center gap-1.5 max-lg:flex-1 max-lg:min-w-[10rem]">
           <input
             value={title}
             onChange={(e) => saveTitle(e.target.value)}
             readOnly={!canEdit}
             placeholder="Untitled"
-            className="text-[18px] text-slate-800 outline-none rounded px-1 -ml-1 hover:bg-slate-100 focus:bg-white focus:ring-1 focus:ring-indigo-300 min-w-[6rem] max-w-[22rem] truncate"
+            className="text-[18px] text-slate-800 outline-none rounded px-1 -ml-1 hover:bg-slate-100 focus:bg-white focus:ring-1 focus:ring-indigo-300 min-w-[6rem] max-w-[22rem] truncate max-lg:min-w-0 max-lg:flex-1"
           />
           <button onClick={toggleStar} title={starred ? "Starred" : "Star"} className="text-slate-400 hover:text-amber-500 leading-none">
             {starred ? "★" : "☆"}
@@ -93,11 +96,12 @@ export default function AppTitleBar({
             </span>
           )}
         </div>
-        <MenuBar menus={menus} />
+        <div className="max-lg:order-last max-lg:w-full"><MenuBar menus={menus} /></div>
       </div>
-      <div className="ml-auto flex items-center gap-2 text-xs">
+      <div className="ml-auto flex items-center gap-2 text-xs whitespace-nowrap max-lg:flex-wrap max-lg:justify-end">
         {peers > 1 && <span className="text-slate-500">{peers} online</span>}
         {rightExtra}
+        {canEdit && docId && driveBytes && <DriveSave docId={docId} bytes={driveBytes} />}
         <NotificationBell />
         {canEdit ? (
           <button onClick={() => onShareOpen(true)} className="text-[13px] rounded-full px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-medium inline-flex items-center gap-1.5">🔒 Share</button>

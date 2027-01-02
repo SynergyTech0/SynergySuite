@@ -1,9 +1,7 @@
 package cloud.synergytech.chat.ui
 
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -188,7 +187,7 @@ fun picture(file: File, wide: Int): Bitmap? {
 fun FileCard(model: AppModel, channel: Long, file: SharedFile) {
     val context = LocalContext.current
     var viewing by remember(file.id) { mutableStateOf(false) }
-    val open = { if (file.kind == "file") model.openFile(channel, file, context::startActivity) else viewing = true; Unit }
+    val open = { if (file.kind == "file") model.openShared(channel, file, context::startActivity) else viewing = true; Unit }
     if (viewing) Viewer(model, channel, file) { viewing = false }
     if (file.kind == "audio") return Player(model, channel, file)
     if (file.kind == "image") {
@@ -233,7 +232,7 @@ fun FileCard(model: AppModel, channel: Long, file: SharedFile) {
 fun ItemCard(model: AppModel, message: Message) {
     val ref = message.app_item ?: return
     val item = model.items[ref.key]
-    val context = LocalContext.current
+    val links = LocalUriHandler.current
     var answering by remember { mutableStateOf(false) }
     item?.reply?.let { if (answering) ReplyDialog(model, message, it.to) { answering = false } }
     LaunchedEffect(ref.key, message.id) { if (ref.app != "crm") model.loadItem(message) }
@@ -242,7 +241,7 @@ fun ItemCard(model: AppModel, message: Message) {
         return
     }
     Surface(
-        { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url))) } },
+        { links.openUri(item.url) },
         Modifier.padding(top = 6.dp).widthIn(max = 420.dp).fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column(Modifier.padding(12.dp), Arrangement.spacedBy(6.dp)) {
@@ -290,7 +289,7 @@ private fun ReplyDialog(model: AppModel, message: Message, to: String, close: ()
 @Composable
 fun PlannerCard(model: AppModel, message: Message, id: String) {
     val card = model.cards[id]
-    val context = LocalContext.current
+    val links = LocalUriHandler.current
     val work = rememberWork(model)
     var options by remember(id) { mutableStateOf<CardOptions?>(null) }
     var picking by remember(id) { mutableStateOf("") }
@@ -305,7 +304,7 @@ fun PlannerCard(model: AppModel, message: Message, id: String) {
         }
     }
     Surface(
-        { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.url))) } },
+        { links.openUri(card.url) },
         Modifier.padding(top = 6.dp).widthIn(max = 420.dp).fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column(Modifier.padding(12.dp), Arrangement.spacedBy(6.dp)) {

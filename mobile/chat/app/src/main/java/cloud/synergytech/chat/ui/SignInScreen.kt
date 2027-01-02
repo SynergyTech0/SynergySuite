@@ -133,9 +133,9 @@ private class SuiteSignIn(
 private const val HIDE_PASSKEY =
     "if (!window.PublicKeyCredential) document.querySelectorAll('button[type=button]').forEach(b => { if (/passkey/i.test(b.textContent)) b.style.display = 'none' })"
 
-private fun origin(host: String, server: Uri) = "https://$host" + if (server.port > 0) ":${server.port}" else ""
+internal fun origin(host: String, server: Uri) = "https://$host" + if (server.port > 0) ":${server.port}" else ""
 
-private fun forget(view: WebView?) {
+internal fun forget(view: WebView?) {
     CookieManager.getInstance().apply { removeAllCookies(null); flush() }
     WebStorage.getInstance().deleteAllData()
     view?.apply { clearCache(true); clearHistory(); clearFormData() }

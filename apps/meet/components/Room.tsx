@@ -413,7 +413,8 @@ export default function Room({
   // ---- whiteboard: the meeting's board in the Whiteboard app, opened in a new tab -------------
   // The tab is opened before the request so the browser doesn't treat it as a pop-up.
   const openWhiteboard = useCallback(async (announce: boolean) => {
-    const tab = window.open("", "_blank");
+    const framed = window.self !== window.top;
+    const tab = framed ? null : window.open("", "_blank");
     setWbBusy(true);
     try {
       const r = await fetch("/api/whiteboard", {
@@ -422,7 +423,8 @@ export default function Room({
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.url) throw new Error(d.error || "Couldn't open the whiteboard");
-      if (tab) tab.location.href = d.url;
+      if (framed) window.parent.postMessage({ type: "synergy:open", url: d.url }, "*");
+      else if (tab) tab.location.href = d.url;
       else window.location.assign(d.url);
       setWbNotice(null);
       if (announce) {
