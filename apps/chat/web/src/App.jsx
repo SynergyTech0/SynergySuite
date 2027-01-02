@@ -4,6 +4,7 @@ import {
   ArchivedModal, Emoji, EmojiModal, LaterModal, MessageMenu, PinsList, StatusMark, StatusModal, TeamsModal, WhenModal,
   fmtWhen, isQuiet, mentionsAny, notice, pictureNames, plainText, setPictures, shouldTell, useRecorder, withPictures,
 } from './basics.jsx';
+import { AiPanel, ThreadSummary } from './ai.jsx';
 import { suiteBase } from './inapp.js';
 import { InAppBar, InAppPanel, useInApp } from './inapp.jsx';
 import { huddleIn, inHuddle, putHuddle, ringOver, shouldRing } from './huddles.js';
@@ -98,6 +99,7 @@ const LOOP_BASE = suiteBase('loop'); // Synergy Loop — live components
 const SYNAPSE_URL = import.meta.env.VITE_SYNAPSE_URL || '';
 
 // ---------- inline icons (Slack-ish line icons) ----------
+const MANY_MISSED = 5;
 const ICON = {
   home: 'M3 11 12 3l9 8M5 9.5V21h5v-6h4v6h5V9.5',
   dm: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-4 4V6a1 1 0 0 1 1-1z',
@@ -132,6 +134,7 @@ const ICON = {
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
   back: 'M15 5l-7 7 7 7',
   close: 'M6 6l12 12M18 6L6 18',
+  spark: 'M11 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 16v5M16.5 18.5h5',
   grow: 'M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6',
   shrink: 'M10 4v6H4M14 20v-6h6M10 10L4 4M14 14l6 6',
   out: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
@@ -878,6 +881,11 @@ export default function App() {
   meRef.current = me;
   activeWsRef.current = activeWs;
   const heldRef = useRef(new Set());
+  const [ai, setAi] = useState({ on: false });
+  const [aiOpen, setAiOpen] = useState(null);
+  const [missed, setMissed] = useState(null);
+  useEffect(() => { api.ai().then(setAi, () => {}); }, []);
+  const openAi = request => { setThread(null); setAiOpen(request); };
   const namesRef = useRef([]);
   const placesRef = useRef(new Map());
   const messagesRef = useRef(messages);
@@ -1118,16 +1126,19 @@ export default function App() {
     if (!activeId) return;
     heldRef.current.clear();
     setThread(null);
+    setMissed(null);
+    const unread = channels.find(c => Number(c.id) === activeId)?.unread || 0;
+    const seen = r => { if (unread >= MANY_MISSED && activeIdRef.current === activeId) setMissed({ channelId: activeId, n: unread, after: r.was }); };
     if (!messages[activeId]) {
       api.messages(activeId).then(list => {
         setMessages(prev => ({ ...prev, [activeId]: list }));
         const last = list[list.length - 1];
-        if (last) api.markRead(activeId, last.id).catch(() => {});
+        if (last) api.markRead(activeId, last.id).then(seen, () => {});
       }).catch(flashError);
     } else {
       const list = messages[activeId];
       const last = list[list.length - 1];
-      if (last) api.markRead(activeId, last.id).catch(() => {});
+      if (last) api.markRead(activeId, last.id).then(seen, () => {});
     }
     setChannels(prev => prev.map(c => Number(c.id) === activeId ? { ...c, unread: 0, has_mention: false } : c));
   }, [activeId]); // eslint-disable-line
@@ -1322,6 +1333,9 @@ export default function App() {
           )}
           {searchResults && (
             <div className="search-drop">
+              {ai.on && <div className="search-hit ask-hit" onMouseDown={() => { const question = search.trim(); setSearchResults(null); setSearch(''); openAi({ question }); }}>
+                <Icon name="spark" size={15} /> <span>Ask AI: “{search.trim()}”</span>
+              </div>}
               <div className="search-drop-head">{searchResults.length} result{searchResults.length === 1 ? '' : 's'}</div>
               {searchResults.length === 0 && <div className="search-empty">No messages found</div>}
               {searchResults.map(r => (
@@ -1490,6 +1504,9 @@ export default function App() {
               say={say}
               onReveal={reveal}
               onOpenApp={inApp.open}
+              missed={ai.on && missed?.channelId === activeId ? missed : null}
+              onMissedDone={() => setMissed(null)}
+              onAi={ai.on ? catchUp => openAi({ catchUp, channelId: activeId, after: missed?.channelId === activeId ? missed.after : undefined }) : null}
               huddle={huddleIn(huddles, active.id)}
               onHuddle={() => joinHuddle(Number(active.id))}
             />
@@ -1510,6 +1527,19 @@ export default function App() {
             flashError={flashError}
             tools={tools}
             say={say}
+            ai={ai}
+            onReveal={reveal}
+          />
+        )}
+        {!thread && aiOpen && ai.on && (
+          <AiPanel
+            ai={ai}
+            request={aiOpen}
+            channel={channels.find(c => Number(c.id) === activeId)}
+            label={channelLabel(channels.find(c => Number(c.id) === activeId))}
+            workspaceId={activeWs}
+            onClose={() => setAiOpen(null)}
+            onReveal={s => { if (matchMedia('(max-width: 1100px)').matches) setAiOpen(null); reveal(s); }}
           />
         )}
         <InAppPanel inApp={inApp} Icon={Icon} />
@@ -1655,7 +1685,7 @@ function DlpDialog({ prompt, onDone }) {
 }
 
 // ---------- channel view ----------
-function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp, huddle, onHuddle }) {
+function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp, huddle, onHuddle, missed, onMissedDone, onAi }) {
   const invitable = (directory && directory.length ? directory : users);
   const listRef = useRef(null);
   const fileRef = useRef(null);
@@ -1788,6 +1818,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
           {channel.topic && <div className="chan-topic">{channel.topic}</div>}
         </div>
         <div className="chan-tools">
+          {onAi && <button className="tool-btn" title="AI help: catch up or ask a question" aria-label="AI help" onClick={() => onAi(false)}><Icon name="spark" /></button>}
           {!isDm && SYNAPSE_URL && (
             /* Start a Synapse session against this channel. A session is a
                bounded piece of work with an outcome; when it closes, its brief
@@ -1879,6 +1910,13 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
         </div>
       )}
 
+      {missed && tab === 'messages' && (
+        <div className="missed-bar">
+          <span>{missed.n} new messages since you were last here</span>
+          <button type="button" className="planner-go" onClick={() => { onAi(true); onMissedDone(); }}><Icon name="spark" size={14} /> Catch me up</button>
+          <button type="button" className="tool-btn" title="Dismiss" aria-label="Dismiss" onClick={onMissedDone}><Icon name="close" size={15} /></button>
+        </div>
+      )}
       <div className="msg-list" ref={listRef} style={tab !== 'messages' ? { display: 'none' } : undefined}>
         {messages.length >= 50 && <button className="load-older" onClick={loadOlder}>Load older messages</button>}
         {messages.length === 0 && (
@@ -2054,7 +2092,7 @@ function EditBox({ initial, onSave, onCancel }) {
 }
 
 // ---------- thread panel ----------
-function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById, onClose, onCreateCard, flashError, tools, say }) {
+function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById, onClose, onCreateCard, flashError, tools, say, ai, onReveal }) {
   const all = [thread.root, ...thread.replies];
   const isDm = channel?.kind === 'dm';
   const isArchived = !!channel?.archived_at;
@@ -2068,6 +2106,13 @@ function ThreadPanel({ thread, channel, label, me, users, mentionable, usersById
         <button className="tool-btn" onClick={onClose} title="Close"><Icon name="plus" size={18} className="x-icon" /></button>
       </header>
       <div className="msg-list thread-list">
+        {ai.on && thread.replies.length >= 3 && <ThreadSummary ai={ai} rootId={thread.rootId} onReveal={s => {
+          const el = [...document.querySelectorAll('.thread-list .msg')].find(x => x.id === `msg-${s.messageId}`);
+          if (!el) { onReveal(s); return; }
+          el.scrollIntoView({ block: 'center' });
+          el.classList.add('found');
+          setTimeout(() => el.classList.remove('found'), 2500);
+        }} />}
         <MessageList messages={all} me={me} users={mentionable} usersById={usersById} onOpenThread={() => {}} onCreateCard={onCreateCard} flashError={flashError} tools={{ ...tools, archived: isArchived }} inThread />
       </div>
       {!isArchived && <div className="composer-wrap">

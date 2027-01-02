@@ -14,6 +14,7 @@ const hooks = require('./hooks');
 const files = require('./files');
 const people = require('./people');
 const later = require('./later');
+const ai = require('./ai');
 const huddles = require('./huddles');
 
 const { identify, optionsFromEnv } = require('@synergy/identity');
@@ -62,6 +63,7 @@ async function main() {
   app.use('/api', files.router);
   app.use('/api', people.router);
   app.use('/api', later.router);
+  app.use('/api', ai.router);
   app.use('/api', huddles.router);
   app.use('/api', api);
 

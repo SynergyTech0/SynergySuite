@@ -456,11 +456,12 @@ router.post('/messages/:id/reactions', wrap(async (req, res) => {
 router.post('/channels/:id/read', wrap(async (req, res) => {
   const chId = Number(req.params.id);
   const lastId = Number((req.body || {}).lastMessageId) || 0;
+  const was = (await db.q('SELECT last_read_msg FROM channel_members WHERE channel_id = $1 AND user_id = $2', [chId, req.user.id])).rows[0];
   await db.q(
     `UPDATE channel_members SET last_read_msg = GREATEST(last_read_msg, $3)
      WHERE channel_id = $1 AND user_id = $2`, [chId, req.user.id, lastId]);
   hub.sendTo(Number(req.user.id), { type: 'channel.read', channelId: chId, unread: 0 });
-  res.json({ ok: true });
+  res.json({ ok: true, was: Number(was?.last_read_msg) || 0 });
 }));
 
 router.post('/channels/:id/unread', wrap(async (req, res) => {
