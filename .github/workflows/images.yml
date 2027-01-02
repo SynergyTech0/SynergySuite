@@ -79,6 +79,7 @@ jobs:
             {"name":"todo","file":"deploy/next-app.Dockerfile","context":".","args":"APP=todo","paths":["apps/todo/"]},
             {"name":"contracts","file":"deploy/next-app.Dockerfile","context":".","args":"APP=contracts","paths":["apps/contracts/"]},
             {"name":"status","file":"deploy/next-app.Dockerfile","context":".","args":"APP=status","paths":["apps/status/"]},
+            {"name":"social","file":"deploy/next-app.Dockerfile","context":".","args":"APP=social\nAPT_PACKAGES=ffmpeg","paths":["apps/social/"]},
             {"name":"analytics","file":"deploy/next-app.Dockerfile","context":".","args":"APP=analytics","paths":["apps/analytics/"]},
             {"name":"livechat","file":"deploy/next-app.Dockerfile","context":".","args":"APP=livechat","paths":["apps/livechat/"]},
             {"name":"shifts","file":"deploy/next-app.Dockerfile","context":".","args":"APP=shifts","paths":["apps/shifts/"]},

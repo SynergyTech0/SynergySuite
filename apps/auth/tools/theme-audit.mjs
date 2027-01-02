@@ -818,7 +818,7 @@ for (const [label, src, token] of [
     ['photo', 'Photo'], ['cad', 'CAD'], ['trust', 'Trust'],
     ['devices', 'Devices'], ['base', 'Base'], ['engage', 'Engage'],
     ['builder', 'Builder'], ['diagrams', 'Diagrams'], ['whiteboard', 'Whiteboard'],
-    ['loop', 'Loop'], ['commerce', 'Commerce'],
+    ['loop', 'Loop'], ['commerce', 'Commerce'], ['social', 'Social'],
   ];
   check('the fleet fixture covers the whole registry', FLEET.length >= 55,
     `${FLEET.length} apps — a short list is the table marking its own homework`);
