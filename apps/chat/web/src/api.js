@@ -38,7 +38,11 @@ async function sendFile(url, file) {
 export const api = {
   me: ws => req('GET', '/api/me' + (ws ? `?ws=${ws}` : '')),
   createWorkspace: name => req('POST', '/api/workspaces', { name }),
-  createChannel: (name, topic, kind, workspaceId) => req('POST', '/api/channels', { name, topic, kind, workspaceId }),
+  makeChannel: b => req('POST', '/api/channels', b),
+  templates: ws => req('GET', `/api/templates?ws=${ws}`),
+  templateFrom: id => req('GET', `/api/channels/${id}/template`),
+  templateSave: (id, b) => req(id ? 'PUT' : 'POST', `/api/templates${id ? `/${id}` : ''}`, b),
+  templateDelete: id => req('DELETE', `/api/templates/${id}`),
   joinChannel: id => req('POST', `/api/channels/${id}/join`),
   invite: (id, userId) => req('POST', `/api/channels/${id}/invite`, { userId }),
   leaveChannel: id => req('POST', `/api/channels/${id}/leave`),

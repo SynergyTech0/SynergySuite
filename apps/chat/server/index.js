@@ -17,6 +17,7 @@ const later = require('./later');
 const ai = require('./ai');
 const huddles = require('./huddles');
 const canvas = require('./canvas');
+const templates = require('./templates');
 
 const { identify, optionsFromEnv } = require('@synergy/identity');
 const { baseApp, errorHandler, serveSpa } = require('@synergy/server');
@@ -68,6 +69,7 @@ async function main() {
   app.use('/api', ai.router);
   app.use('/api', huddles.router);
   app.use('/api', canvas.router);
+  app.use('/api', templates.router);
   app.use('/api', api);
 
   app.use(errorHandler('chat'));
