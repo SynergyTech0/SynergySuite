@@ -111,10 +111,13 @@ test('everyday basics', { skip: !url && 'TEST_DATABASE_URL not set' }, async t =
     assert.deepEqual(g.memberIds, [ids.ann]);
     assert.equal((await call('ben', 'POST', '/api/groups', { workspaceId: ws, handle: 'sales', memberIds: [ids.ann] })).status, 409);
     const me = await ok('ann', 'GET', '/api/me');
-    assert.deepEqual(me.mentionNames, ['Ann Lee', 'channel', 'here', 'everyone', 'sales']);
+    assert.deepEqual(me.mentionNames, ['Ann Lee', 'channel', 'here', 'everyone', 'everybody', 'sales']);
     await say('ben', 'ask @salesforce');
     assert.equal((await mine('ann', ops)).has_mention, false);
     await say('ben', 'over to @sales, please');
+    assert.equal((await mine('ann', ops)).has_mention, true);
+    await ok('ann', 'POST', `/api/channels/${ops}/read`, { lastMessageId: await latest() });
+    await say('ben', 'morning @everybody');
     assert.equal((await mine('ann', ops)).has_mention, true);
     assert.equal((await call('cat', 'DELETE', `/api/groups/${g.id}`)).status, 403);
     assert.equal((await ok('ann', 'PUT', `/api/groups/${g.id}`, { handle: 'sales-team', memberIds: [ids.ann, ids.ben] })).handle, 'sales-team');
@@ -229,5 +232,17 @@ test('everyday basics', { skip: !url && 'TEST_DATABASE_URL not set' }, async t =
     assert.ok((await bodies()).includes('last words'));
     await ok('ann', 'POST', `/api/channels/${ops}/unarchive`);
     await say('ben', 'back again');
+  });
+
+  await t.test('#general stays, and other workspaces keep their settings', async () => {
+    const other = await ok('ann', 'POST', '/api/workspaces', { name: 'Side project' });
+    const made = (await ok('ann', 'GET', `/api/me?ws=${other.id}`)).channels.find(c => c.name === 'general');
+    const refused = await call('ann', 'POST', `/api/channels/${made.id}/archive`);
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /#general/);
+    await ok('ann', 'PATCH', `/api/channels/${made.id}/mine`, { notify: 'off' });
+    const there = (await ok('ann', 'GET', `/api/me?ws=${ws}`)).elsewhere.find(c => Number(c.id) === Number(made.id));
+    assert.equal(there.notify, 'off');
+    assert.equal(Number(there.workspace_id), Number(other.id));
   });
 });

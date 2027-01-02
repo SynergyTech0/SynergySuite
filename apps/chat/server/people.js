@@ -8,8 +8,8 @@ const router = express.Router();
 
 const STATUS = `CASE WHEN u.status_until IS NULL OR u.status_until > now() THEN u.status_emoji ELSE '' END AS status_emoji,
   CASE WHEN u.status_until IS NULL OR u.status_until > now() THEN u.status_text ELSE '' END AS status_text, u.status_until`;
-const EVERYONE = ['channel', 'here', 'everyone'];
-const RESERVED = [...EVERYONE, 'everybody', 'planner', 'desk', 'crm', 'calendar', 'status'];
+const EVERYONE = ['channel', 'here', 'everyone', 'everybody'];
+const RESERVED = [...EVERYONE, 'planner', 'desk', 'crm', 'calendar', 'status'];
 const MAX_EMOJI = 128 * 1024;
 
 const mine = async id => (await db.q(

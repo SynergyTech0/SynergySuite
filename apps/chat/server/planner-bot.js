@@ -455,10 +455,9 @@ function tooMany(id) {
 async function reply(user, channelId, parentId, { body, card, asks = false }) {
   const dlp = await compliance.checkMessageDlp(user, { channelId: Number(channelId), text: body, reply: !!parentId });
   const shown = dlp.refuse ? 'Done, but your organization’s rules keep the details out of this conversation. They’re in Planner.' : body;
-  const id = await board.insertPost(db.q, channelId, shown, {
+  const id = await board.savePost(channelId, shown, {
     parentId, card: card && !dlp.refuse ? { boardId: card.boardId, cardId: card.id, key: card.issueKey } : undefined,
-  });
-  await db.q('INSERT INTO planner_replies (message_id, user_id, asks) VALUES ($1,$2,$3)', [id, user.id, asks]);
+  }, (q, id) => q('INSERT INTO planner_replies (message_id, user_id, asks) VALUES ($1,$2,$3)', [id, user.id, asks]));
   dlp.report?.(id);
   await board.announce(channelId, id);
   return id;
