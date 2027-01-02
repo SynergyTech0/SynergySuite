@@ -368,9 +368,10 @@ function AppLink({ app, link, busy, onSave, onRemove }) {
         <b>{app.name}{link.targetName ? `: ${link.targetName}` : ''}</b>
         <button type="button" onClick={onRemove}>Remove</button>
       </div>
+      {app.pushed && !link.paused && !link.targetName && <p className="hook-facts" role="status">Waiting for the first event from {app.name}.</p>}
       {link.paused ? (
-        <div className="planner-paused">Updates have stopped.
-          <button type="button" onClick={() => change(link.events)}>Add again</button></div>
+        <div className="planner-paused">Updates have stopped.{app.pushed ? ' Remove this, then add it again.'
+          : <button type="button" onClick={() => change(link.events)}>Add again</button>}</div>
       ) : (
         <div className="planner-events">
           {app.events.map(ev => (
@@ -400,8 +401,21 @@ function AppLink({ app, link, busy, onSave, onRemove }) {
   );
 }
 
+function GithubSetup({ setup }) {
+  return (
+    <div className="planner-link hook-fresh">
+      <b>Copy these into GitHub now; they aren’t shown again.</b>
+      <p>In GitHub, open the repository’s or organization’s Settings, then Webhooks, then Add webhook.</p>
+      <CopyField label="Payload URL" value={setup.address} />
+      <CopyField label="Secret" value={setup.secret} />
+      <p>Choose “Send me everything”, then Add webhook. You pick what gets posted here.</p>
+    </div>
+  );
+}
+
 function AppsModal({ channel, label, onClose, onPlanner, onHooks }) {
   const [data, setData] = useState(null);
+  const [fresh, setFresh] = useState(null);
   const [calendars, setCalendars] = useState(null);
   const [pick, setPick] = useState('');
   const [busy, setBusy] = useState(false);
@@ -410,14 +424,24 @@ function AppsModal({ channel, label, onClose, onPlanner, onHooks }) {
 
   const run = async fn => {
     setBusy(true); setProblem('');
-    try { await fn?.(); setData(await api.channelApps(id)); } catch (e) { setProblem(e.message); }
+    try {
+      const made = await fn?.();
+      if (made?.setup) setFresh(made);
+      setData(await api.channelApps(id));
+    } catch (e) { setProblem(e.message); }
     setBusy(false);
   };
   useEffect(() => { run(); }, [id]); // eslint-disable-line
+  const waiting = fresh && (data?.links || []).some(l => l.id === fresh.id && !l.targetName);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setInterval(() => api.channelApps(id).then(setData, () => {}), 3000);
+    return () => clearInterval(timer);
+  }, [waiting, id]);
 
   const byId = Object.fromEntries((data?.apps || []).map(a => [a.id, a]));
   const links = data?.links || [];
-  const open = (data?.apps || []).filter(a => a.targets || !links.some(l => l.app === a.id));
+  const open = (data?.apps || []).filter(a => a.targets || a.pushed || !links.some(l => l.app === a.id));
   const free = (calendars || []).filter(c => !links.some(l => l.app === 'calendar' && l.target === c.id));
   const add = a => a.targets
     ? run(async () => { setCalendars(await api.appTargets(a.id)); setPick(''); })
@@ -432,6 +456,7 @@ function AppsModal({ channel, label, onClose, onPlanner, onHooks }) {
           <AppLink key={l.id} app={byId[l.app]} link={l} busy={busy}
             onSave={b => run(() => api.channelAppAdd(id, l.app, b))} onRemove={() => run(() => api.channelAppRemove(id, l.id))} />
         ))}
+        {waiting && <GithubSetup setup={fresh.setup} />}
         {problem && <p className="planner-problem" role="alert">{problem}</p>}
         {data && <>
           <h4 className="app-add-title">Add an app</h4>

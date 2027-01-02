@@ -398,4 +398,4 @@ const STATUS = {
   },
 };
 
-module.exports = { SOURCES: { desk: DESK, crm: CRM, calendar: CALENDAR, status: STATUS }, internalUrl, lasted };
+module.exports = { SOURCES: { desk: DESK, crm: CRM, calendar: CALENDAR, status: STATUS, github: require('./github').SOURCE }, internalUrl, lasted };
