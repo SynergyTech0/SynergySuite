@@ -5,10 +5,13 @@ const compliance = require('./compliance');
 const { appUrl } = require('@synergy/config');
 const { announce, onBoard, plain, link, fail } = require('./planner');
 const { SOURCES } = require('./app-sources');
+const github = require('./github');
+const { randomUUID } = require('node:crypto');
 
 const router = express.Router();
 const wrap = fn => (req, res, next) => fn(req, res).catch(next);
 const DIGEST_OVER = 10;
+const MAX_PUSHED = 25;
 const BASE_POLL = 5000;
 const KEPT_BACK = 'your organization’s rules keep the details out of this channel';
 
@@ -70,27 +73,32 @@ async function pollLink(id) {
     if (e.status === 403 || e.status === 404) return pause(l, `${plain(l.name)} can no longer open it`);
     throw e;
   }
+  await publish(l, news);
+}
+
+async function publish(l, news) {
+  const s = SOURCES[l.app];
   const wanted = news.out.filter(o => l.events.includes(o.event));
   let posts = [];
-  if (wanted.length > DIGEST_OVER) posts = [{ body: `**${wanted.length} updates** in ${link(s.name, appUrl(l.app))}` }];
+  if (wanted.length > DIGEST_OVER) posts = [{ body: `**${wanted.length} updates** in ${link(s.name, s.url || appUrl(l.app))}` }];
   else {
     for (const o of wanted) {
       const dlp = await compliance.checkMessageDlp({ id: l.linked_by, email: l.email }, { channelId: Number(l.channel_id), text: o.body });
       posts.push(dlp.refuse
-        ? { body: `There’s an update in ${link(s.name, appUrl(l.app))}, but ${KEPT_BACK}.` }
+        ? { body: `There’s an update in ${link(s.name, s.url || appUrl(l.app))}, but ${KEPT_BACK}.` }
         : { ...o, report: dlp.report });
     }
   }
   const before = JSON.stringify(l.state);
   const after = JSON.stringify(news.state);
-  if (before === after && !posts.length) return;
+  if (before === after && !posts.length) return 0;
 
   const client = await db.pool.connect();
   const q = (t, p) => client.query(t, p);
   const ids = [];
   try {
     await q('BEGIN');
-    if (!(await q('UPDATE app_links SET state = $2 WHERE id = $1 AND NOT paused', [l.id, after])).rowCount) { await q('ROLLBACK'); return; }
+    if (!(await q('UPDATE app_links SET state = $2 WHERE id = $1 AND NOT paused', [l.id, after])).rowCount) { await q('ROLLBACK'); return 0; }
     for (const p of posts) {
       const root = p.thread && (await q(
         `SELECT m.id FROM app_items i JOIN messages m ON m.id = i.message_id
@@ -110,6 +118,35 @@ async function pollLink(id) {
     await announce(l.channel_id, ids[i]);
     if (posts[i].item) await changed(l.channel_id, l.app, posts[i].item);
   }
+  return ids.length;
+}
+
+const fromGithub = github.incoming((linkId, e) => inOrder(linkId, async () => {
+  const l = await loadLink(linkId);
+  if (!l) throw fail(410, 'GitHub was removed from this channel, or its updates have stopped.');
+  if (!l.here) {
+    await pause(l, `${plain(l.name)} left this channel`);
+    throw fail(410, 'The person who added GitHub left the channel.');
+  }
+  await db.openChannel(l.channel_id);
+  if (github.seen(l.state, e.delivery)) return 0;
+  if (e.out && l.events.includes(e.out.event) && require('./hooks').tooMany(`github:${l.id}`)) throw fail(429, 'Too many events. Try again in a minute.');
+  const first = !l.target_name && e.from;
+  if (first) {
+    await db.q('UPDATE app_links SET target_name = $2 WHERE id = $1', [l.id, e.from]);
+    await post('github', l.channel_id, `GitHub is connected to **${e.from}**, added by **${plain(l.name)}**. Everyone in this channel sees its updates.`);
+  }
+  return (first ? 1 : 0) + await publish(l, { state: github.remember(l.state, e.delivery), out: e.out ? [e.out] : [] });
+}));
+
+async function addGithub(req, ch, events) {
+  if ((await db.q(`SELECT 1 FROM app_links WHERE channel_id = $1 AND app = 'github'`, [ch.id])).rowCount >= MAX_PUSHED) throw fail(400, `A channel can have ${MAX_PUSHED} GitHub addresses.`);
+  const id = Number((await db.q(
+    `INSERT INTO app_links (channel_id, app, target, events, linked_by, subject, since) VALUES ($1,'github',$2,$3,$4,$5,now()) RETURNING id`,
+    [ch.id, randomUUID(), events, req.user.id, req.identity.subject || req.identity.email])).rows[0].id);
+  const setup = await github.open(id);
+  await hub.broadcastChannel(Number(ch.id), { type: 'app.updated', app: { ...await appUser('github'), channel_id: null } });
+  return { ...linkRow((await db.q('SELECT * FROM app_links WHERE id = $1', [id])).rows[0]), setup };
 }
 
 const changed = (channelId, app, item) => hub.broadcastChannel(Number(channelId), { type: 'app.item', item: `${app}:${item.kind}:${item.id}` });
@@ -118,7 +155,7 @@ const due = new Map();
 async function pollAll(everyMs) {
   const { rows } = await db.q('SELECT l.id, l.app FROM app_links l JOIN channels c ON c.id = l.channel_id AND c.archived_at IS NULL WHERE NOT l.paused ORDER BY l.id');
   const now = Date.now();
-  const ready = rows.filter(r => SOURCES[r.app] && (due.get(String(r.id)) || 0) <= now);
+  const ready = rows.filter(r => SOURCES[r.app]?.poll && (due.get(String(r.id)) || 0) <= now);
   const live = new Set(rows.map(r => String(r.id)));
   for (const id of due.keys()) if (!live.has(id)) due.delete(id);
   const next = async () => {
@@ -182,7 +219,7 @@ async function channelFor(req) {
 }
 
 const catalog = () => Object.entries(SOURCES).map(([id, s]) => ({
-  id, name: s.name, about: s.about, color: s.color, defaults: s.defaults, targets: !!s.targets, events: s.events.map(([key, label]) => ({ id: key, label })),
+  id, name: s.name, about: s.about, color: s.color, defaults: s.defaults, targets: !!s.targets, pushed: !!s.pushed, events: s.events.map(([key, label]) => ({ id: key, label })),
 }));
 const linkRow = l => ({
   id: Number(l.id), app: l.app, target: l.target, targetName: l.target_name, events: l.events, paused: l.paused,
@@ -207,12 +244,14 @@ router.put('/channels/:id/:app', wrap(async (req, res) => {
   const b = req.body || {};
   const events = Array.isArray(b.events) ? s.events.map(([id]) => id).filter(id => b.events.includes(id)) : s.defaults;
   const options = s.optionsOf ? s.optionsOf(b.options) : {};
-  const target = s.targets ? String(b.target || '').slice(0, 200) : '';
+  if (s.pushed && !b.target) return res.json(await addGithub(req, ch, events));
+  const target = s.targets || s.pushed ? String(b.target || '').slice(0, 200) : '';
   const same = (await db.q('SELECT * FROM app_links WHERE channel_id = $1 AND app = $2 AND target = $3', [ch.id, app, target])).rows[0];
   if (same && !same.paused && (Number(same.linked_by) === Number(req.user.id) || events.every(e => same.events.includes(e)))) {
     const row = (await db.q('UPDATE app_links SET events = $2, options = $3 WHERE id = $1 RETURNING *', [same.id, events, JSON.stringify(options)])).rows[0];
     if (row) return res.json(linkRow(row));
   }
+  if (s.pushed) throw same && !same.paused ? fail(403, 'Only the person who added it can turn on more updates.') : fail(409, 'Remove this one, then add GitHub again to get a new address.');
   let targetName = '';
   if (s.targets) {
     const t = (await s.targets(req.identity, req.user)).find(x => x.id === target);
@@ -239,7 +278,7 @@ router.put('/channels/:id/:app', wrap(async (req, res) => {
 router.delete('/channels/:id/links/:link', wrap(async (req, res) => {
   const ch = await channelFor(req);
   const row = (await db.q('DELETE FROM app_links WHERE channel_id = $1 AND id = $2 RETURNING *', [ch.id, Number(req.params.link) || 0])).rows[0];
-  if (row && SOURCES[row.app]) await post(row.app, ch.id, `**${plain(req.user.name)}** removed ${titled(row)} from this channel.`);
+  if (row && SOURCES[row.app] && (row.target_name || !SOURCES[row.app].pushed)) await post(row.app, ch.id, `**${plain(req.user.name)}** removed ${titled(row)} from this channel.`);
   res.json({ ok: true });
 }));
 
@@ -309,4 +348,4 @@ router.post('/messages/:message/reply', wrap(async (req, res) => {
 
 router.use((err, req, res, next) => err.status ? res.status(err.status).json({ error: err.message }) : next(err));
 
-module.exports = { router, start, pollAll, take, APP_NAMES: Object.values(SOURCES).map(s => s.name) };
+module.exports = { router, start, pollAll, take, github: fromGithub, APP_NAMES: Object.values(SOURCES).map(s => s.name) };

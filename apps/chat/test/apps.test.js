@@ -153,7 +153,7 @@ test('suite apps in channels', { skip: !url && 'TEST_DATABASE_URL not set' }, as
     assert.match((await ben('PUT', `/apps/channels/${r.id}/desk`, {})).body.error, /every ticket/);
     assert.equal((await cat('PUT', `/apps/channels/${r.id}/desk`, {})).status, 403);
     assert.match((await r.ask(ann, '@Desk')).body, /isn’t in this channel/);
-    assert.deepEqual((await ann('GET', `/apps/channels/${r.id}`)).body.apps.map(a => a.id), ['desk', 'crm', 'calendar', 'status']);
+    assert.deepEqual((await ann('GET', `/apps/channels/${r.id}`)).body.apps.map(a => a.id), ['desk', 'crm', 'calendar', 'status', 'github']);
   });
 
   await t.test('Desk: new tickets, replies in the thread, and acting from chat', async () => {

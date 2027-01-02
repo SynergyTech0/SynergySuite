@@ -34,6 +34,7 @@ async function main() {
   await db.migrate();
 
   const app = express();
+  app.use('/hooks/github', suiteApps.github);
   baseApp(app, express);
 
   // Admin center over the internal network: COMPLIANCE_TOKEN instead of the gateway identity.
