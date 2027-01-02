@@ -25,6 +25,9 @@ const MSG_COLS = `m.id, m.channel_id, m.user_id, m.parent_id, m.body,
      FROM planner_cards pc WHERE pc.message_id = m.id) AS planner,
   (SELECT json_build_object('app', ai.app, 'key', ai.app || ':' || ai.kind || ':' || ai.item_id)
      FROM app_items ai WHERE ai.message_id = m.id) AS app_item,
+  (SELECT json_build_object('id', hd.id, 'startedAt', hd.started_at, 'endedAt', hd.ended_at,
+      'everyone', (SELECT json_agg(hp.user_id) FROM huddle_people hp WHERE hp.huddle_id = hd.id))
+     FROM huddles hd WHERE hd.message_id = m.id) AS huddle,
   EXISTS (SELECT 1 FROM pins pn WHERE pn.message_id = m.id) AS pinned`;
 
 async function messageRow(id) {

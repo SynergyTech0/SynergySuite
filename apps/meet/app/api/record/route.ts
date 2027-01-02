@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { EgressClient, EncodedFileOutput, EncodedFileType } from "livekit-server-sdk";
 import { getServerSession } from "@/lib/session";
+import { huddleRefusal } from "@/lib/huddles";
 import { livekitApiUrl } from "@/lib/livekit";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +44,8 @@ export async function POST(req: Request) {
 
   const { room, action } = await req.json().catch(() => ({}));
   if (!room || !action) return NextResponse.json({ error: "room + action required" }, { status: 400 });
+  const refused = await huddleRefusal(room, session.user.email);
+  if (refused) return NextResponse.json({ error: refused.error }, { status: refused.status });
 
   const egress = client();
   try {

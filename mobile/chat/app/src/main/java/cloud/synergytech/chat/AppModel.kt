@@ -48,7 +48,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
-import java.util.UUID
 
 enum class Stage { WELCOME, SIGNING_IN, READY }
 
@@ -498,11 +497,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun whiteboard(here: Channel, go: (String) -> Unit) = act { go(calls.whiteboard(here.id).url) }
 
-    fun huddle(here: Channel, go: (String) -> Unit) = act {
-        val url = "${sibling("meet")}/room/chat-${here.id}-${UUID.randomUUID().toString().take(8)}"
-        add(calls.send(here.id, "📞 started a huddle — [Join the call]($url)", null, null))
-        go(url)
-    }
+    fun huddle(here: Channel, go: (String) -> Unit) = act { go(calls.huddle(here.id).url) }
 
     fun sibling(name: String) = siblingOf(BuildConfig.SERVER, name)
 

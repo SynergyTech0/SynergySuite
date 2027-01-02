@@ -3,6 +3,7 @@ import { AccessToken } from "livekit-server-sdk";
 import crypto from "crypto";
 import { getServerSession } from "@/lib/session";
 import { livekitWsUrl } from "@/lib/livekit";
+import { huddleAccess, isHuddle } from "@/lib/huddles";
 
 /**
  * Mint short-lived TURN credentials for our coturn server (use-auth-secret / ephemeral scheme).
@@ -61,6 +62,13 @@ export async function POST(req: Request) {
   const session = await getServerSession();
   const isStaff = Boolean(session?.user?.email);
 
+  let title: string | undefined;
+  if (isHuddle(room)) {
+    const access = await huddleAccess(room, session?.user?.email);
+    if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
+    title = access.title;
+  }
+
   let identity: string;
   let name: string;
   let canPublish = true;
@@ -106,6 +114,7 @@ export async function POST(req: Request) {
     url: livekitWsUrl(),
     identity,
     isStaff,
+    title,
     iceServers: turnIceServers(identity),
   });
 }

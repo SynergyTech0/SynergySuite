@@ -61,6 +61,14 @@ export function inAppReducer(state, action) {
 
 export const interruptsCall = (state, place) => place.call && state.apps.some(a => a.call && a.key === place.key && a.url !== place.url);
 
+export function callRequest(event, apps, frames) {
+  const type = event.data?.type;
+  if (type !== 'synergy:left' && type !== 'synergy:thread') return null;
+  const from = apps.find(a => a.call && frames.get(a.key)?.contentWindow === event.source);
+  if (!from || event.origin !== new URL(from.url).origin) return null;
+  return { type, app: from };
+}
+
 export function openRequest(event, apps, frames, loc = location) {
   if (event.data?.type !== 'synergy:open' || typeof event.data.url !== 'string') return null;
   const from = apps.find(a => frames.get(a.key)?.contentWindow === event.source);

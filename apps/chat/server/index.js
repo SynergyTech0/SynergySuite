@@ -14,6 +14,7 @@ const hooks = require('./hooks');
 const files = require('./files');
 const people = require('./people');
 const later = require('./later');
+const huddles = require('./huddles');
 
 const { identify, optionsFromEnv } = require('@synergy/identity');
 const { baseApp, errorHandler, serveSpa } = require('@synergy/server');
@@ -40,6 +41,7 @@ async function main() {
   // Admin center over the internal network: COMPLIANCE_TOKEN instead of the gateway identity.
   app.use('/api/compliance', compliance.router);
   // Groups app over the internal network: PROXY_SHARED_SECRET, never forwarded by the gateway.
+  app.use('/api/svc/huddles', huddles.service);
   app.use('/api/svc', teams.router);
 
   app.use('/hooks', hooks.incoming);
@@ -60,6 +62,7 @@ async function main() {
   app.use('/api', files.router);
   app.use('/api', people.router);
   app.use('/api', later.router);
+  app.use('/api', huddles.router);
   app.use('/api', api);
 
   app.use(errorHandler('chat'));

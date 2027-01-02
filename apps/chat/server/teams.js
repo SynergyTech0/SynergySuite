@@ -284,4 +284,4 @@ router.post('/as/channels/:id/messages', wrap(async (req, res) => {
 // Anything else under /api/svc is not ours; never fall through to the signed-in API.
 router.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
-module.exports = { router };
+module.exports = { router, fromSuiteServer };

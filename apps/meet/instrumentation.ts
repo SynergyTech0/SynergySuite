@@ -5,5 +5,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { startTranscriber } = await import("./lib/transcriber");
     startTranscriber();
+    const { startHuddleWatch } = await import("./lib/huddles");
+    startHuddleWatch();
   }
 }
