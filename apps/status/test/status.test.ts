@@ -55,6 +55,7 @@ describe.skipIf(!url)("status", async () => {
       ["API", false],
     ]);
     expect(rows[1].last_status).toBe(500);
+    expect((await m.monitorsNow()).map((r) => [r.name, r.up, r.last_status])).toEqual(rows.map((r) => [r.name, r.up, r.last_status]));
     const checks = await m.recentChecks(down.id);
     expect(checks).toHaveLength(1);
     await q("UPDATE monitors SET last_checked_at = now() - interval '2 hours'");

@@ -61,6 +61,13 @@ export const api = {
   hookChange: (id, hook, b) => req('PATCH', `/api/hooks/channels/${id}/${hook}`, b),
   hookAddress: (id, hook) => req('POST', `/api/hooks/channels/${id}/${hook}/address`),
   hookRemove: (id, hook) => req('DELETE', `/api/hooks/channels/${id}/${hook}`),
+  channelApps: id => req('GET', `/api/apps/channels/${id}`),
+  channelAppAdd: (id, app, b) => req('PUT', `/api/apps/channels/${id}/${app}`, b),
+  channelAppRemove: (id, link) => req('DELETE', `/api/apps/channels/${id}/links/${link}`),
+  appTargets: app => req('GET', `/api/apps/${app}/targets`),
+  appItem: message => req('GET', `/api/apps/messages/${message}`),
+  appItemChange: (message, action, value) => req('PATCH', `/api/apps/messages/${message}`, { action, value }),
+  appItemReply: (message, body, email) => req('POST', `/api/apps/messages/${message}/reply`, { body, email }),
   plannerCreate: (id, card) => req('POST', `/api/planner/channels/${id}/cards`, card),
   fileUrl: (id, file) => `/api/channels/${id}/files/${file}${DEV_AS ? `?as=${encodeURIComponent(DEV_AS)}` : ''}`,
   upload: async (id, file) => {

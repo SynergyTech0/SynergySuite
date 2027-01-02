@@ -70,6 +70,15 @@ export async function listMonitors(): Promise<MonitorRow[]> {
   );
 }
 
+export type MonitorNow = Monitor & Pick<MonitorRow, "up" | "last_status" | "last_error">;
+
+export async function monitorsNow(): Promise<MonitorNow[]> {
+  return q<MonitorNow>(
+    `SELECT id::text, name, url, expect_status, interval_sec, active, public, sort, created_at, last_checked_at, last_ok AS up, last_status, last_error
+     FROM monitors ORDER BY sort, id`,
+  );
+}
+
 export async function getMonitor(id: string): Promise<Monitor> {
   const [m] = await q<Monitor>(`SELECT id::text, name, url, expect_status, interval_sec, active, public, sort, created_at, last_checked_at FROM monitors WHERE id = $1`, [monitorId(id)]);
   if (!m) throw new UserError("Not found", 404);
@@ -141,7 +150,7 @@ export async function runCheck(m: Pick<Monitor, "id" | "url" | "expect_status">)
      RETURNING id::text, ok, status_code, latency_ms, error, checked_at`,
     [m.id, ok, r.status, r.latencyMs, r.error],
   );
-  await q(`UPDATE monitors SET last_checked_at = $2 WHERE id = $1`, [m.id, c.checked_at]);
+  await q(`UPDATE monitors SET last_checked_at = $2, last_ok = $3, last_status = $4, last_error = $5 WHERE id = $1`, [m.id, c.checked_at, ok, r.status, r.error]);
   return c;
 }
 

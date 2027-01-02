@@ -66,6 +66,21 @@ person who asked, so it can only see and change what they can.
 and `PLANNER_POLL_MS` (default 5000) are optional, and so are `PLANNER_ALERT_MS` (default 30000) and `CHAT_TIMEZONE`
 (default UTC), which sets when a day's due cards are sent: from 08:00.
 
+## Suite apps in channels
+
+`server/apps.js` and `server/app-sources.js` add Desk, CRM, Calendar and Status to a channel (channel menu, "Add an app").
+Chat calls each app as the signed-in person, like Planner above, so each app's own access applies.
+
+- Updates come from what the person who added the app can see, and everyone in the channel sees them. They stop, with a
+  notice, when that person leaves the channel or loses access. Desk can only be added by an agent who sees every ticket.
+- A new ticket can be answered, assigned or closed from its message, and a lead or deal moved on. Each person sees and does
+  only what the app lets them. A Desk reply is a staff note unless "Email" is chosen.
+- `@Desk printer`, `@CRM Acme`, `@Calendar tomorrow` and `@Status` answer in a thread, where the app has been added.
+  Desk, CRM and Status use the access of the person who asked. Calendar shows the calendars added to the channel.
+
+`DESK_INTERNAL_URL`, `CRM_INTERNAL_URL`, `CALENDAR_INTERNAL_URL` and `STATUS_INTERNAL_URL` default to `http://<app>:<port>`.
+`APPS_POLL_MS` (default 5000) scales how often apps are checked. `CHAT_TIMEZONE` also sets the morning list's and reminders' times.
+
 ## Files
 
 Files shared in a channel are kept in Drive (`server/files.js`). A channel gets its own Drive library with its first
