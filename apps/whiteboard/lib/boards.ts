@@ -132,6 +132,16 @@ export async function getBoard(me: Me, id: string, opts: { visit?: boolean } = {
   return toBoard(r, me.email);
 }
 
+export async function guestBoard(source: string, id: string): Promise<Board> {
+  if (!UUID.test(id)) throw new UserError("Not found", 404);
+  const [r] = await q<Row>(
+    `SELECT ${COLS}, 'editor' AS member_role FROM boards b WHERE b.id = $1 AND b.source = $2 AND b.held_deleted_at IS NULL`,
+    [id, source],
+  );
+  if (!r) throw new UserError("Not found", 404);
+  return { ...toBoard(r, ""), owner: "", modifiedBy: null };
+}
+
 /** Rename (editors) or change who the link lets in (the owner). */
 export async function updateBoard(me: Me, id: string, patch: { title?: unknown; linkAccess?: unknown }): Promise<Board> {
   if (patch.title !== undefined) {

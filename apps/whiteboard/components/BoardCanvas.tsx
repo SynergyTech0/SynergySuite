@@ -58,12 +58,13 @@ const THUMB_MS = 20_000;
  * with Excalidraw's own reconciler, and cursors and selections travel through awareness.
  */
 export default function BoardCanvas({
-  board, me, collabUrl, readOnly, onStatus, onPeers, onReady, onToast,
+  board, me, collabUrl, readOnly, guest, onStatus, onPeers, onReady, onToast,
 }: {
   board: Board;
   me: { email: string; name: string };
   collabUrl: string;
   readOnly: boolean;
+  guest?: boolean;
   onStatus: (s: Status) => void;
   onPeers: (p: Peer[]) => void;
   onReady: (a: CanvasActions) => void;
@@ -273,7 +274,7 @@ export default function BoardCanvas({
 
   // ---- a small picture of the board for the board list ----
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || guest) return;
     const timer = setInterval(async () => {
       const ex = apiRef.current;
       if (!ex || !dirtySince.current) return;
@@ -297,7 +298,7 @@ export default function BoardCanvas({
       }
     }, THUMB_MS);
     return () => clearInterval(timer);
-  }, [board.id, readOnly]);
+  }, [board.id, readOnly, guest]);
 
   /** Adds skeleton shapes centred where the person is looking, as one undoable step. */
   async function insert(items: Skeleton[], opts: { select?: boolean; at?: "centre" | "as-is" } = {}) {

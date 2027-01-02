@@ -32,10 +32,10 @@ async function wanted(channelId) {
   const ch = (await db.q('SELECT id, kind, name, created_by, archived_at, canvas_url, canvas_synced, canvas_edit FROM channels WHERE id = $1', [channelId])).rows[0];
   if (!ch) throw fail(404, 'not found');
   const people = (await db.q(
-    `SELECT DISTINCT u.id, u.email, u.name, u.is_app FROM users u
+    `SELECT DISTINCT u.id, u.email, u.name, u.is_app, u.is_guest FROM users u
       WHERE u.id IN (SELECT user_id FROM channel_members WHERE channel_id = $1)
          OR u.id IN (SELECT user_id FROM channel_hooks WHERE channel_id = $1) ORDER BY u.email`, [channelId])).rows;
-  const edits = p => !ch.archived_at && (ch.canvas_edit !== 'managers' || Number(p.id) === Number(ch.created_by));
+  const edits = p => !p.is_guest && !ch.archived_at && (ch.canvas_edit !== 'managers' || Number(p.id) === Number(ch.created_by));
   const title = ch.kind === 'dm' ? `${people.filter(p => !p.is_app).map(p => p.name).join(', ')} (canvas)` : `#${ch.name} canvas`;
   const body = { source: `chat:${ch.id}`, title: title.slice(0, 120), people: people.map(p => ({ email: p.email, name: p.name, role: edits(p) ? 'editor' : 'viewer' })) };
   return { ch, people, body, mark: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
@@ -123,7 +123,10 @@ router.patch('/channels/:id/canvas', wrap(async (req, res) => {
   res.json({ edit });
 }));
 
-router.get('/channels/:id/canvas/content', wrap(async (req, res) => res.json(await content(await here(req), req.user))));
+router.get('/channels/:id/canvas/content', wrap(async (req, res) => {
+  const out = await content(await here(req), req.user);
+  res.json(req.user.is_guest ? { title: out.title, markdown: out.markdown, modifiedAt: out.modifiedAt } : out);
+}));
 
 router.post('/channels/:id/canvas/content', wrap(async (req, res) => {
   const id = await here(req);

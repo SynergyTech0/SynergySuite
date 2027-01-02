@@ -158,7 +158,7 @@ export function HuddlesModal({ huddles, workspaceId, places, labelOf, me, usersB
         {recent?.length === 0 && !problem && <p className="modal-sub">Huddles you could join show here after they end.</p>}
         {problem && <p className="planner-problem" role="alert">{problem}</p>}
         <div className="modal-actions">
-          <button type="button" onClick={onMeet}>Open SynergyMeet</button>
+          {onMeet && <button type="button" onClick={onMeet}>Open SynergyMeet</button>}
           <button type="button" onClick={onClose}>Close</button>
         </div>
       </div>

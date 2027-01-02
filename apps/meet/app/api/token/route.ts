@@ -3,7 +3,7 @@ import { AccessToken } from "livekit-server-sdk";
 import crypto from "crypto";
 import { getServerSession } from "@/lib/session";
 import { livekitWsUrl } from "@/lib/livekit";
-import { huddleAccess, isHuddle } from "@/lib/huddles";
+import { type Guest, huddleAccess, isHuddle, openRoom } from "@/lib/huddles";
 
 /**
  * Mint short-lived TURN credentials for our coturn server (use-auth-secret / ephemeral scheme).
@@ -60,20 +60,27 @@ export async function POST(req: Request) {
   }
 
   const session = await getServerSession();
-  const isStaff = Boolean(session?.user?.email);
+  const ticket = typeof body.ticket === "string" && body.ticket.length < 1000 ? body.ticket : undefined;
+  const isStaff = Boolean(session?.user?.email) && !(ticket && isHuddle(room));
 
   let title: string | undefined;
+  let invited: Guest | undefined;
   if (isHuddle(room)) {
-    const access = await huddleAccess(room, session?.user?.email);
+    const access = await huddleAccess(room, session?.user?.email, { ticket });
     if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
     title = access.title;
+    invited = access.guest;
   }
 
   let identity: string;
   let name: string;
   let canPublish = true;
 
-  if (isStaff) {
+  if (invited) {
+    identity = invited.email;
+    name = invited.name;
+    await openRoom(room).catch((e) => console.warn("[huddles] couldn’t open the room:", (e as Error).message));
+  } else if (isStaff) {
     identity = session!.user!.email!;
     name = session!.user!.name || session!.user!.email!;
   } else {

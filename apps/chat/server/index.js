@@ -18,6 +18,7 @@ const ai = require('./ai');
 const huddles = require('./huddles');
 const canvas = require('./canvas');
 const templates = require('./templates');
+const guests = require('./guests');
 
 const { identify, optionsFromEnv } = require('@synergy/identity');
 const { baseApp, errorHandler, serveSpa } = require('@synergy/server');
@@ -46,9 +47,13 @@ async function main() {
   // Groups app over the internal network: PROXY_SHARED_SECRET, never forwarded by the gateway.
   app.use('/api/svc/huddles', huddles.service);
   app.use('/api/svc/canvas', canvas.service);
+  app.use('/api/svc/guests', guests.service);
   app.use('/api/svc', teams.router);
 
   app.use('/hooks', hooks.incoming);
+
+  app.use('/guest/api', guests.guestRouter, files.router, people.router, later.router, huddles.router, canvas.router, api);
+  app.use('/guest/api', (req, res) => res.status(404).json({ error: 'not found' }));
 
   app.use('/api', async (req, res, next) => {
     try {
@@ -70,17 +75,29 @@ async function main() {
   app.use('/api', huddles.router);
   app.use('/api', canvas.router);
   app.use('/api', templates.router);
+  app.use('/api', guests.router);
   app.use('/api', api);
 
   app.use(errorHandler('chat'));
 
-  serveSpa(app, express, path.join(__dirname, '..', 'web', 'dist'), { appId: 'chat' });
+  const dist = path.join(__dirname, '..', 'web', 'dist');
+  app.get(['/guest', '/guest/*'], (req, res) => {
+    res.set({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "frame-ancestors 'none'" });
+    res.sendFile(path.join(dist, 'index.html'), { cacheControl: false });
+  });
+  serveSpa(app, express, dist, { appId: 'chat' });
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', async (req, socket, head) => {
     try {
+      if (/^\/guest\/ws(\?|$)/.test(req.url)) {
+        const guest = guests.sameSite(req) && await guests.sessionOf(req);
+        if (guest) return wss.handleUpgrade(req, socket, head, ws => hub.addClient(ws, guest));
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        return socket.destroy();
+      }
       if (!req.url.startsWith('/ws')) return socket.destroy();
       const ident = identifyRequest(req);
       if (!ident) {
@@ -102,6 +119,7 @@ async function main() {
   suiteApps.start();
   files.start();
   canvas.start();
+  guests.start();
   await later.start();
 }
 

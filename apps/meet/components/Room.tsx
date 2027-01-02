@@ -603,7 +603,7 @@ export default function Room({
         {/* someone opened the meeting whiteboard: everyone signed in can join it */}
         {wbNotice && !breakoutMsg && !inBreakout && (
           <div className="bkbanner">
-            <span>{wbNotice}{isStaff ? "" : ". Sign in to the suite to draw on it."}</span>
+            <span>{wbNotice}{isStaff || inChat ? "" : ". Sign in to the suite to draw on it."}</span>
             {isStaff && (
               <button className="bkreturn" onClick={() => openWhiteboard(false)} disabled={wbBusy}>Open whiteboard</button>
             )}

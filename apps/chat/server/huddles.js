@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const hub = require('./ws');
 const hooks = require('./hooks');
+const guests = require('./guests');
 const { fromSuiteServer } = require('./teams');
 const { appUrl } = require('@synergy/config');
 
@@ -21,6 +22,7 @@ const COLS = `h.id::int AS id, h.channel_id::int AS "channelId", h.message_id::i
   COALESCE((SELECT json_agg(p.user_id) FROM huddle_people p WHERE p.huddle_id = h.id), '[]'::json) AS everyone`;
 const plain = h => ({ ...h, here: h.endedAt ? [] : h.here.map(Number), everyone: h.everyone.map(Number) });
 const urlOf = room => `${appUrl('meet')}/room/${room}`;
+const urlFor = (user, channelId, room) => urlOf(room) + (user.is_guest ? `#guest=${guests.ticket(user, 'huddle', channelId)}` : '');
 
 const one = async id => plain((await db.q(`SELECT ${COLS} FROM huddles h WHERE h.id = $1`, [id])).rows[0]);
 const liveIn = async channelId => (await db.q('SELECT id, room FROM huddles WHERE channel_id = $1 AND ended_at IS NULL', [channelId])).rows[0];
@@ -59,7 +61,7 @@ router.post('/channels/:id/huddle', wrap(async (req, res) => {
   const channelId = await member(req, req.params.id);
   await db.openChannel(channelId);
   const now = await liveIn(channelId);
-  if (now) return res.json({ url: urlOf(now.room), started: false, huddle: await one(now.id) });
+  if (now) return res.json({ url: urlFor(req.user, channelId, now.room), started: false, huddle: await one(now.id) });
 
   const room = `huddle-${crypto.randomBytes(16).toString('hex')}`;
   let id;
@@ -68,7 +70,7 @@ router.post('/channels/:id/huddle', wrap(async (req, res) => {
   } catch (e) {
     const first = e.code === '23505' && await liveIn(channelId);
     if (!first) throw e;
-    return res.json({ url: urlOf(first.room), started: false, huddle: await one(first.id) });
+    return res.json({ url: urlFor(req.user, channelId, first.room), started: false, huddle: await one(first.id) });
   }
   const message = (await db.q('INSERT INTO messages (channel_id, user_id, body) VALUES ($1,$2,$3) RETURNING id',
     [channelId, req.user.id, `📞 started a huddle: [Join the huddle](${urlOf(room)})`])).rows[0];
@@ -77,7 +79,7 @@ router.post('/channels/:id/huddle', wrap(async (req, res) => {
   const huddle = await tell(id);
   const { kind } = (await db.q('SELECT kind FROM channels WHERE id = $1', [channelId])).rows[0];
   if (kind === 'dm') await ring(huddle, req.user, await db.memberIds(channelId));
-  res.json({ url: urlOf(room), started: true, huddle });
+  res.json({ url: urlFor(req.user, channelId, room), started: true, huddle });
 }));
 
 router.post('/huddles/:id/invite', wrap(async (req, res) => {
@@ -110,12 +112,15 @@ async function joinable(name) {
 service.post('/access', wrap(async (req, res) => {
   const h = await joinable(req.body?.room);
   if (!h) return res.json({ ok: false, error: 'This huddle has ended. Start a new one from the conversation.' });
-  const email = String(req.body.email || '').trim().toLowerCase();
+  const ticket = req.body.ticket;
+  const guest = ticket ? await guests.access(ticket, 'huddle') : null;
+  if (ticket && Number(guest?.channelId) !== Number(h.channel_id)) return res.json({ ok: false, error: 'Your guest access to this conversation has ended.' });
+  const email = guest ? guest.email : String(req.body.email || '').trim().toLowerCase();
   const { rowCount } = await db.q(
     `SELECT 1 FROM channel_members cm JOIN users u ON u.id = cm.user_id WHERE cm.channel_id = $1 AND lower(u.email) = $2`, [h.channel_id, email]);
   if (!rowCount) return res.json({ ok: false, error: 'Only people in the conversation can join its huddle.' });
   const c = (await db.q('SELECT kind, name FROM channels WHERE id = $1', [h.channel_id])).rows[0];
-  res.json({ ok: true, title: c.kind === 'dm' ? 'Huddle' : `Huddle in #${c.name}` });
+  res.json({ ok: true, title: c.kind === 'dm' ? 'Huddle' : `Huddle in #${c.name}`, ...(guest ? { guest: { email: guest.email, name: guest.name } } : {}) });
 }));
 
 async function report(rooms) {

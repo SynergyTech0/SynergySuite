@@ -302,3 +302,24 @@ CREATE TABLE IF NOT EXISTS huddle_people (
     left_at     TIMESTAMPTZ,
     PRIMARY KEY (huddle_id, user_id)
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS guest_email TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS guest_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS guest_joined_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS users_guest_uq ON users (guest_by, guest_email) WHERE is_guest;
+CREATE TABLE IF NOT EXISTS guest_channels (
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    expires_at  TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, channel_id)
+);
+CREATE INDEX IF NOT EXISTS guest_channels_channel_idx ON guest_channels (channel_id);
+CREATE TABLE IF NOT EXISTS guest_keys (
+    hash        TEXT PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS guest_keys_user_idx ON guest_keys (user_id);

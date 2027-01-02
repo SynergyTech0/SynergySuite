@@ -26,7 +26,11 @@ export default function RoomPage() {
   const [framed, setFramed] = useState(false);
   const { userChoices } = usePersistentUserChoices();
   const enteredRef = useRef(false);
-  useEffect(() => { setFramed(window.self !== window.top); }, []);
+  const [ticket, setTicket] = useState<string | undefined>();
+  useEffect(() => {
+    setFramed(window.self !== window.top);
+    setTicket(new URLSearchParams(window.location.hash.slice(1)).get("guest") || undefined);
+  }, []);
 
   // Hard-release every camera/mic the page is holding. LiveKit only auto-stops tracks it created
   // itself; PreJoin's lobby-preview tracks are "user-provided", so muting/leaving never turns the
@@ -76,7 +80,7 @@ export default function RoomPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // Staff identity comes from the session server-side; the guest name is what they typed here.
-        body: JSON.stringify({ room: name, guestName: isStaff ? undefined : c.username }),
+        body: JSON.stringify({ room: name, guestName: isStaff ? undefined : c.username, ticket }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Could not join"); return; }
@@ -86,7 +90,7 @@ export default function RoomPage() {
       setChoices(c);
       setConn(data);
     },
-    [name, isStaff, releaseAllMedia],
+    [name, isStaff, ticket, releaseAllMedia],
   );
 
   const enterHuddle = useCallback(() => {
@@ -95,10 +99,10 @@ export default function RoomPage() {
   }, [onPreJoin, userChoices, session]);
 
   useEffect(() => {
-    if (!huddle || !framed || status !== "authenticated" || enteredRef.current) return;
+    if (!huddle || !framed || (!ticket && status !== "authenticated") || enteredRef.current) return;
     enteredRef.current = true;
     enterHuddle();
-  }, [huddle, framed, status, enterHuddle]);
+  }, [huddle, framed, ticket, status, enterHuddle]);
 
   const leave = useCallback(() => {
     if (switchingRef.current) return;
@@ -117,7 +121,7 @@ export default function RoomPage() {
         const res = await fetch("/api/token", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ room: target, guestName: isStaff ? undefined : choices.username }),
+          body: JSON.stringify({ room: target, guestName: isStaff ? undefined : choices.username, ticket }),
         });
         const data = await res.json();
         if (!res.ok) { setError(data.error || "Could not switch rooms"); return; }
@@ -127,7 +131,7 @@ export default function RoomPage() {
         setTimeout(() => { switchingRef.current = false; }, 2500);
       }
     },
-    [choices, activeRoom, isStaff],
+    [choices, activeRoom, isStaff, ticket],
   );
 
   if (conn && choices) {
@@ -164,7 +168,7 @@ export default function RoomPage() {
       <div className="shell">
         <div className="center">
           <div className="card huddle-wait" role="status">
-            {status === "unauthenticated" ? <p className="sub">Sign in to join this huddle.</p>
+            {status === "unauthenticated" && !ticket ? <p className="sub">Sign in to join this huddle.</p>
               : error ? <><div className="err">{error}</div><button className="btn primary" onClick={enterHuddle}>Try again</button></>
                 : <p className="sub">Joining the huddle…</p>}
           </div>
