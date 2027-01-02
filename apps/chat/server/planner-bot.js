@@ -377,6 +377,7 @@ async function handOff({ who, user, ch, parentId, agent, cardId, request }) {
     ...String(k.description || '').slice(0, 3000).split('\n').filter(s => s.trim()).map(s => `> ${s}`),
     ...(comments.length ? ['> Comments:', ...comments] : []),
   ].join('\n');
+  await db.openChannel(ch.id);
   const dlp = await compliance.checkMessageDlp(user, { channelId: Number(ch.id), text: body, reply: !!parentId });
   if (dlp.refuse) throw fail(422, 'Your organization’s rules don’t allow sharing that card here.');
   const { rows } = await db.q('INSERT INTO messages (channel_id, user_id, parent_id, body) VALUES ($1,$2,$3,$4) RETURNING id',
@@ -454,10 +455,9 @@ function tooMany(id) {
 async function reply(user, channelId, parentId, { body, card, asks = false }) {
   const dlp = await compliance.checkMessageDlp(user, { channelId: Number(channelId), text: body, reply: !!parentId });
   const shown = dlp.refuse ? 'Done, but your organization’s rules keep the details out of this conversation. They’re in Planner.' : body;
-  const id = await board.insertPost(db.q, channelId, shown, {
+  const id = await board.savePost(channelId, shown, {
     parentId, card: card && !dlp.refuse ? { boardId: card.boardId, cardId: card.id, key: card.issueKey } : undefined,
-  });
-  await db.q('INSERT INTO planner_replies (message_id, user_id, asks) VALUES ($1,$2,$3)', [id, user.id, asks]);
+  }, (q, id) => q('INSERT INTO planner_replies (message_id, user_id, asks) VALUES ($1,$2,$3)', [id, user.id, asks]));
   dlp.report?.(id);
   await board.announce(channelId, id);
   return id;

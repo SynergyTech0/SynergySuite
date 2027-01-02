@@ -5,6 +5,7 @@ const hub = require('./ws');
 const compliance = require('./compliance');
 const outbound = require('./outbound');
 const files = require('./files');
+const whiteboard = require('./whiteboard');
 const { appUrl } = require('@synergy/config');
 
 const wrap = fn => (req, res, next) => fn(req, res).catch(next);
@@ -55,6 +56,7 @@ async function allowedHere(h, text, parentId) {
 async function say(h, text, thread) {
   const body = String(text ?? '').slice(0, 8000).trim();
   if (!body) throw fail(400, 'Send JSON with a "text" field.');
+  await db.openChannel(h.channel_id);
   const parentId = await rootOf(h, thread);
   const dlp = await allowedHere(h, body, parentId);
   const m = await insert(h.channel_id, h.user_id, body, parentId);
@@ -73,20 +75,58 @@ function tooMany(id) {
 }
 
 const incoming = express.Router();
-incoming.post('/:token', wrap(async (req, res) => {
+async function caller(req, res) {
   const h = (await db.q(`${HOOK} WHERE h.token_hash = $1`, [sha(req.params.token)])).rows[0];
   if (!h) throw fail(404, 'This webhook address isn’t in use.');
   if (!h.here) throw fail(403, 'The person who added this webhook left the channel.');
   if (tooMany(Number(h.id))) { res.set('Retry-After', '60'); throw fail(429, 'Too many messages. Try again in a minute.'); }
+  return h;
+}
+
+const emailOf = async h => (await db.q('SELECT email FROM users WHERE id = $1', [h.user_id])).rows[0].email;
+
+async function mayLeave(h, text) {
+  if (!(await compliance.policy.dlpSettings()).rules.some(r => r.enabled)) return true;
+  const host = h.out_url ? new URL(h.out_url).hostname : 'outside.invalid';
+  return (await compliance.policy.checkDlp({ text, recipients: [`webhook@${host}`] })).action === 'allow';
+}
+
+incoming.get('/:token/whiteboard', wrap(async (req, res) => {
+  const h = await caller(req, res);
+  const who = { id: h.user_id, email: await emailOf(h), name: h.name };
+  const board = await whiteboard.openBoard(h.channel_id, who);
+  const all = await whiteboard.drawing(board, who);
+  const view = h.out_url ? all : whiteboard.byAgents(all);
+  if (!await mayLeave(h, whiteboard.words(view).join('\n'))) throw fail(422, 'Your organization’s rules don’t allow this whiteboard to be read from outside.');
+  res.json({ ...view, url: board.url });
+}));
+
+incoming.post('/:token/whiteboard', wrap(async (req, res) => {
+  const h = await caller(req, res);
+  const input = req.body || {};
+  if (input.people && !h.out_url) throw fail(403, 'This webhook can only change what agents drew.');
+  await db.openChannel(h.channel_id);
+  const dlp = await whiteboard.checkDrawing({ id: h.created_by, email: h.creator_email }, h.channel_id, input);
+  if (dlp.refuse) throw fail(422, 'Your organization’s rules don’t allow that drawing.');
+  const who = { id: h.user_id, email: await emailOf(h), name: h.name };
+  const board = await whiteboard.openBoard(h.channel_id, who);
+  const { view: all, ...done } = await whiteboard.drawing(board, who, input);
+  dlp.report();
+  const view = h.out_url ? all : whiteboard.byAgents(all);
+  res.json({ ...done, ...(await mayLeave(h, whiteboard.words(view).join('\n')) ? { view } : {}), url: board.url });
+}));
+
+incoming.post('/:token', wrap(async (req, res) => {
+  const h = await caller(req, res);
   let { text, thread } = req.body || {};
   const name = req.query.name && files.cleanFileName(req.query.name);
   if (name) {
     if (req.is('json')) throw fail(415, 'Send the file with the content type application/octet-stream.');
     thread = req.query.thread;
+    await db.openChannel(h.channel_id);
     const caption = String(req.query.text ?? '').slice(0, 7000).trim();
     await allowedHere(h, `${name}\n${caption}`, await rootOf(h, thread));
-    const email = (await db.q('SELECT email FROM users WHERE id = $1', [h.user_id])).rows[0].email;
-    text = files.messageFor(await files.store({ email, name: h.name }, Number(h.channel_id), name, req, Number(req.headers['content-length']) || 0), caption);
+    text = files.messageFor(await files.store({ email: await emailOf(h), name: h.name }, Number(h.channel_id), name, req, Number(req.headers['content-length']) || 0), caption);
   }
   const m = await say(h, text, thread);
   res.json({ ok: true, id: Number(m.id), thread: Number(m.parent_id || m.id) });
@@ -189,6 +229,7 @@ const router = express.Router();
 async function channelFor(req) {
   const id = Number(req.params.id);
   if (!id || !await db.isMember(id, req.user.id)) throw fail(403, 'not a member');
+  if (['POST', 'PATCH'].includes(req.method)) await db.openChannel(id);
   const ch = (await db.q('SELECT id, kind, name FROM channels WHERE id = $1', [id])).rows[0];
   if (ch.kind === 'dm') throw fail(400, 'Webhooks belong to channels, not direct messages.');
   return ch;

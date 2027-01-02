@@ -12,6 +12,8 @@ const plannerBot = require('./planner-bot');
 const suiteApps = require('./apps');
 const hooks = require('./hooks');
 const files = require('./files');
+const people = require('./people');
+const later = require('./later');
 
 const { identify, optionsFromEnv } = require('@synergy/identity');
 const { baseApp, errorHandler, serveSpa } = require('@synergy/server');
@@ -55,6 +57,8 @@ async function main() {
   app.use('/api/apps', suiteApps.router);
   app.use('/api/hooks', hooks.router);
   app.use('/api', files.router);
+  app.use('/api', people.router);
+  app.use('/api', later.router);
   app.use('/api', api);
 
   app.use(errorHandler('chat'));
@@ -86,6 +90,7 @@ async function main() {
   plannerBot.start();
   suiteApps.start();
   files.start();
+  await later.start();
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

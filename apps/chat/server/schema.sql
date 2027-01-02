@@ -190,3 +190,74 @@ CREATE TABLE IF NOT EXISTS app_items (
     item_id     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS app_items_item_idx ON app_items (app, kind, item_id);
+
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+ALTER TABLE channel_members ADD COLUMN IF NOT EXISTS notify TEXT NOT NULL DEFAULT 'mentions';
+ALTER TABLE channel_members ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status_emoji TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status_until TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS dnd_until TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS dnd_from INT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS dnd_to INT;
+CREATE TABLE IF NOT EXISTS pins (
+    message_id  BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pins_channel_idx ON pins (channel_id);
+CREATE TABLE IF NOT EXISTS saved_messages (
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_id  BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, message_id)
+);
+CREATE TABLE IF NOT EXISTS reminders (
+    id          BIGSERIAL PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_id  BIGINT REFERENCES messages(id) ON DELETE CASCADE,
+    note        TEXT NOT NULL DEFAULT '',
+    due_at      TIMESTAMPTZ NOT NULL,
+    sent_at     TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS reminders_user_idx ON reminders (user_id);
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    parent_id   BIGINT REFERENCES messages(id) ON DELETE CASCADE,
+    subject     TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    reason      TEXT,
+    send_at     TIMESTAMPTZ NOT NULL,
+    state       TEXT NOT NULL DEFAULT 'waiting',
+    problem     TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS scheduled_messages_user_idx ON scheduled_messages (user_id);
+CREATE TABLE IF NOT EXISTS mention_groups (
+    id           BIGSERIAL PRIMARY KEY,
+    workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    handle       TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    created_by   BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (workspace_id, handle)
+);
+CREATE TABLE IF NOT EXISTS mention_group_members (
+    group_id    BIGINT NOT NULL REFERENCES mention_groups(id) ON DELETE CASCADE,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS custom_emoji (
+    id           BIGSERIAL PRIMARY KEY,
+    workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    type         TEXT NOT NULL,
+    data         TEXT NOT NULL,
+    created_by   BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (workspace_id, name)
+);

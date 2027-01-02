@@ -116,7 +116,7 @@ const changed = (channelId, app, item) => hub.broadcastChannel(Number(channelId)
 
 const due = new Map();
 async function pollAll(everyMs) {
-  const { rows } = await db.q('SELECT id, app FROM app_links WHERE NOT paused ORDER BY id');
+  const { rows } = await db.q('SELECT l.id, l.app FROM app_links l JOIN channels c ON c.id = l.channel_id AND c.archived_at IS NULL WHERE NOT l.paused ORDER BY l.id');
   const now = Date.now();
   const ready = rows.filter(r => SOURCES[r.app] && (due.get(String(r.id)) || 0) <= now);
   const live = new Set(rows.map(r => String(r.id)));
@@ -175,6 +175,7 @@ async function take(who, user, msg) {
 async function channelFor(req) {
   const id = Number(req.params.id);
   if (!id || !await db.isMember(id, req.user.id)) throw fail(403, 'You aren’t in this channel.');
+  if (req.method !== 'GET') await db.openChannel(id);
   const ch = (await db.q('SELECT id, kind FROM channels WHERE id = $1', [id])).rows[0];
   if (ch.kind === 'dm') throw fail(400, 'Apps are added to channels, not direct messages.');
   return ch;
@@ -258,6 +259,7 @@ async function shown(who, it, warning) {
 }
 
 async function change(req, it, fn) {
+  await db.openChannel(it.channel_id);
   const links = (await db.q('SELECT id FROM app_links WHERE channel_id = $1 AND app = $2 AND NOT paused ORDER BY id', [it.channel_id, it.app])).rows;
   const run = async () => {
     const out = await fn();
