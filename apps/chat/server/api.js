@@ -352,28 +352,47 @@ router.put('/messages/:id/pin', setPinned(true));
 router.delete('/messages/:id/pin', setPinned(false));
 
 // ---- whiteboard: the channel's board in the Whiteboard app, which every member can draw on ----
-router.post('/channels/:id/whiteboard', wrap(async (req, res) => {
-  const chId = Number(req.params.id);
-  if (!await db.isMember(chId, req.user.id)) return res.status(403).json({ error: 'not a member' });
-  const ch = (await db.q('SELECT id, kind, name FROM channels WHERE id = $1', [chId])).rows[0];
-  if (!ch) return res.status(404).json({ error: 'not found' });
-  await db.openChannel(chId);
-  const people = (await db.q(
-    'SELECT u.email FROM channel_members cm JOIN users u ON u.id = cm.user_id WHERE cm.channel_id = $1', [chId])).rows.map(r => r.email);
-  let board;
-  try {
-    board = await whiteboard.channelBoard(ch, req.user.email, people);
-  } catch (e) {
-    return res.status(e.status || 502).json({ error: e.message });
-  }
-  if (board.created) {
-    // Tell the channel, once, where its whiteboard is.
-    const body = `Started a whiteboard for everyone here: [Open the whiteboard](${board.url})`;
-    const { rows } = await db.q(
-      'INSERT INTO messages (channel_id, user_id, body) VALUES ($1,$2,$3) RETURNING id', [chId, req.user.id, body]);
-    hub.broadcastChannel(chId, { type: 'message.new', message: await messageRow(rows[0].id) });
-  }
+const boardWrap = fn => wrap((req, res) => fn(req, res).catch(e => {
+  if (!e.status) throw e;
+  res.status(e.status).json({ error: e.message });
+}));
+
+async function boardChannel(req) {
+  const id = Number(req.params.id);
+  if (!await db.isMember(id, req.user.id)) throw fail(403, 'not a member');
+  return id;
+}
+
+router.post('/channels/:id/whiteboard', boardWrap(async (req, res) => {
+  const board = await whiteboard.openBoard(await boardChannel(req), req.user);
   res.json({ url: board.url, created: board.created });
+}));
+
+router.get('/channels/:id/whiteboard/drawing', boardWrap(async (req, res) => {
+  const board = await whiteboard.openBoard(await boardChannel(req), req.user);
+  res.json({ ...await whiteboard.drawing(board, req.user), url: board.url });
+}));
+
+router.post('/channels/:id/whiteboard/drawing', boardWrap(async (req, res) => {
+  const chId = await boardChannel(req);
+  const { dlpOverride, ...input } = req.body || {};
+  await db.openChannel(chId);
+  const dlp = await whiteboard.checkDrawing(req.user, chId, input, dlpOverride);
+  if (dlp.refuse) return res.status(dlp.refuse.status).json(dlp.refuse.body);
+  const board = await whiteboard.openBoard(chId, req.user);
+  const out = await whiteboard.drawing(board, req.user, input);
+  dlp.report();
+  res.json({ ...out, url: board.url });
+}));
+
+router.post('/channels/:id/whiteboard/check', boardWrap(async (req, res) => {
+  const chId = await boardChannel(req);
+  const { dlpOverride, ...input } = req.body || {};
+  await db.openChannel(chId);
+  const dlp = await whiteboard.checkDrawing(req.user, chId, input, dlpOverride);
+  if (dlp.refuse) return res.status(dlp.refuse.status).json(dlp.refuse.body);
+  dlp.report();
+  res.json({ ok: true });
 }));
 
 router.patch('/messages/:id', wrap(async (req, res) => {
