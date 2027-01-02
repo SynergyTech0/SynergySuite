@@ -67,11 +67,11 @@ async function say(h, text, thread) {
 
 // ---- incoming ----
 const recent = new Map();
-function tooMany(id) {
+function tooMany(id, limit = PER_MINUTE) {
   const now = Date.now();
   const w = recent.get(id);
   if (!w || now - w.at > 60000) { recent.set(id, { at: now, n: 1 }); return false; }
-  return ++w.n > PER_MINUTE;
+  return ++w.n > limit;
 }
 
 const incoming = express.Router();

@@ -580,3 +580,26 @@ button.later-open:not(:disabled):hover .later-text { text-decoration: underline;
   .inapp-tab .inapp-x { width: 40px; }
   .inapp-bar button { min-height: 40px; }
 }
+
+.missed-bar { display: flex; align-items: center; gap: 10px; margin: 8px 20px 0; padding: 4px 6px 4px 14px; border: 1px solid var(--line); border-radius: 9px; font-size: 14px; }
+.missed-bar > span { flex: 1; }
+.missed-bar .planner-go, .ai-sum { display: inline-flex; align-items: center; gap: 6px; }
+.ask-hit { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.ask-hit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-body { flex: 1; overflow-y: auto; padding: 14px 16px 20px; font-size: 14.5px; line-height: 1.45; }
+.ai-ask { display: flex; gap: 8px; align-items: flex-end; }
+.ai-ask textarea { flex: 1; min-width: 0; resize: vertical; padding: 8px 10px; border: 1px solid #868686; border-radius: 8px; font: inherit; }
+.ai-catch { margin-top: 10px; }
+.ai-head { margin: 20px 0 6px; font-size: 16px; overflow-wrap: anywhere; }
+.ai-part h4 { margin: 14px 0 4px; font-size: 13px; color: var(--muted); }
+.ai-part ul { margin: 0; padding-left: 18px; }
+.ai-part li { margin-bottom: 10px; overflow-wrap: anywhere; }
+.ai-sources { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.ai-sources button { border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #1264a3; font: inherit; font-size: 12.5px; padding: 2px 7px; cursor: pointer; text-align: left; }
+.ai-sources button:hover { background: #f4f4f4; }
+.ai-note { color: var(--muted); font-size: 12.5px; }
+.ai-sum { margin: 4px 16px 10px; }
+.ai-box { position: relative; margin: 4px 16px 12px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 9px; font-size: 14.5px; line-height: 1.45; }
+.ai-box > .tool-btn { position: absolute; top: 4px; right: 4px; }
+@media (max-width: 1100px) { .ai-panel { position: fixed; right: 0; top: 93px; bottom: 0; z-index: 60; box-shadow: -8px 0 30px rgba(0,0,0,.2); } }
+@media (max-width: 900px) { .ai-panel { top: 44px; width: min(380px, 100vw); min-width: 0; } .ai-sources button { padding: 7px 10px; } .ai-panel .planner-go { min-height: 40px; } }

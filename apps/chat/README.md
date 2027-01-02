@@ -103,6 +103,16 @@ webhook settings, and GitHub posts to it directly, so no GitHub account is conne
 `DESK_INTERNAL_URL`, `CRM_INTERNAL_URL`, `CALENDAR_INTERNAL_URL` and `STATUS_INTERNAL_URL` default to `http://<app>:<port>`.
 `APPS_POLL_MS` (default 5000) scales how often apps are checked. `CHAT_TIMEZONE` also sets the morning list's and reminders' times.
 
+## AI help
+
+`server/ai.js` sums up what someone missed in a conversation, sums up a thread, and answers questions from past messages.
+It uses the suite's AI model (admin console, `AI_*`, or `CHAT_AI_*` for Chat alone). With no model set, it isn't shown.
+
+- Message text goes to that model's server only when someone asks. It reads only conversations the person asking is in,
+  and only they see the result. Every item links to the messages it came from; items without one are dropped.
+- With data loss prevention rules on, a message that may not leave the organization isn't sent, and the result says how many were left out.
+- Each person can ask 12 times a minute.
+
 ## Files
 
 Files shared in a channel are kept in Drive (`server/files.js`). A channel gets its own Drive library with its first
