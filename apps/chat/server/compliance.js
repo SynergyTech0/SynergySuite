@@ -223,21 +223,14 @@ async function conversation(channelId, userId) {
 
 // Returns { refuse: { status, body } } when the message can't be saved as it is, otherwise
 // { report(messageId) } to call once it is saved.
-async function checkMessageDlp(user, { channelId, text, reply = false, edit = false, what = edit ? 'Edited message' : reply ? 'Reply' : 'Message', override }) {
-  const none = { report() {} };
-  const settings = await policy.dlpSettings();
-  if (!settings.rules.some(r => r.enabled)) return none;
-  const conv = await conversation(channelId, user.id);
-  if (!conv) return none;
-  const recipients = conv.recipients || [];
+async function checkTextDlp(user, { text, recipients, title, override }) {
   const decision = await policy.checkDlp({ text, recipients });
-  if (decision.action === 'allow') return none;
-  const place = conv.kind === 'dm' ? `direct message to ${recipients.join(', ') || 'yourself'}` : `#${conv.name}`;
+  if (decision.action === 'allow') return { report() {} };
   const justification = justificationOf(override);
   const overridden = decision.action === 'warn' && !!justification;
   const report = target => policy.reportDlp({
     actor: String(user.email).toLowerCase(),
-    title: conv.kind === 'dm' ? `${what} in a ${place}` : `${what} in ${place}`,
+    title,
     ...(target != null ? { target: `message:${target}` } : {}),
     action: decision.action,
     ...(overridden ? { overridden: true, justification } : {}),
@@ -250,6 +243,17 @@ async function checkMessageDlp(user, { channelId, text, reply = false, edit = fa
     return { refuse: { status: decision.action === 'block' ? 422 : 409, body: { error: decision.tip, dlp: decision } } };
   }
   return { report: id => { void report(id); } };
+}
+
+async function checkMessageDlp(user, { channelId, text, reply = false, edit = false, what = edit ? 'Edited message' : reply ? 'Reply' : 'Message', override }) {
+  const none = { report() {} };
+  const settings = await policy.dlpSettings();
+  if (!settings.rules.some(r => r.enabled)) return none;
+  const conv = await conversation(channelId, user.id);
+  if (!conv) return none;
+  const recipients = conv.recipients || [];
+  const place = conv.kind === 'dm' ? `direct message to ${recipients.join(', ') || 'yourself'}` : `#${conv.name}`;
+  return checkTextDlp(user, { text, recipients, title: conv.kind === 'dm' ? `${what} in a ${place}` : `${what} in ${place}`, override });
 }
 
 // Retention: blank messages older than the policy allows, sender by sender, skipping anyone on hold.
@@ -285,4 +289,4 @@ router.use((req, res, next) => {
 router.post('/search', (req, res, next) => search(req.body).then(r => res.json(r), next));
 router.post('/export', (req, res, next) => exportItems(req.body).then(r => res.json(r), next));
 
-module.exports = { router, policy, checkMessageDlp, editMessage, deleteMessages, sweepRetention, startRetentionSweep };
+module.exports = { router, policy, checkMessageDlp, checkTextDlp, editMessage, deleteMessages, sweepRetention, startRetentionSweep };

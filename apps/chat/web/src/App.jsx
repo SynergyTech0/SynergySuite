@@ -5,6 +5,7 @@ import {
   fmtWhen, isQuiet, mentionsAny, notice, pictureNames, plainText, setPictures, shouldTell, useRecorder, withPictures,
 } from './basics.jsx';
 import { AiPanel, ThreadSummary } from './ai.jsx';
+import { NewChannelModal, TemplateEditor } from './templates.jsx';
 import { suiteBase } from './inapp.js';
 import { InAppBar, InAppPanel, useInApp } from './inapp.jsx';
 import { canvasRequest } from './inapp.js';
@@ -1556,6 +1557,7 @@ export default function App() {
             <ChannelView
               key={active.id}
               channel={active}
+              onTemplate={async id => { try { setModal({ kind: 'template', draft: await api.templateFrom(id) }); } catch (e) { flashError(e); } }}
               label={channelLabel(active)}
               online={online}
               me={me}
@@ -1637,15 +1639,15 @@ export default function App() {
       )}
       {showNewChannel && (
         <NewChannelModal
+          people={users} me={me} workspaceId={activeWsRef.current} workspaceName={wsName} guarded={sendGuarded}
           onClose={() => setShowNewChannel(false)}
-          onCreate={async (name, topic, kind) => {
-            try {
-              const ch = await api.createChannel(name, topic, kind, activeWsRef.current);
-              await loadMe();
-              setActiveId(Number(ch.id));
-              setShowNewChannel(false);
-            } catch (e) { flashError(e); }
-          }}
+          onMade={async ch => { await loadMe(); setActiveId(Number(ch.id)); }}
+        />
+      )}
+      {modal?.kind === 'template' && (
+        <TemplateEditor
+          draft={modal.draft} people={users} me={me} workspaceId={activeWsRef.current} workspaceName={wsName} guarded={sendGuarded}
+          onClose={() => setModal(null)} onSaved={() => setModal(null)}
         />
       )}
 
@@ -1764,7 +1766,7 @@ function DlpDialog({ prompt, onDone }) {
 }
 
 // ---------- channel view ----------
-function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp, canvasFrame, huddle, onHuddle, missed, onMissedDone, onAi }) {
+function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp, canvasFrame, huddle, onHuddle, missed, onMissedDone, onAi, onTemplate }) {
   const invitable = (directory && directory.length ? directory : users);
   const listRef = useRef(null);
   const fileRef = useRef(null);
@@ -1888,6 +1890,8 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
                 <Icon name="planner" size={15} /> Planner boards</button>}
               {!isDm && !isArchived && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); setShowHooks(true); }}>
                 <Icon name="hook" size={15} /> Agents and webhooks</button>}
+              {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={() => { setShowMenu(false); onTemplate(chId); }}>
+                <Icon name="files" size={15} /> Save as a template</button>}
               {!isDm && <button type="button" role="menuitem" className="invite-row" onClick={leave}>Leave channel</button>}
               {isOwner && !channel.from_team && channel.name !== 'general' && <button type="button" role="menuitem" className="invite-row" onClick={() => setArchived(!isArchived)}>{isArchived ? 'Unarchive channel' : 'Archive channel'}</button>}
               {isOwner && <button type="button" role="menuitem" className="invite-row danger" onClick={remove}>Delete channel</button>}
@@ -2432,34 +2436,6 @@ function NewDmModal({ people, existingDmUserIds, me, onClose, onPick }) {
           })}
         </div>
         <div className="modal-actions"><button onClick={onClose}>Cancel</button><button className="primary" disabled={!chosen.length} onClick={() => onPick(chosen.length === 1 ? chosen[0] : chosen)}>{chosen.length > 1 ? 'Start group message' : 'Message'}</button></div>
-      </div>
-    </div>
-  );
-}
-
-function NewChannelModal({ onClose, onCreate }) {
-  const [name, setName] = useState('');
-  const [topic, setTopic] = useState('');
-  const [kind, setKind] = useState('public');
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
-        <h3>Create a channel</h3>
-        <p className="modal-sub">Channels are where your team communicates. They're best organized around a topic.</p>
-        <label>Name
-          <div className="input-hash"><span>#</span><input autoFocus value={name} onChange={e => setName(e.target.value.replace(/\s+/g, '-').toLowerCase())} placeholder="e.g. marketing" /></div>
-        </label>
-        <label>Description <span className="opt">(optional)</span>
-          <input value={topic} onChange={e => setTopic(e.target.value)} placeholder="What's this channel about?" />
-        </label>
-        <label className="row">
-          <input type="checkbox" checked={kind === 'private'} onChange={e => setKind(e.target.checked ? 'private' : 'public')} />
-          <span><strong>Make private</strong><br /><span className="opt">When a channel is set to private, it can only be viewed or joined by invitation.</span></span>
-        </label>
-        <div className="modal-actions">
-          <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={!name.trim()} onClick={() => onCreate(name, topic, kind)}>Create</button>
-        </div>
       </div>
     </div>
   );

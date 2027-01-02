@@ -429,30 +429,34 @@ router.get('/channels/:id', wrap(async (req, res) => {
   res.json({ boards: rows.map(linkRow), events: EVENTS });
 }));
 
-router.put('/channels/:id/boards/:boardId', wrap(async (req, res) => {
-  const ch = await channelFor(req, res);
-  if (!ch) return;
-  if (ch.kind === 'dm') return res.status(400).json({ error: 'Boards connect to channels, not direct messages.' });
-  const boardId = uuid(req.params.boardId);
-  const events = eventsOf((req.body || {}).events);
+async function connectBoard(who, ch, id, wanted) {
+  const boardId = uuid(id);
+  const events = eventsOf(wanted);
   const now = (await db.q(
     'UPDATE planner_links SET events = $3 WHERE channel_id = $1 AND board_id = $2 AND NOT paused RETURNING *',
     [ch.id, boardId, events])).rows[0];
-  if (now) return res.json(linkRow(now));
+  if (now) return linkRow(now);
 
-  const board = (await planner(req.identity, 'GET', '/api/boards')).find(b => String(b.id) === boardId);
+  const board = (await planner(who.identity, 'GET', '/api/boards')).find(b => String(b.id) === boardId);
   if (!board) throw fail(404, 'That board isn’t in Planner any more, or you aren’t on it.');
-  const recent = await planner(req.identity, 'GET', `/api/boards/${boardId}/activity?limit=200`);
+  const recent = await planner(who.identity, 'GET', `/api/boards/${boardId}/activity?limit=200`);
   const row = (await db.q(
     `INSERT INTO planner_links (channel_id, board_id, board_title, events, linked_by, subject, since, seen)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
      ON CONFLICT (channel_id, board_id) DO UPDATE SET board_title = EXCLUDED.board_title, events = EXCLUDED.events,
        linked_by = EXCLUDED.linked_by, subject = EXCLUDED.subject, since = EXCLUDED.since, seen = EXCLUDED.seen, paused = false
      RETURNING *`,
-    [ch.id, boardId, String(board.title || 'Board').slice(0, 200), events, req.user.id, req.identity.subject,
+    [ch.id, boardId, String(board.title || 'Board').slice(0, 200), events, who.user.id, who.identity.subject,
       recent[0] ? new Date(recent[0].createdAt) : new Date(), recent.map(a => a.id)])).rows[0];
-  await post(ch.id, `**${plain(req.user.name)}** connected the Planner board ${link(plain(board.title), boardUrl(boardId))}. Its updates appear here, and replies under a card are added to it as comments.`);
-  res.json(linkRow(row));
+  await post(ch.id, `**${plain(who.user.name)}** connected the Planner board ${link(plain(board.title), boardUrl(boardId))}. Its updates appear here, and replies under a card are added to it as comments.`);
+  return linkRow(row);
+}
+
+router.put('/channels/:id/boards/:boardId', wrap(async (req, res) => {
+  const ch = await channelFor(req, res);
+  if (!ch) return;
+  if (ch.kind === 'dm') return res.status(400).json({ error: 'Boards connect to channels, not direct messages.' });
+  res.json(await connectBoard(req, ch, req.params.boardId, (req.body || {}).events));
 }));
 
 router.delete('/channels/:id/boards/:boardId', wrap(async (req, res) => {
@@ -501,6 +505,6 @@ router.post('/channels/:id/cards', wrap(async (req, res) => {
 router.use((err, req, res, next) => err.status ? res.status(err.status).json({ error: err.message }) : next(err));
 
 module.exports = {
-  router, start, pollAll, syncReply, syncChange, describe, coalesce, plain,
+  router, start, pollAll, connectBoard, syncReply, syncChange, describe, coalesce, plain,
   planner, plannerUrl, onBoard, fail, uuid, link, boardUrl, cardLink, cardView, people, sourceNote, hush, appUserId, savePost, announce,
 };
