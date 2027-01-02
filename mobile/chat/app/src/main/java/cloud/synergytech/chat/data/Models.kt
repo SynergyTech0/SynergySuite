@@ -328,6 +328,9 @@ data class Opened(val id: Long, val workspaceId: Long)
 data class Whiteboard(val url: String)
 
 @Serializable
+data class Huddle(val url: String)
+
+@Serializable
 data class Uploaded(val id: String, val name: String, val url: String, val body: String)
 
 @Serializable

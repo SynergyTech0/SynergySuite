@@ -44,6 +44,21 @@ Vite dev server with HMR: `cd web; npm run dev` (proxies /api + /ws to :3080).
 
 `CHAT_TIMER_MS` (default 10000) is how often reminders and scheduled messages are checked.
 
+## Huddles
+
+The headphones in a conversation start a huddle in SynergyMeet beside it, or join the one already going; a
+conversation has one at a time. Its message shows who is there, and who was there and how long it lasted once it
+ends. Direct messages ring; in a channel, people in the conversation can be invited from the message. **Huddles**
+in the sidebar lists the live and recent ones. Only people in the conversation can join. Anyone in the huddle can
+draw on a shared screen, and the huddle's chat is its message's thread.
+
+Meet asks Chat who may join and reports who is there (`server/huddles.js`), on the internal network with
+`x-proxy-auth-secret`, like the team routes below:
+
+- `POST /api/svc/huddles/access` `{ room, email }` says whether that person may join.
+- `POST /api/svc/huddles/present` `{ rooms: [{ name, people }] }` updates who is there and answers with anyone to
+  remove. A huddle ends 20 seconds after the last person leaves, or after 2 minutes if nobody joins.
+
 ## Team service routes (Groups)
 
 The Groups app owns Microsoft 365-style teams and pushes each one here as a workspace

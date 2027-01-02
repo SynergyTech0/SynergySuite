@@ -5,6 +5,8 @@
  * account can't open boards.
  */
 
+import { isHuddle } from "./huddles";
+
 type Env = Record<string, string | undefined>;
 
 /** Where Whiteboard is from this server: WHITEBOARD_INTERNAL_URL, else the compose host in production, else localhost. */
@@ -38,7 +40,7 @@ export async function meetingBoard(
     res = await f(`${whiteboardUrl(env)}/api/svc/boards`, {
       method: "POST",
       headers: { "content-type": "application/json", ...(env.PROXY_SHARED_SECRET ? { "x-proxy-auth-secret": env.PROXY_SHARED_SECRET } : {}) },
-      body: JSON.stringify({ source: `meet:${room}`, title: `Meeting whiteboard: ${room}`, owner, people }),
+      body: JSON.stringify({ source: `meet:${room}`, title: isHuddle(room) ? "Huddle whiteboard" : `Meeting whiteboard: ${room}`, owner, people }),
       signal: AbortSignal.timeout(10_000),
     });
   } catch {

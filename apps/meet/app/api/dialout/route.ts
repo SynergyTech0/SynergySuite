@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "@/lib/session";
+import { huddleRefusal } from "@/lib/huddles";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,8 @@ export async function POST(req: Request) {
   if (!room || !/^[a-zA-Z0-9_-]{1,64}$/.test(String(room)) || !number) {
     return NextResponse.json({ error: "room and number are required" }, { status: 400 });
   }
+  const refused = await huddleRefusal(room, session.user.email);
+  if (refused) return NextResponse.json({ error: refused.error }, { status: refused.status });
   const base = (process.env.PHONE_INTERNAL_URL || (process.env.NODE_ENV === "production" ? "http://phone:3440" : "http://localhost:3440")).replace(/\/$/, "");
   try {
     const r = await fetch(`${base}/api/svc/dial`, {

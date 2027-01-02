@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   GridLayout,
-  ParticipantTile,
   RoomAudioRenderer,
   ConnectionStateToast,
   Chat,
@@ -15,10 +14,11 @@ import {
   useRoomContext,
 } from "@livekit/components-react";
 import { Track, RoomEvent, LocalParticipant, Participant } from "livekit-client";
+import ShareTile, { DrawingProvider } from "@/components/ShareTile";
 import {
   Mic, Video as VideoIcon, MonitorUp, Hand, Smile, Users, MessageSquare,
   Sparkles, PhoneOff, Link2, MicOff, UserX, Circle, Square, Captions,
-  FileText, Download, Check, BarChart3, Plus, X, Boxes, ScrollText, Phone, Presentation,
+  FileText, Download, Check, BarChart3, Plus, X, Boxes, ScrollText, Phone, Presentation, Pencil,
 } from "lucide-react";
 
 const REACTIONS = ["👍", "👏", "🎉", "❤️", "😂", "😮", "🙌"];
@@ -33,11 +33,12 @@ type CaptionLine = { id: string; name: string; text: string; ts: number };
 type Poll = { id: string; question: string; options: string[]; closed: boolean };
 
 export default function Room({
-  isStaff, roomName, baseRoom, selfIdentity, onSwitchRoom,
+  isStaff, roomName, baseRoom, title, selfIdentity, onSwitchRoom,
 }: {
   isStaff: boolean;
   roomName: string;
   baseRoom?: string;
+  title?: string;
   selfIdentity?: string;
   onSwitchRoom?: (target: string) => void;
 }) {
@@ -47,6 +48,9 @@ export default function Room({
 
   const base = baseRoom || roomName;
   const inBreakout = roomName !== base;
+  const huddle = /^huddle-/i.test(base);
+  const inChat = huddle && typeof window !== "undefined" && window.self !== window.top;
+  const [drawing, setDrawing] = useState(false);
   const breakoutIndex = inBreakout ? roomName.split("__b")[1] : null;
 
   const [showChat, setShowChat] = useState(false);
@@ -174,6 +178,7 @@ export default function Room({
   );
   const isBot = (identity?: string) => (identity || "").startsWith("synergy-captions");
   const tracks = allTracks.filter((t) => !isBot(t.participant?.identity));
+  const sharing = tracks.some((t) => t.source === Track.Source.ScreenShare);
   const humans = participants.filter((p) => !isBot(p.identity));
 
   // ---- data channel: reactions (ephemeral) + captions (from the transcription bot) ------------
@@ -526,9 +531,11 @@ export default function Room({
   return (
     <div className="mroot">
       <div className="mstage">
+        <DrawingProvider on={drawing && sharing}>
         <GridLayout tracks={tracks} style={{ height: "100%" }}>
-          <ParticipantTile />
+          <ShareTile />
         </GridLayout>
+        </DrawingProvider>
 
         {autoTranscribing && (
           <div className="tbadge" title="Everything said in this meeting is written down and saved to its transcript">
@@ -745,16 +752,25 @@ export default function Room({
       {/* control bar */}
       <div className="mbar">
         <div className="mbar-l">
-          <span className="mroom">{roomName}</span>
-          <button className="mbtn ghost" onClick={copyInvite} title="Copy invite link">
-            <Link2 size={16} /> {copied ? "Copied!" : "Invite"}
-          </button>
+          <span className="mroom">{title || (huddle ? "Huddle" : roomName)}</span>
+          {!huddle && (
+            <button className="mbtn ghost" onClick={copyInvite} title="Copy invite link">
+              <Link2 size={16} /> {copied ? "Copied!" : "Invite"}
+            </button>
+          )}
         </div>
 
         <div className="mbar-c">
           <TrackToggle source={Track.Source.Microphone} showIcon className="mtoggle" />
           <TrackToggle source={Track.Source.Camera} showIcon className="mtoggle" />
           <TrackToggle source={Track.Source.ScreenShare} showIcon className="mtoggle" />
+
+          {sharing && (
+            <button className={`mbtn ${drawing ? "on" : ""}`} onClick={() => setDrawing((s) => !s)} aria-pressed={drawing}
+              title={drawing ? "Stop drawing" : "Draw on the shared screen"}>
+              <Pencil size={18} />
+            </button>
+          )}
 
           <button className={`mbtn ${handRaised ? "on" : ""}`} onClick={toggleHand} title="Raise hand">
             <Hand size={18} />
@@ -861,7 +877,10 @@ export default function Room({
             <FileText size={18} />
             {transcript.length > 0 && <span className="mcount">{transcript.length}</span>}
           </button>
-          <button className={`mbtn ghost ${showChat ? "on" : ""}`} onClick={() => { setShowChat((s) => !s); setShowPeople(false); setShowTranscript(false); }} title="Chat">
+          <button className={`mbtn ghost ${showChat ? "on" : ""}`} onClick={() => {
+            if (inChat) { window.parent.postMessage({ type: "synergy:thread" }, "*"); return; }
+            setShowChat((s) => !s); setShowPeople(false); setShowTranscript(false);
+          }} title={inChat ? "Open the huddle’s thread" : "Chat"}>
             <MessageSquare size={18} />
           </button>
         </div>

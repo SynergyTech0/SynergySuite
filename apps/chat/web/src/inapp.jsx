@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { closed, framePermissions, inAppReducer, interruptsCall, openRequest, placeOf } from './inapp.js';
+import { callRequest, closed, framePermissions, inAppReducer, interruptsCall, openRequest, placeOf } from './inapp.js';
 
 const narrow = () => window.matchMedia('(max-width: 900px)').matches;
 
@@ -10,12 +10,14 @@ async function signedOut() {
   } catch { return false; }
 }
 
-export function useInApp(activeId) {
+export function useInApp(activeId, onThread) {
   const [state, dispatch] = useReducer(inAppReducer, closed);
   const [expired, setExpired] = useState(false);
   const frames = useRef(new Map());
   const stateRef = useRef(state);
   stateRef.current = state;
+  const threadRef = useRef(onThread);
+  threadRef.current = onThread;
 
   const check = useCallback(() => { signedOut().then(setExpired); }, []);
 
@@ -43,6 +45,13 @@ export function useInApp(activeId) {
 
   useEffect(() => {
     const onMessage = e => {
+      const call = callRequest(e, stateRef.current.apps, frames.current);
+      if (call?.type === 'synergy:left') dispatch({ type: 'close', key: call.app.key });
+      if (call?.type === 'synergy:thread') {
+        dispatch(narrow() ? { type: 'hide' } : { type: 'full', on: false });
+        threadRef.current?.(call.app.url);
+      }
+      if (call) return;
       const place = openRequest(e, stateRef.current.apps, frames.current);
       if (place) openPlace(place);
     };

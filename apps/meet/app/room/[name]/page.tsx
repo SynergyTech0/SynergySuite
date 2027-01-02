@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "@/lib/client-session";
-import { LiveKitRoom, PreJoin, type LocalUserChoices } from "@livekit/components-react";
+import { LiveKitRoom, PreJoin, usePersistentUserChoices, type LocalUserChoices } from "@livekit/components-react";
 import Room from "@/components/Room";
 import { Video } from "lucide-react";
 
 type IceServer = { urls: string | string[]; username?: string; credential?: string };
-type TokenResp = { token: string; url: string; identity: string; isStaff: boolean; iceServers?: IceServer[] };
+type TokenResp = { token: string; url: string; identity: string; isStaff: boolean; title?: string; iceServers?: IceServer[] };
 
 export default function RoomPage() {
   const { name } = useParams<{ name: string }>();
@@ -22,6 +22,11 @@ export default function RoomPage() {
   const switchingRef = useRef(false);
 
   const isStaff = Boolean(session?.user);
+  const huddle = /^huddle-/i.test(name);
+  const [framed, setFramed] = useState(false);
+  const { userChoices } = usePersistentUserChoices();
+  const enteredRef = useRef(false);
+  useEffect(() => { setFramed(window.self !== window.top); }, []);
 
   // Hard-release every camera/mic the page is holding. LiveKit only auto-stops tracks it created
   // itself; PreJoin's lobby-preview tracks are "user-provided", so muting/leaving never turns the
@@ -84,6 +89,23 @@ export default function RoomPage() {
     [name, isStaff, releaseAllMedia],
   );
 
+  const enterHuddle = useCallback(() => {
+    setError(null);
+    void onPreJoin({ ...userChoices, username: session?.user?.name || "", audioEnabled: true, videoEnabled: false });
+  }, [onPreJoin, userChoices, session]);
+
+  useEffect(() => {
+    if (!huddle || !framed || status !== "authenticated" || enteredRef.current) return;
+    enteredRef.current = true;
+    enterHuddle();
+  }, [huddle, framed, status, enterHuddle]);
+
+  const leave = useCallback(() => {
+    if (switchingRef.current) return;
+    if (huddle && framed) window.parent.postMessage({ type: "synergy:left" }, "*");
+    else router.push("/");
+  }, [huddle, framed, router]);
+
   // Move this participant to another LiveKit room (a breakout, or back to main) WITHOUT re-doing the
   // lobby: re-mint a token for the target room reusing the same device choices, then swap. The
   // LiveKitRoom is keyed on the active room so it cleanly reconnects.
@@ -118,7 +140,7 @@ export default function RoomPage() {
           connect
           video={choices.videoEnabled}
           audio={choices.audioEnabled}
-          onDisconnected={() => { if (!switchingRef.current) router.push("/"); }}
+          onDisconnected={leave}
           data-lk-theme="default"
           style={{ height: "100dvh" }}
           options={roomOptions}
@@ -128,10 +150,25 @@ export default function RoomPage() {
             isStaff={conn.isStaff}
             roomName={activeRoom}
             baseRoom={name}
+            title={conn.title}
             selfIdentity={conn.identity}
             onSwitchRoom={switchRoom}
           />
         </LiveKitRoom>
+      </div>
+    );
+  }
+
+  if (huddle && framed) {
+    return (
+      <div className="shell">
+        <div className="center">
+          <div className="card huddle-wait" role="status">
+            {status === "unauthenticated" ? <p className="sub">Sign in to join this huddle.</p>
+              : error ? <><div className="err">{error}</div><button className="btn primary" onClick={enterHuddle}>Try again</button></>
+                : <p className="sub">Joining the huddle…</p>}
+          </div>
+        </div>
       </div>
     );
   }
@@ -147,7 +184,7 @@ export default function RoomPage() {
             <Video size={22} color="var(--accent)" />
             <h1 className="h1" style={{ margin: 0 }}>Ready to join?</h1>
           </div>
-          <p className="sub"><code>{name}</code></p>
+          {huddle ? <p className="sub">Huddle</p> : <p className="sub"><code>{name}</code></p>}
 
           {status === "loading" ? (
             <p className="sub">Loading…</p>

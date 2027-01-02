@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { RoomServiceClient, DataPacket_Kind } from "livekit-server-sdk";
 import { getServerSession } from "@/lib/session";
+import { huddleRefusal } from "@/lib/huddles";
 import { livekitApiUrl } from "@/lib/livekit";
 
 export const dynamic = "force-dynamic";
@@ -41,6 +42,8 @@ export async function POST(req: Request) {
   if (!base || !/^[a-zA-Z0-9_-]{1,64}$/.test(base)) {
     return NextResponse.json({ error: "Invalid base room" }, { status: 400 });
   }
+  const refused = await huddleRefusal(base, session.user.email);
+  if (refused) return NextResponse.json({ error: refused.error }, { status: refused.status });
 
   try {
     if (body.action === "open") {

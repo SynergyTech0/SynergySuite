@@ -172,6 +172,8 @@ class ChatApi(private val server: String, private val vault: SessionVault) {
 
     suspend fun files(channel: Long): List<FileRow> = get("api/channels/$channel/files")
 
+    suspend fun huddle(channel: Long): Huddle = write("POST", "api/channels/$channel/huddle", NOTHING)
+
     suspend fun whiteboard(channel: Long): Whiteboard = write("POST", "api/channels/$channel/whiteboard", NOTHING)
 
     suspend fun boards(): List<Board> = get("api/planner/boards")
