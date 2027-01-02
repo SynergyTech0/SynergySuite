@@ -29,15 +29,6 @@ class Notices(private val app: ChatApp) {
     private val open = mutableMapOf<Long, List<Message>>()
     private val one = Mutex()
 
-    init {
-        manager.createNotificationChannelsCompat(
-            listOf(
-                NotificationChannelCompat.Builder(MESSAGES, NotificationManager.IMPORTANCE_HIGH).setName("Messages").build(),
-                NotificationChannelCompat.Builder(LISTENING, NotificationManager.IMPORTANCE_MIN).setName("Connection").setShowBadge(false).build(),
-            ),
-        )
-    }
-
     suspend fun consider(message: Message) = one.withLock { weigh(message) }
 
     private suspend fun weigh(message: Message) {
@@ -154,5 +145,12 @@ class Notices(private val app: ChatApp) {
         const val MESSAGES = "messages"
         const val LISTENING = "listening"
         private const val TAG = "channel"
+
+        fun prepare(context: Context) = NotificationManagerCompat.from(context).createNotificationChannelsCompat(
+            listOf(
+                NotificationChannelCompat.Builder(MESSAGES, NotificationManager.IMPORTANCE_HIGH).setName("Messages").build(),
+                NotificationChannelCompat.Builder(LISTENING, NotificationManager.IMPORTANCE_MIN).setName("Connection").setShowBadge(false).build(),
+            ),
+        )
     }
 }

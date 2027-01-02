@@ -36,6 +36,11 @@ class ChatApp : Application() {
     @Volatile
     var showing: Long? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        Notices.prepare(this)
+    }
+
     fun listen() {
         if (signedIn && notify != Notify.OFF) ListenService.start(this) else ListenService.stop(this)
     }
