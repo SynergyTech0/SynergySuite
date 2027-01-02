@@ -231,7 +231,7 @@ button { font-family: inherit; }
 .tab-add { color: var(--muted); padding: 5px 8px; }
 
 /* ---------- messages ---------- */
-.msg-list { flex: 1; overflow-y: auto; padding: 14px 0 8px; }
+.msg-list { flex: 1; overflow-y: auto; padding: 28px 0 8px; }
 .load-older {
   display: block; margin: 4px auto 10px; background: #fff; color: var(--link); border: 1px solid var(--line);
   border-radius: 16px; padding: 4px 16px; cursor: pointer; font-size: 13px; font-weight: 700;
@@ -278,7 +278,7 @@ button { font-family: inherit; }
 .mention { background: var(--mention-bg); color: var(--mention-fg); border-radius: 3px; padding: 0 2px; font-weight: 700; }
 
 .msg-actions {
-  position: absolute; top: -14px; right: 20px; display: none; gap: 1px; background: #fff;
+  position: absolute; bottom: calc(100% - 7px); right: 20px; display: none; gap: 1px; background: #fff;
   border: 1px solid var(--line); border-radius: 8px; padding: 2px; box-shadow: 0 2px 10px rgba(0,0,0,.12);
 }
 .msg:hover .msg-actions { display: flex; }
@@ -542,3 +542,41 @@ button.later-open:not(:disabled):hover .later-text { text-decoration: underline;
 .voice-on { display: flex; align-items: center; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .voice-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
 .archived-note { padding: 14px 20px; color: var(--muted); border-top: 1px solid var(--line); }
+
+.inapp { position: relative; flex: 1.5; min-width: 420px; display: flex; flex-direction: column; background: #fff; border-left: 1px solid var(--line); }
+.inapp.away { position: fixed; top: 0; right: 0; width: 60vw; height: 80vh; visibility: hidden; pointer-events: none; z-index: -1; }
+.inapp-head { display: flex; align-items: center; gap: 4px; height: 49px; min-height: 49px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.inapp-head .tool-btn { flex: none; color: #454245; }
+.inapp-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.inapp-tab { display: flex; align-items: center; flex: 0 1 auto; min-width: 84px; max-width: 230px; border-radius: 7px; color: var(--muted); }
+.inapp-tab.active { flex-shrink: 0; background: #f0f0f1; color: var(--fg); }
+.inapp-tab button { display: flex; align-items: center; gap: 6px; min-width: 0; height: 34px; border: 0; background: none; color: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.inapp-tab button:first-child { padding: 0 4px 0 10px; }
+.inapp-tab button svg { flex: none; }
+.inapp-tab .inapp-x { flex: none; width: 28px; justify-content: center; padding: 0; border-radius: 7px; }
+.inapp-tab .inapp-x:hover { background: rgba(0,0,0,.08); }
+.inapp-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inapp-frames { position: relative; flex: 1; min-height: 0; }
+.inapp-frames iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+.inapp-frames iframe.away { visibility: hidden; pointer-events: none; }
+.inapp-expired { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #fff; text-align: center; padding: 24px; }
+.inapp-expired h2 { margin: 0; font-size: 20px; }
+.inapp-expired p { margin: 6px 0 16px; color: var(--muted); }
+.inapp-expired .primary { border: 0; border-radius: 8px; padding: 10px 18px; background: var(--green); color: #fff; font-weight: 700; font-size: 15px; cursor: pointer; }
+.inapp-bar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; background: #e6f4ea; color: #0b5340; font-size: 14px; font-weight: 700; }
+.inapp-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inapp-bar button { border: 1px solid currentColor; border-radius: 7px; background: #fff; color: inherit; font-weight: 700; font-size: 13px; padding: 5px 12px; cursor: pointer; }
+.with-app .main { min-width: 340px; }
+.app-full .main, .app-full .thread-panel, .app-full .sidebar { display: none; }
+@media (max-width: 1600px) { .with-app.with-thread .main { display: none; } }
+@media (max-width: 1240px) { .with-app .sidebar { display: none; } }
+@media (max-width: 900px) {
+  .with-app .inapp { position: fixed; inset: 44px 0 0; min-width: 0; z-index: 70; border-left: 0; }
+  .inapp-full { display: none; }
+}
+@media (pointer: coarse) {
+  .inapp-head .tool-btn { width: 44px; height: 44px; }
+  .inapp-tab button { height: 44px; }
+  .inapp-tab .inapp-x { width: 40px; }
+  .inapp-bar button { min-height: 40px; }
+}

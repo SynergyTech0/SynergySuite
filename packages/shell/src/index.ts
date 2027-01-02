@@ -100,6 +100,10 @@ export class SynergyAppBar extends HTMLElement {
   private loading = 0;
 
   connectedCallback() {
+    if (window.self !== window.top) {
+      this.style.display = "none";
+      return;
+    }
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this.groups = this.cachedGroups();
     this.render();

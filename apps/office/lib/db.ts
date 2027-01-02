@@ -104,6 +104,18 @@ CREATE TABLE IF NOT EXISTS doc_versions (
 CREATE INDEX IF NOT EXISTS doc_versions_doc_idx ON doc_versions(doc_id, created_ms DESC);
 -- the full editor state of a Word document (content JSON, styles, sections, settings), so a restore keeps them
 ALTER TABLE doc_versions ADD COLUMN IF NOT EXISTS state TEXT;
+
+CREATE TABLE IF NOT EXISTS drive_files (
+  doc_id     TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  org        TEXT NOT NULL,
+  email      TEXT NOT NULL,
+  drive_id   TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  version    INTEGER NOT NULL,
+  ready      BOOLEAN NOT NULL DEFAULT false,
+  created_ms BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS drive_files_drive_idx ON drive_files(org, email, drive_id, created_ms DESC);
 `;
 
 export function ensureSchema(): Promise<void> {

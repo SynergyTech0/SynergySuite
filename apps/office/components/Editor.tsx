@@ -24,6 +24,8 @@ import { FontSize, Indent, CommentMark } from "./tiptap-ext";
 import { Subscript, Superscript } from "./slides/text-ext";
 import { type Menu } from "./MenuBar";
 import AppTitleBar from "./AppTitleBar";
+import { driveLoaded } from "@/lib/drive-client";
+import { openTab } from "@/lib/open-tab";
 import { LabelChip, SensitivityDialog, useDocLabel } from "./SheetSensitivity";
 import { fileLabelOf, isLabelProperty } from "@/lib/labels";
 import { WordParagraph, WordImage, WordTableCell, WordTableHeader, PageBreak, SectionBreak, PageField, TableOfContents } from "./docs/word-ext";
@@ -244,6 +246,9 @@ export default function DocEditor({
 
   // Chrome: title/star, outline, ruler, zoom, mode.
   const [showOutline, setShowOutline] = useState(true);
+  useEffect(() => {
+    if (window.innerWidth < 900) setShowOutline(false);
+  }, []);
   const [showRuler, setShowRuler] = useState(true);
   const [zoom, setZoom] = useState(100);
   const [mode, setMode] = useState<"editing" | "suggesting" | "viewing">("editing");
@@ -395,7 +400,7 @@ export default function DocEditor({
   const newDoc = async (kind: "doc" | "sheet" | "slide") => {
     const r = await fetch("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) });
     const { id } = await r.json();
-    window.open(kind === "doc" ? `/doc/${id}` : kind === "sheet" ? `/sheet/${id}` : `/slides/${id}`, "_blank");
+    openTab(kind === "doc" ? `/doc/${id}` : kind === "sheet" ? `/sheet/${id}` : `/slides/${id}`);
   };
   const wordCount = () => {
     const t = editor?.getText() || "";
@@ -987,7 +992,9 @@ export default function DocEditor({
       setBusy("Opening .docx…");
       try {
         await openAnyRef.current(f.name, await f.arrayBuffer());
+        await driveLoaded(docId, true);
       } catch {
+        await driveLoaded(docId, false);
         alert("Could not open that Word file.");
       } finally {
         setBusy(null);
@@ -1761,6 +1768,7 @@ export default function DocEditor({
           onTitle={setTitle}
           shareOpen={shareOpen}
           onShareOpen={setShareOpen}
+          driveBytes={() => buildDocxBytes()}
           badge={docLabel.current && <LabelChip label={docLabel.current} list={docLabel.list} onClick={() => setLabelOpen(true)} />}
           rightExtra={
             <button

@@ -15,3 +15,9 @@ export const GET = route(async (me, req, { params }: Params<"id">) => {
   const { row, sha, size } = await drive.content(me, id, v ? Number(v) : undefined);
   return fileResponse(req, { name: row.name, mime: row.mime, sha, size }, url.searchParams.get("inline") === "1");
 });
+
+export const PUT = route(async (me, req, { params }: Params<"id">) => {
+  const base = Number(new URL(req.url).searchParams.get("base") ?? NaN);
+  const len = req.headers.get("content-length");
+  return drive.replace(me, (await params).id, req.body, len ? Number(len) : undefined, Number.isInteger(base) ? base : undefined);
+});

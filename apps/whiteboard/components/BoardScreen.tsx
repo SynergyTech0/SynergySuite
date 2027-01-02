@@ -172,7 +172,11 @@ export function BoardScreen({ id, me, collabUrl }: { id: string; me: Me; collabU
       {toast && (
         <div className="toast" role="status">
           {toast.text}
-          {toast.href && <a className="linkbtn light" href={toast.href} target="_blank" rel="noreferrer">Open in Drive</a>}
+          {toast.href && <a className="linkbtn light" href={toast.href} target="_blank" rel="noreferrer" onClick={(e) => {
+            if (window.self === window.top) return;
+            e.preventDefault();
+            window.parent.postMessage({ type: "synergy:open", url: toast.href }, "*");
+          }}>Open in Drive</a>}
         </div>
       )}
       {dialog === "share" && (

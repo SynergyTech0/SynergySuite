@@ -31,6 +31,9 @@ import { connectSheetComments, type SheetCommentsHandle } from "@/lib/sheet-comm
 import { pivotChartSeries, chartData, chartFromSelection, chartResource, SHEET_CHART_RESOURCE, type ChartType, type SheetChart, type SheetChartResource } from "@/lib/sheet-charts";
 import { connectSheetCollab, type SheetCollabHandle, type Participant } from "@/lib/univer-collab";
 import AppTitleBar, { type Role } from "./AppTitleBar";
+import { takePendingImport } from "@/lib/slides/pending-import";
+import { driveLoaded } from "@/lib/drive-client";
+import { openTab } from "@/lib/open-tab";
 import { type Menu } from "./MenuBar";
 import SheetCharts, { ChartPreview } from "./SheetCharts";
 import { EvaluateFormulaDialog, liveCalc, PasswordDialog, WatchWindow } from "./SheetFormulaTools";
@@ -144,6 +147,7 @@ export default function UniverSheet({
   const [activePivotId, setActivePivotId] = useState<string | null>(null);
   const [chartsOpen, setChartsOpen] = useState(false);
   const [sheetApi, setSheetApi] = useState<any>(null);
+  const openFileRef = useRef<((file: File) => Promise<boolean>) | null>(null);
   const [outlineHost, setOutlineHost] = useState<HTMLDivElement | null>(null);
   const protectionStore = useRef<ProtectionStore>(new Map());
   const [protectOpen, setProtectOpen] = useState(false);
@@ -433,6 +437,8 @@ export default function UniverSheet({
         }, 1500);
         lastSaved.current = JSON.stringify(snap ?? {});
         void commentsRef.current?.refresh(); // a new workbook unit starts without comments
+        const file = docId && canEditRef.current ? takePendingImport(docId) : undefined;
+        if (file) setTimeout(() => void openFileRef.current?.(file).then((ok) => driveLoaded(docId!, ok)), 0);
       };
 
       // Comment threads come from the database, with Synergy users as authors.
@@ -635,13 +641,16 @@ export default function UniverSheet({
   const onImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || !apiRef.current) return;
+    if (file) await openFile(file);
+  };
+  const openFile = async (file: File): Promise<boolean> => {
+    if (!apiRef.current) return false;
     setBusy("Opening…");
     try {
       const ab = await file.arrayBuffer();
       const base = file.name.replace(/\.[^.]+$/, "");
       const snapshot = /\.xls[xm]$/i.test(file.name) ? await xlsxToUniver(ab, base) : legacyToUniver(ab, base);
-      if (!replaceWorkbook(snapshot)) return;
+      if (!replaceWorkbook(snapshot)) return false;
       // A file saved with a split window opens split.
       const splitSheet = snapshot.sheetOrder.find((id) => snapshot.sheets[id]?.custom?.xlsx?.split);
       const sv = splitSheet ? snapshot.sheets[splitSheet].custom?.xlsx?.split : undefined;
@@ -665,12 +674,16 @@ export default function UniverSheet({
       if (Object.values(chartResource(snapshot.resources).sheets).some((charts) => charts.length)) setChartsOpen(true);
       lastSaved.current = ""; // the new workbook must be saved even if it looks like the baseline
       scheduleSave();
+      return true;
     } catch (err) {
       alert("Could not open that file: " + (err as Error).message);
+      return false;
     } finally {
       setBusy(null);
     }
   };
+
+  openFileRef.current = openFile;
 
   // The title bar renames the document; the workbook carries the same name so
   // autosave and collaborators keep it.
@@ -825,22 +838,26 @@ export default function UniverSheet({
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 
+  const workbookFile = async () => {
+    const wb = apiRef.current?.getActiveWorkbook?.();
+    if (!wb) return null;
+    const snap = wb.save ? wb.save() : wb.getSnapshot?.();
+    const eng = engineRef.current;
+    const spills = eng ? liveSpills(eng.injector, eng.engine, wb.getId()) : undefined;
+    // An open split goes in the file as Excel's split window, at the bar's place.
+    const box = outlineHost?.getBoundingClientRect();
+    const splitView =
+      split && box ? { [split.sheetId]: split.dir === "rows" ? { xSplit: 0, ySplit: Math.round(box.height * 15) } : { xSplit: Math.round(box.width * 15), ySplit: 0 } } : undefined;
+    const bytes = await univerToXlsx(snap, { threads: await commentThreads(), spills, split: splitView });
+    // A workbook with VBA macros stays macro-enabled (.xlsm); its macros are kept, never run.
+    return { bytes, macro: isMacroEnabled(snap) };
+  };
   const onExport = async () => {
-    const api = apiRef.current;
-    const wb = api?.getActiveWorkbook?.();
-    if (!wb) return;
     setBusy("Saving…");
     try {
-      const snap = wb.save ? wb.save() : wb.getSnapshot?.();
-      const eng = engineRef.current;
-      const spills = eng ? liveSpills(eng.injector, eng.engine, wb.getId()) : undefined;
-      // An open split goes in the file as Excel's split window, at the bar's place.
-      const box = outlineHost?.getBoundingClientRect();
-      const splitView =
-        split && box ? { [split.sheetId]: split.dir === "rows" ? { xSplit: 0, ySplit: Math.round(box.height * 15) } : { xSplit: Math.round(box.width * 15), ySplit: 0 } } : undefined;
-      const bytes = await univerToXlsx(snap, { threads: await commentThreads(), spills, split: splitView });
-      // A workbook with VBA macros stays macro-enabled (.xlsm); its macros are kept, never run.
-      const macro = isMacroEnabled(snap);
+      const out = await workbookFile();
+      if (!out) return;
+      const { bytes, macro } = out;
       download(new Blob([bytes as BlobPart], { type: macro ? "application/vnd.ms-excel.sheet.macroEnabled.12" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `${name || "spreadsheet"}.${macro ? "xlsm" : "xlsx"}`);
     } catch (err) {
       alert("Could not save: " + (err as Error).message);
@@ -888,7 +905,7 @@ export default function UniverSheet({
   const newDoc = async (kind: "doc" | "sheet" | "slide") => {
     const r = await fetch("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) });
     const { id } = await r.json();
-    window.open(kind === "doc" ? `/doc/${id}` : kind === "sheet" ? `/sheet/${id}` : `/slides/${id}`, "_blank");
+    openTab(kind === "doc" ? `/doc/${id}` : kind === "sheet" ? `/sheet/${id}` : `/slides/${id}`);
   };
   // Menu actions operate on the Univer facade (probed to exist in this version):
   // undo/redo on the API; formatting/insert on the active sheet & selection.
@@ -2298,6 +2315,7 @@ export default function UniverSheet({
           onTitle={onRename}
           shareOpen={shareOpen}
           onShareOpen={setShareOpen}
+          driveBytes={async () => (await workbookFile())?.bytes ?? null}
           rightExtra={
             <span className="flex items-center gap-2 text-xs text-slate-400">
               <button type="button" onClick={() => setChartsOpen((open) => !open)} className="rounded px-1.5 py-0.5 text-slate-500 hover:bg-slate-100">Charts{activeCharts.length ? ` ${activeCharts.length}` : ""}</button>

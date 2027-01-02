@@ -83,7 +83,7 @@ fun iconOf(kind: String?) = when (kind) {
 @Composable
 fun rememberFileOpener(model: AppModel, channel: Long, view: (SharedFile) -> Unit): (SharedFile) -> Unit {
     val context = LocalContext.current
-    return { file -> if (file.kind == "file") model.openFile(channel, file, context::startActivity) else view(file) }
+    return { file -> if (file.kind == "file") model.openShared(channel, file, context::startActivity) else view(file) }
 }
 
 private fun clock(ms: Int) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)

@@ -1,5 +1,8 @@
 package cloud.synergytech.chat
 
+import cloud.synergytech.chat.data.siblingOf
+import cloud.synergytech.chat.data.suiteAppOf
+import cloud.synergytech.chat.data.suiteCookies
 import cloud.synergytech.chat.data.Channel
 import cloud.synergytech.chat.data.Event
 import cloud.synergytech.chat.data.Home
@@ -196,5 +199,24 @@ class ChatTest {
         assertEquals(emptyList<String>(), cardsIn("see $good", ""))
         assertEquals(1, loopsIn("https://loop.x.test/c/$card", "https://loop.x.test").size)
         assertEquals("https://loop.suite.x.test", siblingOf("https://chat.suite.x.test", "loop"))
+    }
+
+    @Test
+    fun suiteAppsOpenInsideChat() {
+        val chat = "https://chat.x.test"
+        val file = "0b5e2d2c-1111-4222-8333-444455556666"
+        assertEquals("Whiteboard", suiteAppOf(chat, "https://whiteboard.x.test/b/1")?.title)
+        assertEquals(true, suiteAppOf(chat, "https://meet.x.test/room/chat-1-ab")?.call)
+        assertEquals(false, suiteAppOf(chat, "https://meet.x.test/")?.call)
+        assertEquals("https://office.x.test/open?drive=$file", suiteAppOf(chat, "https://drive.x.test/?library=1&preview=$file", "Plan.docx")?.url)
+        assertEquals("drive", suiteAppOf(chat, "https://drive.x.test/?preview=$file", "roof.pdf")?.app)
+        assertEquals("drive", suiteAppOf(chat, "https://drive.x.test/?preview=%2e%2e", "Plan.docx")?.app)
+        for (url in listOf("https://auth.x.test/", "https://planner.x.test/", "http://meet.x.test/", "https://meet.x.test.evil.test/", "https://a@meet.x.test/", "https://meet.x.test:8443/", "javascript:alert(1)", "nonsense ")) assertEquals(url, null, suiteAppOf(chat, url))
+    }
+
+    @Test
+    fun suiteAppsShareTheGatewaySession() {
+        val vault = mapOf("chat.x.test" to "gate=1", "auth.x.test" to "gate=1; login=2")
+        assertEquals(listOf("auth.x.test" to "login=2", "x.test" to "gate=1"), suiteCookies(vault, "chat.x.test"))
     }
 }

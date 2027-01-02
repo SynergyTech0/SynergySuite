@@ -18,6 +18,10 @@ Compose, on the shared look in [`mobile/synergy-ui`](../synergy-ui).
   Apps, Planner boards, agents and webhooks are set up here too.
 - **Files**: photos zoom, and video and audio play in the app. Other files open in the phone's own
   apps. Anything on the phone can be attached, or shared into Chat from another app.
+- **Whiteboard, Meet, Drive and Office** open inside the app, on top of the conversation. Word, Excel
+  and PowerPoint files open in Office and save back to Drive. A huddle keeps running while the person
+  reads other channels, with a bar to return or leave. One huddle runs at a time. The button at the top
+  opens the same page in the browser.
 - **Cards**: Planner cards and items from linked apps show with their state and can be changed in
   place.
 - **Search** across every conversation the person can read, narrowed with `from:`, `in:`, `has:` and
@@ -40,7 +44,8 @@ messages back while the phone sleeps; the notification settings link to that exc
 
 People sign in on the suite's own page inside the app. The gateway's session cookies are then
 encrypted with a key held in the Android Keystore, removed from the web view, and sent with each API
-call. When the session ends, the app asks the person to sign in again. Passkeys don't work on the
+call. They are put back in the web view while a suite app is open there, and removed when the last one
+closes. When the session ends, the app asks the person to sign in again. Passkeys don't work on the
 in-app page, so its button is hidden there; a password and code do. Backups are off.
 
 ## Build

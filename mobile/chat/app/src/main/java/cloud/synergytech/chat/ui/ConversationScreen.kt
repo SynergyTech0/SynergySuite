@@ -1,6 +1,8 @@
 package cloud.synergytech.chat.ui
 
+import android.Manifest
 import android.content.ClipData
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -8,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts.CaptureVideo
 import androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -109,6 +112,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
@@ -409,6 +413,19 @@ private fun Composer(model: AppModel, channel: Channel, thread: Message?, names:
         shot = to.path
         runCatching { go(model.shareable(to)) }.onFailure { model.notice = "No camera app is available." }
     }
+    val context = LocalContext.current
+    var lens by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val allow = rememberLauncherForActivityResult(RequestPermission()) { ok ->
+        if (ok) lens?.invoke() else model.notice = "Turn on the camera for Chat in the phone's settings to take photos."
+        lens = null
+    }
+    fun withCamera(go: () -> Unit) {
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) go()
+        else {
+            lens = go
+            allow.launch(Manifest.permission.CAMERA)
+        }
+    }
     fun put(next: Typed) {
         val text = next.text.take(8000)
         field = TextFieldValue(text, TextRange(next.start.coerceAtMost(text.length), next.end.coerceAtMost(text.length)))
@@ -490,8 +507,8 @@ private fun Composer(model: AppModel, channel: Channel, thread: Message?, names:
         Column(Modifier.padding(bottom = 24.dp)) {
             row("Photos and videos", Icons.Outlined.Image) { photos.launch(PickVisualMediaRequest(ImageAndVideo)) }
             val now = System.currentTimeMillis() / 1000
-            row("Take a photo", Icons.Outlined.PhotoCamera) { shoot("Photo $now.jpg", camera::launch) }
-            row("Record a video", Icons.Outlined.Videocam) { shoot("Video $now.mp4", film::launch) }
+            row("Take a photo", Icons.Outlined.PhotoCamera) { withCamera { shoot("Photo $now.jpg", camera::launch) } }
+            row("Record a video", Icons.Outlined.Videocam) { withCamera { shoot("Video $now.mp4", film::launch) } }
             row("File", Icons.Outlined.AttachFile) { files.launch("*/*") }
             row("Create a Planner card", Icons.Outlined.ViewKanban) { model.card = CardDraft("") }
             if (basics) row("Send later", Icons.Outlined.Schedule) { if (model.canSchedule(thread)) timing = true }

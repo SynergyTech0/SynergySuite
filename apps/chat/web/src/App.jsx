@@ -4,6 +4,8 @@ import {
   ArchivedModal, Emoji, EmojiModal, LaterModal, MessageMenu, PinsList, StatusMark, StatusModal, TeamsModal, WhenModal,
   fmtWhen, isQuiet, mentionsAny, notice, pictureNames, plainText, setPictures, shouldTell, useRecorder, withPictures,
 } from './basics.jsx';
+import { suiteBase } from './inapp.js';
+import { InAppBar, InAppPanel, useInApp } from './inapp.jsx';
 
 // ---------- markdown-ish renderer ----------
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -86,12 +88,10 @@ const fmtDay = ts => {
 };
 
 const EMOJI = ['👍', '❤️', '😂', '🎉', '👀', '✅'];
-// Sibling suite apps live next to chat: chat.example.com -> meet.example.com.
-const suiteApp = (id) => `${location.protocol}//${location.hostname.replace(/^[^.]+/, id)}`;
-const MEET_BASE = suiteApp('meet'); // SynergyMeet — video huddles
-const PHONE_BASE = suiteApp('phone'); // Synergy Phone — voice calls
-const DRIVE_BASE = suiteApp('drive'); // SynergyDrive — files
-const LOOP_BASE = suiteApp('loop'); // Synergy Loop — live components
+const MEET_BASE = suiteBase('meet'); // SynergyMeet — video huddles
+const PHONE_BASE = suiteBase('phone'); // Synergy Phone — voice calls
+const DRIVE_BASE = suiteBase('drive'); // SynergyDrive — files
+const LOOP_BASE = suiteBase('loop'); // Synergy Loop — live components
 // Optional Synapse integration; the button only shows when VITE_SYNAPSE_URL is set at build time.
 const SYNAPSE_URL = import.meta.env.VITE_SYNAPSE_URL || '';
 
@@ -128,6 +128,11 @@ const ICON = {
   hook: 'M5 9h14v10H5zM12 9V5M9 13v2M15 13v2M12 5h.01',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
+  back: 'M15 5l-7 7 7 7',
+  close: 'M6 6l12 12M18 6L6 18',
+  grow: 'M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6',
+  shrink: 'M10 4v6H4M14 20v-6h6M10 10L4 4M14 14l6 6',
+  out: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
 };
 // ---------- Loop components ----------
 // A Loop component link in a message shows the component itself, live: everyone in the
@@ -495,7 +500,7 @@ function FileEmbed({ channelId, file }) {
   const onError = () => setGone(true);
   if (file.kind === 'image') {
     return (
-      <a className="file-embed" href={file.url} target="_blank" rel="noopener noreferrer">
+      <a className="file-embed" data-name={file.name} href={file.url} target="_blank" rel="noopener noreferrer">
         <img src={src} alt={file.name} onLoad={keepAtEnd} onError={onError} />
       </a>
     );
@@ -827,6 +832,7 @@ export default function App() {
   const [modal, setModal] = useState(null);
   const [said, setSaid] = useState('');
   const [searching, setSearching] = useState(false);
+  const inApp = useInApp(activeId);
 
   useEffect(() => {
     askDlp = (error, attempt) => new Promise((resolve, reject) => setDlpPrompt({ error, attempt, resolve, reject }));
@@ -1227,7 +1233,7 @@ export default function App() {
   const starred = channels.filter(c => c.starred && matches(c));
 
   return (
-    <div className="shell">
+    <div className={`shell ${inApp.state.shown ? 'with-app' : ''} ${inApp.state.full ? 'app-full' : ''} ${thread ? 'with-thread' : ''}`} onClickCapture={inApp.onClickCapture}>
       {/* top bar */}
       <div className="topbar">
         <div className="topbar-left" />
@@ -1266,6 +1272,8 @@ export default function App() {
         </div>
       </div>
 
+      <InAppBar inApp={inApp} Icon={Icon} />
+
       <div className="body">
         {/* far-left workspace switcher */}
         <nav className="ws-rail">
@@ -1301,8 +1309,8 @@ export default function App() {
               <div className="nav-more-menu" onMouseLeave={() => setShowMore(false)}>
                 <button onClick={() => { setShowMore(false); setShowNewChannel(true); }}>Create a channel</button>
                 <button onClick={() => { setShowMore(false); setShowNewWorkspace(true); }}>Create a workspace</button>
-                <button onClick={() => { setShowMore(false); window.open(DRIVE_BASE, '_blank', 'noopener'); }}>Open SynergyDrive</button>
-                <button onClick={() => { setShowMore(false); window.open(MEET_BASE, '_blank', 'noopener'); }}>Open SynergyMeet</button>
+                <button onClick={() => { setShowMore(false); inApp.open(DRIVE_BASE); }}>Open SynergyDrive</button>
+                <button onClick={() => { setShowMore(false); inApp.open(MEET_BASE); }}>Open SynergyMeet</button>
                 <button onClick={() => { setShowMore(false); setShowNewDm(true); }}>New direct message</button>
                 <button onClick={() => { setShowMore(false); setModal({ kind: 'status' }); }}>Your status and notifications</button>
                 <button onClick={() => { setShowMore(false); setModal({ kind: 'teams' }); }}>Teams to mention</button>
@@ -1328,12 +1336,12 @@ export default function App() {
 
           <div className="rail-links">
             <div className="rail-link" role="button" tabIndex={0} title="Start a huddle in SynergyMeet"
-              onClick={() => window.open(MEET_BASE, '_blank', 'noopener')}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.open(MEET_BASE, '_blank', 'noopener'); } }}>
+              onClick={() => inApp.open(MEET_BASE)}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inApp.open(MEET_BASE); } }}>
               <span className="rail-ic"><Icon name="headphones" size={17} /></span>Huddles</div>
             <div className="rail-link" role="button" tabIndex={0} title="Your files in SynergyDrive"
-              onClick={() => window.open(DRIVE_BASE, '_blank', 'noopener')}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.open(DRIVE_BASE, '_blank', 'noopener'); } }}>
+              onClick={() => inApp.open(DRIVE_BASE)}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inApp.open(DRIVE_BASE); } }}>
               <span className="rail-ic"><Icon name="files" size={17} /></span>Files</div>
           </div>
 
@@ -1414,6 +1422,7 @@ export default function App() {
               tools={tools}
               say={say}
               onReveal={reveal}
+              onOpenApp={inApp.open}
             />
           ) : <div className="empty">Select a channel to get started</div>}
         </main>
@@ -1434,6 +1443,7 @@ export default function App() {
             say={say}
           />
         )}
+        <InAppPanel inApp={inApp} Icon={Icon} />
       </div>
 
       {cardDraft && <PlannerCreateModal channel={cardDraft.channel} draft={cardDraft} onClose={() => setCardDraft(null)} flashError={flashError} />}
@@ -1567,7 +1577,7 @@ function DlpDialog({ prompt, onDone }) {
 }
 
 // ---------- channel view ----------
-function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal }) {
+function ChannelView({ channel, label, online, me, users, mentionable, directory, usersById, messages, setMessages, typing, onTyping, onOpenThread, onCreateCard, onInvite, onGone, flashError, tools, say, onReveal, onOpenApp }) {
   const invitable = (directory && directory.length ? directory : users);
   const listRef = useRef(null);
   const fileRef = useRef(null);
@@ -1621,18 +1631,13 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
   async function startCall() {
     const room = `chat-${chId}-${Math.random().toString(36).slice(2, 8)}`;
     const url = `${MEET_BASE}/room/${room}`;
-    window.open(url, '_blank', 'noopener');
+    onOpenApp(url);
     try { await api.send(chId, `📞 started a huddle — [Join the call](${url})`); } catch (e) { flashError(e); }
   }
 
   // Open the channel's whiteboard; the first time, Chat posts its link here for everyone.
   async function openWhiteboard() {
-    const tab = window.open('', '_blank');
-    try {
-      const { url } = await api.whiteboard(chId);
-      if (tab) tab.location.href = url;
-      else window.open(url, '_blank', 'noopener');
-    } catch (e) { tab?.close(); flashError(e); }
+    try { onOpenApp((await api.whiteboard(chId)).url); } catch (e) { flashError(e); }
   }
 
   // Upload a file to SynergyDrive, then post it as an attachment link.
@@ -1794,7 +1799,7 @@ function ChannelView({ channel, label, online, me, users, mentionable, directory
           {files === null ? <div className="chan-intro"><p>Loading files…</p></div>
             : files.length === 0 ? <div className="chan-intro"><p>No files shared here yet. Attach one from the message box.</p></div>
             : files.map(f => (
-              <a key={f.messageId} className="invite-row" href={f.url} target="_blank" rel="noopener noreferrer">
+              <a key={f.messageId} className="invite-row" data-name={f.name} href={f.url} target="_blank" rel="noopener noreferrer">
                 <Icon name="files" size={15} /> {f.name}
                 <span className="muted" style={{ marginLeft: 'auto' }}>
                   {usersById[f.userId]?.name || ''} · {new Date(f.createdAt).toLocaleDateString()}

@@ -616,13 +616,7 @@ export async function upload(
   const room = await roomFor(at);
   if (declaredSize !== undefined && declaredSize > room) throw new UserError("This file is bigger than your remaining storage", 413);
   if (parts.length) at = await ensureFolders(me, at, parts);
-  const stored = await blobs.put(body, room);
-  const mime = mimeFor(given);
-  const text = isTextMime(mime) ? stored.head.toString("utf8").replace(/\u0000/g, "").slice(0, 200_000) : null;
-  // An Office file labeled elsewhere (Purview, another Synergy app) keeps its label here.
-  const labels = await policy().labels();
-  const embedded = isOfficeName(given) && stored.size <= OFFICE_MAX_BYTES ? officeLabel(await readBytes(stored.sha256, OFFICE_MAX_BYTES)) : null;
-  const carried = matchLabel(labels, embedded?.id, embedded?.name);
+  const { stored, mime, text, labels, carried } = await receive(given, body, room);
   const initial = carried ?? labelById(labels, labels.defaultLabelId);
 
   const save = () => tx(async (tq) => {
@@ -647,24 +641,58 @@ export async function upload(
     );
     if (!cur) throw new UserError("That folder was just changed; try again", 409);
     if (cur.kind === "folder") throw new UserError(`A folder named "${cur.name}" is already here`, 409);
-    if (cur.sha256 === stored.sha256) return { id: cur.id, pruned: [] }; // same bytes: nothing new to keep
-    const n = cur.version + 1;
-    await tq("INSERT INTO versions (item_id, n, size, sha256, created_by, created_at) VALUES ($1, $2, $3, $4, $5, COALESCE($6, now()))", [cur.id, n, stored.size, stored.sha256, me.email, when]);
-    // The label stays with the file; one the new version carries only fills in a missing one.
-    await tq(
-      `UPDATE items SET size = $2, sha256 = $3, version = $4, mime = $5, text = $6, modified_by = $7, modified_at = COALESCE($9, now()),
-         label_id = COALESCE(label_id, $8) WHERE id = $1`,
-      [cur.id, stored.size, stored.sha256, n, mime, text, me.email, carried?.id.toLowerCase() ?? null, when],
-    );
-    await log(cur.id, me, "uploaded", `version ${n}`, tq);
-    if (!cur.label_id && carried) await log(cur.id, me, "labeled", `${carried.name} (from the file)`, tq);
-    return { id: cur.id, pruned: await pruneVersions(tq, cur) };
+    return { id: cur.id, pruned: await addVersion(tq, me, cur, { stored, mime, text, carried }, when) };
   });
   let out = await save();
   for (let i = 0; !out && i < 20; i++) out = await save();
   await blobs.collect([stored.sha256, ...(out?.pruned ?? [])], shaInUse);
   if (!out) throw new UserError("That folder was just changed; try again", 409);
   return (await listOne(me, out.id))!;
+}
+
+type Received = { stored: Awaited<ReturnType<typeof blobs.put>>; mime: string; text: string | null; carried: ReturnType<typeof matchLabel> };
+
+async function receive(name: string, body: ReadableStream<Uint8Array> | null, room: number) {
+  const stored = await blobs.put(body, room);
+  const mime = mimeFor(name);
+  const text = isTextMime(mime) ? stored.head.toString("utf8").replace(/\u0000/g, "").slice(0, 200_000) : null;
+  const labels = await policy().labels();
+  const embedded = isOfficeName(name) && stored.size <= OFFICE_MAX_BYTES ? officeLabel(await readBytes(stored.sha256, OFFICE_MAX_BYTES)) : null;
+  return { stored, mime, text, labels, carried: matchLabel(labels, embedded?.id, embedded?.name) };
+}
+
+async function addVersion(tq: Tq, me: Me, cur: Row, { stored, mime, text, carried }: Received, when: Date | null = null): Promise<string[]> {
+  if (cur.sha256 === stored.sha256) return [];
+  const n = cur.version + 1;
+  await tq("INSERT INTO versions (item_id, n, size, sha256, created_by, created_at) VALUES ($1, $2, $3, $4, $5, COALESCE($6, now()))", [cur.id, n, stored.size, stored.sha256, me.email, when]);
+  await tq(
+    `UPDATE items SET size = $2, sha256 = $3, version = $4, mime = $5, text = $6, modified_by = $7, modified_at = COALESCE($9, now()),
+       label_id = COALESCE(label_id, $8) WHERE id = $1`,
+    [cur.id, stored.size, stored.sha256, n, mime, text, me.email, carried?.id.toLowerCase() ?? null, when],
+  );
+  await log(cur.id, me, "uploaded", `version ${n}`, tq);
+  if (!cur.label_id && carried) await log(cur.id, me, "labeled", `${carried.name} (from the file)`, tq);
+  return pruneVersions(tq, cur);
+}
+
+export async function replace(me: Me, itemId: string, body: ReadableStream<Uint8Array> | null, declaredSize?: number, base?: number): Promise<Item> {
+  const { row } = await access(me, itemId, "editor");
+  if (row.kind !== "file") throw new UserError("That is a folder", 400);
+  const room = await roomFor({ libraryId: row.library_id, owner: row.owner });
+  if (declaredSize !== undefined && declaredSize > room) throw new UserError("This file is bigger than your remaining storage", 413);
+  const got = await receive(row.name, body, room);
+  let pruned: string[] = [];
+  try {
+    pruned = await tx(async (tq) => {
+      const [cur] = await tq<Row>("SELECT * FROM items WHERE id = $1 AND trash_root IS NULL FOR UPDATE", [row.id]);
+      if (!cur) throw new UserError("Not found", 404);
+      if (base !== undefined && cur.version !== base) throw new UserError("This file was changed in Drive since you opened it", 409, { version: cur.version });
+      return addVersion(tq, me, cur, got);
+    });
+  } finally {
+    await blobs.collect([got.stored.sha256, ...pruned], shaInUse);
+  }
+  return (await listOne(me, row.id))!;
 }
 
 /**

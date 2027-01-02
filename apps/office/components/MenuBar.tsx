@@ -13,7 +13,15 @@ export type Menu = { label: string; items: MenuItem[] };
 export default function MenuBar({ menus }: { menus: Menu[] }) {
   const [open, setOpen] = useState<number | null>(null);
   const [sub, setSub] = useState<number | null>(null);
+  const [shift, setShift] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
+  const drop = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const at = drop.current?.parentElement?.getBoundingClientRect().left ?? 0;
+    const wide = drop.current?.offsetWidth ?? 0;
+    setShift(Math.min(0, Math.max(8 - at, window.innerWidth - 8 - at - wide)));
+  }, [open]);
 
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
@@ -29,7 +37,7 @@ export default function MenuBar({ menus }: { menus: Menu[] }) {
   }, []);
 
   return (
-    <div ref={ref} className="flex items-center text-[13px] text-slate-700">
+    <div ref={ref} className="flex flex-wrap items-center text-[13px] text-slate-700">
       {menus.map((m, i) => (
         <div key={m.label} className="relative">
           <button
@@ -40,7 +48,7 @@ export default function MenuBar({ menus }: { menus: Menu[] }) {
             {m.label}
           </button>
           {open === i && (
-            <div className="absolute left-0 top-full mt-1 min-w-[240px] max-h-[calc(100vh-96px)] overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-xl py-1 z-50">
+            <div ref={drop} style={{ left: shift }} className="absolute top-full mt-1 min-w-[240px] max-h-[calc(100vh-96px)] overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-xl py-1 z-50">
               {m.items.map((it, j) => (
                 <Item
                   key={j}
